@@ -1,0 +1,94 @@
+/* ============================================================
+   OrgChat: แบนเนอร์คุกกี้ (#pdpaConsentBanner) และหน้าตั้งค่าคุกกี้ (#pdpaPreferencesModal)
+   ธีม clean-ui · CSS ธรรมดา ไม่ต้อง rebuild Tailwind
+   ============================================================ */
+
+#pdpaConsentBanner, #pdpaPreferencesModal {
+  --card: #ffffff;
+  --text: #1b1f27;
+  --muted: #586071;
+  --line: #dfe2e8;
+  --fill: #f2f4f7;
+  --fill-hover: #e6e9ee;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --link: #1d5ad8;
+  --fs: 15px; /* ชนะ font-size: 13px !important ของ style.css บนจอเล็ก */
+  color: var(--text);
+  color-scheme: light;
+  font-family: inherit;
+  line-height: 1.6;
+}
+.dark #pdpaConsentBanner, .dark #pdpaPreferencesModal {
+  --card: #191c22;
+  --text: #f1f3f6;
+  --muted: #a9b0bd;
+  --line: #2e333c;
+  --fill: #2a2f39;
+  --fill-hover: #363c48;
+  --link: #8ab4ff;
+  color-scheme: dark;
+}
+:is(#pdpaConsentBanner, #pdpaPreferencesModal) * { box-sizing: border-box; font-size: var(--fs) !important; }
+:is(#pdpaConsentBanner, #pdpaPreferencesModal) :is(h2, p) { margin: 0; }
+:is(#pdpaConsentBanner, #pdpaPreferencesModal) button { border: 0; font-family: inherit; cursor: pointer; }
+:is(#pdpaConsentBanner, #pdpaPreferencesModal) :is(button, input):focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+/* ปฏิเสธกับยินยอมหน้าตาเท่ากัน เพื่อให้เลือกได้อย่างอิสระ */
+.ck-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.ck-actions button { min-height: 44px; padding: 0 12px; border-radius: 8px; background: var(--fill); color: var(--text); font-weight: 500; }
+.ck-actions button:hover { background: var(--fill-hover); }
+.ck-actions .ck-save { background: var(--accent); color: #fff; font-weight: 600; }
+.ck-actions .ck-save:hover { background: var(--accent-hover); }
+
+/* ── แบนเนอร์ ───────────────────────────────────────────── */
+#pdpaConsentBanner {
+  position: fixed;
+  right: 96px; /* เว้นที่ให้ปุ่มช่วยเหลือกับปุ่มแชทในแอป */
+  bottom: 24px;
+  z-index: 7000;
+  width: 380px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
+}
+#pdpaConsentBanner p { color: var(--muted); }
+#pdpaConsentBanner .ck-link { display: inline; min-height: 0 !important; padding: 0 !important; background: none; color: var(--link); font-weight: 500; }
+#pdpaConsentBanner .ck-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* หน้าเข้าสู่ระบบ: มุมซ้ายล่าง ไม่ทับฟอร์ม */
+body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner { right: auto; bottom: 16px; left: 16px; width: min(380px, calc(50vw - 242px)); }
+@media (max-width: 1179px) {
+  body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner { right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); left: 12px; width: auto; }
+  body:has(#pdpaConsentBanner:not(.hidden)) #loginOverlay > .lx-shell { padding-bottom: 180px; }
+}
+/* หน้าเข้าสู่ระบบบนมือถือ: เตี้ยลงเพื่อไม่บังปุ่ม Google, LINE และ QR */
+@media (max-width: 480px) {
+  body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner { --fs: 14px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); left: 8px; padding: 10px 12px; }
+  body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner p { line-height: 1.5; }
+  body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner .ck-actions { margin-top: 8px; }
+  body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner .ck-actions button { min-height: 40px !important; }
+  body:has(#pdpaConsentBanner:not(.hidden)) #loginOverlay > .lx-shell { padding-bottom: calc(140px + env(safe-area-inset-bottom)); }
+}
+/* มือถือในแอป: อยู่ใต้แถบบน ไม่บังช่องพิมพ์แชท */
+@media (max-width: 639.98px) {
+  body:not(:has(#loginOverlay:not(.hidden))) #pdpaConsentBanner { top: 3.5rem; right: 8px; bottom: auto; left: 8px; width: auto; }
+}
+
+/* ── หน้าตั้งค่า ─────────────────────────────────────────── */
+#pdpaPreferencesModal { position: fixed; inset: 0; z-index: 10000; padding: 16px; background: rgba(10, 12, 16, .5); }
+#pdpaPreferencesModal:not(.hidden) { display: flex; align-items: center; justify-content: center; }
+#pdpaPreferencesModal .ck-box { width: 100%; max-width: 480px; max-height: 100%; padding: 16px 24px 24px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+#pdpaPreferencesModal .ck-head { display: flex; align-items: center; justify-content: space-between; margin-right: -8px; }
+#pdpaPreferencesModal h2 { --fs: 20px; font-weight: 600; }
+#pdpaPreferencesModal .ck-close { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; background: none; color: var(--muted); }
+#pdpaPreferencesModal .ck-close:hover { background: var(--fill); color: var(--text); }
+#pdpaPreferencesModal .ck-close svg { width: 20px; height: 20px; }
+#pdpaPreferencesModal .ck-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+#pdpaPreferencesModal label.ck-row { cursor: pointer; }
+#pdpaPreferencesModal .ck-row b { display: block; font-weight: 500; }
+#pdpaPreferencesModal .ck-row small { --fs: 14px; display: block; color: var(--muted); }
+#pdpaPreferencesModal .ck-row em { --fs: 14px; flex: none; color: var(--muted); font-style: normal; }
+#pdpaPreferencesModal input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }

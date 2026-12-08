@@ -1,0 +1,2818 @@
+<!DOCTYPE html>
+<html lang="th" class="h-full h-[100dvh] transition-colors duration-300">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="csrf-token" content="{{ csrf_token or '' }}" />
+  <title>OrgChat — Corporate AI Assistant</title>
+  <!-- Tailwind: คอมไพล์ล่วงหน้าเป็น /static/css/tailwind.css (ลิงก์ท้าย <head>) — วิธี build/ย้อนกลับ ดู tools/tailwind/README.md -->
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  <script>
+    window.onerror = function (m, u, l) { console.error("Early Error:", m, u, l); };
+    if (typeof tailwind === 'undefined') {
+      console.warn("Tailwind CDN not loaded yet. Waiting...");
+    }
+    function togglePasswordVisibility(inputId, btn) {
+      const input = typeof inputId === 'string' ? document.getElementById(inputId) : inputId;
+      if (!input) return;
+      const isPassword = input.type === 'password';
+      input.type = isPassword ? 'text' : 'password';
+      if (btn) {
+        btn.innerHTML = `<i data-lucide="${isPassword ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
+        btn.setAttribute('title', isPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน');
+        btn.setAttribute('aria-label', isPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน');
+        if (window.lucide && typeof lucide.createIcons === 'function') {
+          lucide.createIcons();
+        }
+      }
+    }
+    window.togglePasswordVisibility = togglePasswordVisibility;
+  </script>
+  <script>
+    if (typeof tailwind !== 'undefined') {
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            colors: {
+              brand: {
+                50: '#eff6ff', 100: '#e0ebff', 200: '#bfdbfe', 300: '#93c5fd', 400: '#60a5fa', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8', 800: '#1e40af', 900: '#1e3a8a', 950: '#0b132b',
+              },
+              surface: {
+                50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 300: '#cbd5e1', 400: '#94a3b8', 500: '#64748b', 600: '#475569', 700: '#334155', 750: '#273449', 800: '#1e293b', 850: '#151f32', 900: '#0f172a', 950: '#090d16',
+              }
+            },
+            fontFamily: {
+              sans: ['Prompt', 'Anuphan', 'IBM Plex Sans Thai', 'Inter', 'sans-serif'],
+            },
+          }
+        }
+      };
+    }
+  </script>
+  <link rel="stylesheet" href="/static/style.css?v=c317c875" />
+  <link rel="preload" href="/static/fonts/prompt-thai-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/prompt-latin-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/css/fonts.css?v=04d9ceab">
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+  <script src="https://accounts.google.com/gsi/client"
+    onload="if(typeof initGoogleSignIn === 'function') initGoogleSignIn()" async defer></script>
+  <script>
+    window.GOOGLE_CLIENT_ID = "{{ google_client_id if google_client_id else '' }}";
+    window.THAI_HOLIDAYS = {{ holidays|default({})|tojson }};
+    window.VAPID_PUBLIC_KEY = "{{ vapid_public_key if vapid_public_key else '' }}";
+
+    // Immediate & Robust Google Sign-In Initialization with Auto-Retry
+    window.initGoogleSignIn = function () {
+      const container = document.getElementById('googleSignInBtn');
+      const separator = document.getElementById('googleSignInSeparator');
+      const clientId = window.GOOGLE_CLIENT_ID;
+
+      if (!container) return;
+      if (typeof google === 'undefined' || !google.accounts || !google.accounts.id) {
+        if (!window._googleRetryCount) window._googleRetryCount = 0;
+        if (window._googleRetryCount < 30) {
+          window._googleRetryCount++;
+          setTimeout(window.initGoogleSignIn, 200);
+        }
+        return;
+      }
+      if (!clientId || !clientId.endsWith('.apps.googleusercontent.com')) return;
+
+      try {
+        google.accounts.id.initialize({
+          client_id: clientId,
+          callback: function (res) {
+            if (typeof window.handleGoogleLogin === 'function') {
+              window.handleGoogleLogin(res);
+            }
+          }
+        });
+
+        container.replaceChildren();
+        google.accounts.id.renderButton(container, { type: 'icon', theme: 'outline', size: 'large', shape: 'rectangular' });
+
+        if (separator) {
+          separator.classList.remove('hidden');
+          separator.classList.add('flex');
+        }
+      } catch (err) {
+        console.warn('GSI Render Warning:', err);
+      }
+    };
+
+    window.triggerGoogleSignInPrompt = function () {
+      if (typeof google !== 'undefined' && google.accounts && google.accounts.id) {
+        try {
+          google.accounts.id.prompt();
+        } catch (e) {
+          window.initGoogleSignIn();
+        }
+      } else {
+        if (typeof toast === 'function') toast('กำลังโหลดบริการ Google Sign-In กรุณารอสักครู่...', 'info');
+        window.initGoogleSignIn();
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+      window.initGoogleSignIn();
+    });
+  </script>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=12')
+          .then(reg => console.log('PWA Service Worker registered:', reg.scope))
+          .catch(err => console.error('PWA Service Worker registration failed:', err));
+      });
+    }
+  </script>
+  <link rel="stylesheet" href="/static/css/components.css?v=9bbc12cc" />
+  <link rel="stylesheet" href="/static/css/mobile.css?v=7b1f401a" />
+ <link rel="stylesheet" href="/static/css/ui_harmony.css?v=28dd00b2" />
+  <script>
+    // Immediate Theme & Sidebar Check
+    (function () {
+      {% if session.get('user') %}
+      // เพิ่งเข้าสู่ระบบจากลิงก์เชิญ (join_org.html) กลับไปกดเข้าร่วม
+      const invite = sessionStorage.getItem('joinInvite');
+      if (invite) { sessionStorage.removeItem('joinInvite'); location.replace(invite); }
+      {% endif %}
+      const savedTheme = localStorage.getItem('theme');
+      if (savedTheme === 'dark' || (savedTheme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+
+      const isCollapsed = localStorage.getItem('sidebarCollapsed') === 'true';
+      if (isCollapsed) {
+        document.documentElement.classList.add('sidebar-collapsed');
+      }
+    })();
+  </script>
+  <script src="https://unpkg.com/mobile-drag-drop@2.3.0/index.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/mobile-drag-drop@2.3.0/default.css">
+  <!-- 🗺️ Leaflet & Google Maps Tile Engine -->
+  <style id="settings-ui-style">
+    .custom-google-pin {
+      background: transparent !important;
+      border: none !important;
+    }
+    .leaflet-container {
+      font-family: inherit;
+    }
+    .dark .leaflet-container {
+      background: #191c22;
+    }
+    /* 🗺️ Location Card Bulletproof Dark/Light Mode */
+    .loc-card-container {
+      background-color: #ffffff;
+      border-color: #dfe2e8;
+    }
+    .dark .loc-card-container {
+      background-color: #242831 !important;
+      border-color: #2e333c !important;
+    }
+    .loc-card-header {
+      background-color: #ffffff;
+      border-color: #eef0f4;
+    }
+    .dark .loc-card-header {
+      background-color: #242831 !important;
+      border-color: #2e333c !important;
+    }
+    .loc-card-title {
+      color: #191c22;
+    }
+    .dark .loc-card-title {
+      color: #ffffff !important;
+    }
+    .loc-card-subtext {
+      color: #586071;
+    }
+    .dark .loc-card-subtext {
+      color: #a9b0bd !important;
+    }
+    .loc-card-footer {
+      background-color: #f5f6f8;
+      border-color: #eef0f4;
+    }
+    .dark .loc-card-footer {
+      background-color: #191c22 !important;
+      border-color: #2e333c !important;
+    }
+  </style>
+  <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
+  <link rel="stylesheet" href="/static/css/page.css?v=2541f5d9" />
+  <link rel="stylesheet" href="/static/css/overlays.css?v=b2e851f4" />
+  <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
+  <link rel="stylesheet" href="/static/css/org.css?v=5c7e18ad" />
+  <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
+  <link rel="stylesheet" href="/static/css/shell.css?v=c7f41146" />
+  <link rel="stylesheet" href="/static/css/login.css?v=5ae886bc" />
+  <link rel="stylesheet" href="/static/css/help.css?v=38e73557" />
+  <link rel="stylesheet" href="/static/css/consent.css?v=a92d23ee" />
+</head>
+
+<body class="h-full h-[100dvh] overflow-hidden bg-surface-50 dark:bg-surface-950 dark:text-surface-100">
+  {% from '_parts.html' import face, theme_switch %}
+  <!-- Login Overlay (สไตล์อยู่ใน /static/css/login.css) -->
+  <div id="loginOverlay" class="{% if session.get('user') %}hidden{% endif %}">
+    <div id="loginCardContainer" class="lx-shell">
+      <div class="lx-top">
+        <div class="lx-logo"><span><i data-lucide="building-2"></i></span> OrgChat</div>
+        {{ theme_switch('icons') }}
+      </div>
+      <div id="loginLeftCol" class="lx-main">
+        <!-- แฟ้มสีของแต่ละหมวดงาน โผล่จากหลังการ์ด (ตกแต่งอย่างเดียว) -->
+        <div class="lx-folders" aria-hidden="true">
+          <span class="f1"><b>แชททีม</b></span>
+          <span class="f2"><b>ลงเวลา</b></span>
+          <span class="f3"><b>ใบเสนอราคา</b></span>
+          <span class="f4"><b>ถาม AI</b></span>
+        </div>
+        <div class="lx-card">
+
+          <!-- showQRLogin/hideQRLogin สลับ hidden ที่ element นี้ -->
+          <form id="loginFormBody" class="lx-form" onsubmit="return false" novalidate>
+            <h1 class="lx-title">เข้าสู่ระบบ</h1>
+
+            <div class="lx-field">
+              <label for="loginUsername">ชื่อผู้ใช้</label>
+              <input id="loginUsername" class="lx-input" type="text" autocomplete="username" autocapitalize="none"
+                autocorrect="off" spellcheck="false" enterkeyhint="next" />
+            </div>
+
+            <div class="lx-field">
+              <label for="loginPassword">รหัสผ่าน</label>
+              <div class="lx-control">
+                <input id="loginPassword" class="lx-input" type="password" autocomplete="current-password"
+                  enterkeyhint="go" />
+                <button type="button" class="lx-eye" onclick="togglePasswordVisibility('loginPassword', this)"
+                  title="แสดงรหัสผ่าน" aria-label="แสดงรหัสผ่าน">
+                  <i data-lucide="eye"></i>
+                </button>
+              </div>
+              <!-- อยู่หลังช่องรหัสผ่าน เพื่อให้ Tab จากชื่อผู้ใช้ไปรหัสผ่านทันที -->
+              <a href="/forgot-password" class="lx-link lx-forgot">ลืมรหัสผ่าน?</a>
+            </div>
+
+            <div id="loginError" class="lx-error hidden" role="alert">
+              <i data-lucide="alert-circle"></i>
+              <span id="loginErrorMsg"></span>
+            </div>
+
+            <button id="loginBtn" type="submit" class="lx-submit">เข้าสู่ระบบ</button>
+
+            <div class="lx-divider" id="googleSignInSeparator">หรือเข้าสู่ระบบด้วย</div>
+            <div class="lx-others">
+              <div class="lx-other">
+                <div id="googleSignInBtn">
+                  <button type="button" onclick="triggerGoogleSignInPrompt()" id="googleFallbackBtn"
+                    aria-label="เข้าสู่ระบบด้วย Google">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                    <path fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                    <path fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                    <path fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                  </svg>
+                  </button>
+                </div>
+                Google
+              </div>
+              <a href="/api/line/login-init" id="lineLoginBtn" class="lx-other" aria-label="เข้าสู่ระบบด้วย LINE">
+                <span class="lx-tile">
+                  <svg class="lx-line-logo" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#06C755"
+                    d="M19.365 9.864c0-4.043-3.606-7.324-8.04-7.324-4.433 0-8.04 3.281-8.04 7.324 0 3.623 2.902 6.666 6.827 7.234.266.058.628.175.72.401.082.204.054.523.026.729l-.112.7c-.035.21-.164.823.722.449.886-.374 4.779-2.816 6.518-4.821 1.101-1.226 1.379-2.476 1.379-4.692z" />
+                  <path fill="#ffffff"
+                    d="M8.2 12.3H6.9V7.9h1.3v4.4zm2.5 0H9.4V7.9h1.3v4.4zm3.9 0h-1.3l-1.6-2.5v2.5h-1.3V7.9h1.3l1.6 2.5V7.9h1.3v4.4zm3.2-2.7h-1.9v.7h1.9v1.2h-3.2V7.9h3.2v1.2h-1.9v.6h1.9v1.9z" />
+                </svg>
+                </span>
+                LINE
+              </a>
+              <button type="button" class="lx-other" onclick="showQRLogin()">
+                <span class="lx-tile"><i data-lucide="qr-code"></i></span>
+                แสดง QR
+              </button>
+              <button type="button" class="lx-other" onclick="openQRScanner()">
+                <span class="lx-tile"><i data-lucide="scan-line"></i></span>
+                สแกน QR
+              </button>
+            </div>
+
+            <p class="lx-signup">ยังไม่มีบัญชี? <a href="/signup" class="lx-link">สมัครใช้งานฟรี</a></p>
+          </form>
+
+          <!-- QR Code login (แสดงแทนฟอร์ม) -->
+          <div id="qrLoginModal" class="lx-qr hidden">
+            <h2 class="lx-title">เข้าสู่ระบบด้วย QR</h2>
+            <p class="lx-qr-help">ใช้มือถือที่เข้าสู่ระบบ OrgChat อยู่แล้วสแกน QR นี้</p>
+            <div id="qrCodeContainer">
+              <div id="qrCodeCanvas" style="width:200px;height:200px;"></div>
+            </div>
+            <div id="qrStatus" role="status">
+              <div class="animate-pulse"></div>
+              <span id="qrStatusText">รอการสแกน...</span>
+            </div>
+            <div id="qrTimer">หมดอายุใน <span id="qrCountdown">5:00</span></div>
+            <button type="button" class="lx-submit lx-qr-renew" onclick="showQRLogin()">สร้าง QR ใหม่</button>
+            <button type="button" class="lx-qr-back" onclick="hideQRLogin()">
+              <i data-lucide="arrow-left"></i> กลับไปใช้รหัสผ่าน
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="lx-foot">
+        <a href="/privacy" target="_blank" rel="noopener">นโยบายความเป็นส่วนตัว</a>
+        <a href="/terms" target="_blank" rel="noopener">ข้อกำหนดการใช้งาน</a>
+      </div>
+    </div>
+  </div>
+  <!-- QR Scanner Modal (Full Screen Camera) -->
+  <div id="qrScannerModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-label="สแกน QR">
+      <header><h2>สแกน QR ที่หน้าเข้าสู่ระบบ</h2><button type="button" class="ui-icon" data-close onclick="closeQRScanner()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button></header>
+      <div class="body"><div id="qrScannerView"></div></div>
+    </div>
+  </div>
+  <div id="apiModal" class="ui ui-modal hidden">
+    <form role="dialog" aria-modal="true" aria-label="ตั้งค่า AI" onsubmit="return false">
+      <header><h2>ตั้งค่า AI</h2><button type="button" class="ui-icon" data-close onclick="hideApiModal()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button></header>
+      <div class="body ui-form">
+        <p>ใส่ Google Gemini API Key เพื่อเริ่มใช้ AI</p>
+        <label>API Key<input id="apiKeyInput" type="password" class="ui-input" placeholder="AIza" autocomplete="off"></label>
+      </div>
+      <footer><button class="ui-btn main" id="saveApiKeyBtn">บันทึก</button></footer>
+    </form>
+  </div>
+
+
+
+  <div id="imageLightbox" class="ui ui-modal hidden" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
+    <header>
+      <b id="lightboxTitle" class="clip"></b>
+      <button type="button" class="ui-icon" onclick="lightboxZoom(-0.25)" title="ย่อ" aria-label="ย่อ"><i data-lucide="zoom-out"></i></button>
+      <button type="button" id="lightboxZoomLevel" class="ui-icon" onclick="lightboxResetZoom()" title="กลับขนาดเดิม">100%</button>
+      <button type="button" class="ui-icon" onclick="lightboxZoom(0.25)" title="ขยาย" aria-label="ขยาย"><i data-lucide="zoom-in"></i></button>
+      <a id="lightboxDownload" class="ui-icon" title="ดาวน์โหลด" aria-label="ดาวน์โหลด"><i data-lucide="download"></i></a>
+      <button type="button" class="ui-icon" data-close onclick="closeLightbox()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+    </header>
+    <div onclick="if (event.target === this) closeLightbox()"><img id="lightboxImage" alt=""></div>
+  </div>
+
+  {# ฟองแชทสำหรับ JavaScript: $('face-ok').innerHTML #}
+  {% for mood in ['ok', 'no'] %}<template id="face-{{ mood }}">{{ face(mood) }}</template>{% endfor %}
+
+  <!-- No Organization Overlay -->
+  <div id="noOrgOverlay" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-label="ยังไม่มีองค์กร">
+      <header><h2>คุณยังไม่ได้อยู่ในองค์กร</h2></header>
+      <div class="body"><p>สร้างองค์กรใหม่ หรือรอคำเชิญจากผู้ดูแลของบริษัท</p></div>
+      <footer><button type="button" class="ui-link" onclick="logout()">ออกจากระบบ</button><a class="ui-btn main" href="/onboarding">สร้างองค์กร</a></footer>
+    </div>
+  </div>
+
+
+  <!-- REAL-TIME VOICE CALL MODAL -->
+  <div id="realTimeVoiceModal" class="ui call voice hidden" role="dialog" aria-modal="true" aria-label="คุยกับ AI ด้วยเสียง">
+    <span id="callDurationTimer">00:00</span>
+    <button type="button" id="voiceOrb" onclick="tapVoiceCall()" title="แตะเพื่อพูด" aria-label="แตะเพื่อพูด"><i></i><i></i><i></i><i></i><i></i></button>
+    <p id="voiceCallStatusText" role="status"></p>
+    <p id="voiceTranscriptText"></p>
+    <div class="call-keys">
+      <button type="button" id="toggleMuteCallBtn" class="call-key" onclick="toggleMuteCall()"><i data-lucide="mic-off"></i>ปิดไมค์</button>
+      <button type="button" class="call-key end" onclick="endRealTimeCall()"><i data-lucide="phone-off"></i>วางสาย</button>
+    </div>
+  </div>
+
+  <!-- 🌐 AUTONOMOUS BROWSER AGENT MODAL -->
+  <div id="browserAgentModal" class="ui ui-modal wide hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="browserAgentTitle">
+      <header>
+        <h2 id="browserAgentTitle">ค้นข้อมูลจากเว็บ</h2>
+        <button type="button" class="ui-icon" data-close onclick="closeBrowserAgentModal()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <label>อยากให้ AI หาอะไร หรือเปิดเว็บไหน<textarea id="browserTaskInput" class="ui-input" rows="3" placeholder="เช่น ราคาน้ำมันวันนี้ หรือสรุปเนื้อหาจาก https://example.com"></textarea></label>
+        <p id="browserTaskProgress" class="ui-empty hidden" aria-live="polite">กำลังเปิดเว็บและอ่านข้อมูล อาจใช้เวลาสักครู่</p>
+        <div id="browserTaskResult" class="hidden" style="margin-top:16px"></div>
+      </div>
+      <footer><button type="button" id="startBrowserTaskBtn" class="ui-btn main" onclick="runBrowserTask()">ค้นหา</button></footer>
+    </div>
+  </div>
+
+
+
+  <div id="appFrame" class="flex h-full relative overflow-hidden">
+    <!-- Mobile Sidebar Overlay -->
+    <div id="sidebarOverlay" class="sidebar-overlay hidden"></div>
+    {%- macro nav(view, icon, label, cls='', attrs='') -%}
+    <button type="button" class="nav-item {{ cls }}" data-view="{{ view }}" id="nav-{{ view }}" title="{{ label }}" {{ attrs|safe }}><i data-lucide="{{ icon }}"></i><span>{{ label }}</span>{{ caller() if caller }}</button>
+    {%- endmacro %}
+    {#- เมนูของแพ็กเกจ Pro: แพลนฟรีซ่อนไปเลย แพลนอื่นมีประกายเล็กๆ บอกว่าเป็นสิทธิ์ที่ได้มา (kb.js สลับ pro-off ตามแพลนจริง) -#}
+    {%- macro nav_pro(view, icon, label) -%}
+    {%- call nav(view, icon, label, 'perk' ~ (' pro-off' if org_plan == 'free' else ''), 'data-pro') %}<i data-lucide="sparkle" class="perk-ic"></i><span class="sr-only">สิทธิ์จากแพ็กเกจ Pro</span>{% endcall -%}
+    {%- endmacro %}
+    <!-- เมนูหลัก (สไตล์อยู่ใน /static/css/shell.css) -->
+    <aside id="navSidebar">
+      <div class="sb-head">
+        <span class="sb-logo"><i data-lucide="building-2"></i></span>
+        <b>OrgChat</b>
+        <button type="button" id="nav-notifications" class="sb-icon" data-view="notifications" onclick="showView('notifications')" title="การแจ้งเตือน" aria-label="การแจ้งเตือน">
+          <i data-lucide="bell"></i><span id="navNotifBadge" class="sb-count hidden">0</span>
+        </button>
+        <button type="button" id="sidebarCollapseBtn" class="sb-icon" title="ย่อหรือขยายเมนู" aria-label="ย่อหรือขยายเมนู">
+          <i data-lucide="panel-left" id="collapseBtnIcon"></i>
+        </button>
+      </div>
+
+      <nav class="sb-nav g-main" aria-label="เมนูหลัก">
+        {{ nav('home', 'home', 'หน้าหลัก', 'active') }}
+        <button type="button" class="nav-item" id="nav-messages" title="ข้อความทีม" onclick="openMobileChat()"><i data-lucide="messages-square"></i><span>ข้อความทีม</span><span id="sidebarChatBadge" class="sb-count hidden">0</span></button>
+        {{ nav('chat', 'sparkles', 'แชทกับ AI') }}
+        {{ nav('attendance', 'clock', 'ลงเวลาเข้างาน') }}
+        {{ nav('calendar', 'calendar', 'ปฏิทิน') }}
+        {{ nav('feed', 'newspaper', 'ฟีดทีม') }}
+
+        <hr>
+        <details name="nav" class="g-work">
+          <summary title="งานและทีม"><i data-lucide="briefcase"></i><span>งานและทีม</span></summary>
+          {{ nav('leave', 'umbrella', 'ลางาน') }}
+          {{ nav('kanban', 'square-kanban', 'กระดานงาน') }}
+          {{ nav('meetings', 'mic', 'บันทึกประชุม') }}
+          {{ nav('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด') }}
+        </details>
+        <details name="nav" class="g-money">
+          <summary title="เงินและลูกค้า"><i data-lucide="wallet"></i><span>เงินและลูกค้า</span></summary>
+          {{ nav_pro('dashboard', 'chart-pie', 'รายจ่ายองค์กร') }}
+          {{ nav('quotation', 'file-text', 'ใบเสนอราคา') }}
+          {{ nav('wht', 'stamp', 'หัก ณ ที่จ่าย (ภ.ง.ด.)') }}
+          {{ nav('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ') }}
+          {{ nav('crm', 'contact', 'ลูกค้า (CRM)') }}
+          {{ nav('reconciliation', 'scale', 'กระทบยอด', 'hidden') }}
+        </details>
+        <details name="nav" class="g-know">
+          <summary title="ความรู้และ AI"><i data-lucide="library"></i><span>ความรู้และ AI</span></summary>
+          {{ nav('kb', 'database', 'คลังความรู้') }}
+          {{ nav('wiki', 'book-open', 'วิกิองค์กร') }}
+          {{ nav_pro('drive', 'cloud', 'Google Drive') }}
+          {{ nav('reply-assistant', 'message-square-quote', 'ช่วยตอบแชทลูกค้า') }}
+          {{ nav_pro('viz', 'chart-line', 'วิเคราะห์ข้อมูล') }}
+        </details>
+        {% if is_org_admin or is_admin or is_superadmin %}
+        <details name="nav" class="g-admin">
+          <summary title="ผู้ดูแล"><i data-lucide="shield"></i><span>ผู้ดูแล</span></summary>
+          {{ nav('org', 'users-round', 'จัดการองค์กร', '' if (is_org_admin or is_admin) else 'hidden') }}
+          {{ nav('admin', 'gauge', 'แผงควบคุม', '' if is_admin else 'hidden') }}
+          {{ nav('line-groups', 'message-circle', 'LINE', '' if (is_admin or is_org_admin) else 'hidden') }}
+          {% if is_superadmin %}{{ nav('super-admin', 'crown', 'Super Admin') }}{% endif %}
+        </details>
+        {% endif %}
+      </nav>
+
+      <button type="button" id="sidebarUserBox" popovertarget="userMenu" title="บัญชีและการตั้งค่า">
+        <span id="sidebarAvatar"><i data-lucide="user"></i></span>
+        <span class="sb-user">
+          <b id="sidebarDisplayName">{{ session.get('display_name') or session.get('user') or 'User' }}</b>
+          <small><span id="sidebarUserRole">{% if is_superadmin %}Super Admin{% elif is_org_admin or is_admin %}Admin{% else %}Member{% endif %}</span><span id="sidebarPlanBadge" class="hidden"></span></small>
+        </span>
+        <i data-lucide="chevrons-up-down"></i>
+      </button>
+
+      <div id="userMenu" popover>
+        {% for view, icon, label in [('settings', 'settings', 'การตั้งค่า'), ('plan', 'credit-card', 'แพ็กเกจ')] %}
+        <button type="button" class="nav-item" data-view="{{ view }}" id="nav-{{ view }}" popovertarget="userMenu" popovertargetaction="hide"><i data-lucide="{{ icon }}"></i><span>{{ label }}</span></button>
+        {% endfor %}
+        <button type="button" class="nav-item" onclick="openHelp()" popovertarget="userMenu" popovertargetaction="hide"><i data-lucide="circle-help"></i><span>ศูนย์ช่วยเหลือ</span></button>
+        <hr>
+        {{ theme_switch() }}
+        <hr>
+        <button type="button" class="nav-item" id="logoutBtn"><i data-lucide="log-out"></i><span>ออกจากระบบ</span></button>
+      </div>
+    </aside>
+
+    <div id="mainContentWrapper" class="flex-1 flex flex-col min-w-0">
+      <!-- Mobile Top Header -->
+      <header
+        class="mobile-header hidden items-center justify-between px-4 h-14 bg-white dark:bg-surface-900 border-b border-surface-100 dark:border-surface-800 sticky top-0 z-50">
+        <button id="mobileMenuBtn" class="min-w-[44px] min-h-[44px] flex items-center justify-center transition-all">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+        <div class="flex flex-col items-center flex-1 min-w-0 px-2">
+          <span id="mobileHeaderTitle"
+            class="font-bold text-sm tracking-tight text-surface-900 dark:text-white truncate">หน้าหลัก</span>
+          <span id="mobilePlanBadge"
+            class="hidden px-1.5 py-px rounded text-[8px] font-extrabold uppercase tracking-wider bg-brand-100 text-brand-700 dark:bg-brand-900/50 dark:text-brand-300 mt-px">FREE</span>
+        </div>
+        <button id="mobileNotifBtn" onclick="showView('notifications')"
+          class="min-w-[44px] min-h-[44px] flex items-center justify-center transition-all relative">
+          <i data-lucide="bell" class="w-5 h-5 text-surface-600 dark:text-surface-400"></i>
+          <span id="mobileHeaderNotifBadge"
+            class="absolute top-2 right-2 w-2 h-2 bg-red-500 rounded-full hidden"></span>
+        </button>
+      </header>
+
+      <main class="relative flex-1 flex flex-col min-w-0 bg-surface-50 dark:bg-surface-950 overflow-hidden">
+      <div id="groupChatModal" class="ui g-main hidden">
+        <aside id="chatSidebarPanel">
+          <div class="tm-head">
+            <h1>ข้อความทีม</h1>
+            <button type="button" id="openStartDmModal" class="ui-act" title="เริ่มแชทใหม่"><i data-lucide="square-pen"></i>แชทใหม่</button>
+          </div>
+          <div class="ui-search"><i data-lucide="search"></i><input type="search" id="chatSearchInput" class="ui-input" placeholder="ค้นหาแชท" aria-label="ค้นหาแชท"></div>
+          <div id="chatRoomList"></div>
+        </aside>
+
+        <div id="chatMainArea">
+          <div class="tm-head">
+            <button type="button" id="chatBackBtn" class="ui-icon" onclick="backToChatList()" title="กลับ" aria-label="กลับไปรายการแชท"><i data-lucide="chevron-left"></i></button>
+            <span id="chatHeaderAvatar" class="ui-avatar"></span>
+            <span class="grow"><b id="chatHeaderName" class="clip"></b><small id="chatHeaderStatus"></small></span>
+            <button type="button" id="voiceCallBtn" class="ui-icon hidden" title="โทร" aria-label="โทร"><i data-lucide="phone"></i></button>
+            <button type="button" id="videoCallBtn" class="ui-icon hidden" title="วิดีโอคอล" aria-label="วิดีโอคอล"><i data-lucide="video"></i></button>
+            <button type="button" id="chatMenuBtn" class="ui-icon" popovertarget="chatMenu" title="จัดการกลุ่ม" aria-label="จัดการกลุ่ม"><i data-lucide="ellipsis-vertical"></i></button>
+          </div>
+          <div id="chatMenu" popover class="ui ui-menu" onclick="this.hidePopover()"
+            onbeforetoggle="const r = chatMenuBtn.getBoundingClientRect(); this.style.right = innerWidth - r.right + 'px'; this.style.top = r.bottom + 8 + 'px'">
+            <button type="button" id="viewMembersBtn" class="ui-row hidden"><i data-lucide="users"></i>ดูสมาชิก</button>
+            <button type="button" id="addMemberBtn" class="ui-row hidden"><i data-lucide="user-plus"></i>เพิ่มสมาชิก</button>
+            <button type="button" id="editGroupBtn" class="ui-row hidden"><i data-lucide="pencil"></i>แก้ชื่อหรือรูปกลุ่ม</button>
+            <button type="button" id="deleteGroupBtn" class="ui-row bad hidden"><i data-lucide="trash-2"></i>ลบกลุ่ม</button>
+          </div>
+
+          <div id="pinnedMessagesContainer" class="hidden"><div id="pinnedMessagesList"></div></div>
+          <div id="groupChatMessages"></div>
+          <p id="unifiedTypingIndicator" class="ui-muted hidden"><span id="unifiedTypingText"></span></p>
+
+          <div id="chatInputFooter" class="hidden">
+            <div class="ai-box">
+              <div id="replyPreview" class="fd-extra hidden">
+                <span class="grow"><small>ตอบ <span id="replyToUser"></span></small><span id="replyToText" class="clip"></span></span>
+                <button type="button" class="ui-icon" onclick="cancelReply()" title="ไม่ตอบแล้ว" aria-label="ไม่ตอบข้อความนี้แล้ว"><i data-lucide="x"></i></button>
+              </div>
+              <div id="chatAttachmentPreview" class="hidden"></div>
+              <textarea id="groupChatInput" rows="1" placeholder="พิมพ์ข้อความ" aria-label="พิมพ์ข้อความ"></textarea>
+              <div id="recordingUI" class="fd-extra hidden">
+                <b id="recordingTimer">00:00</b>
+                <canvas id="recordingVisualizer" width="160" height="32"></canvas>
+                <button type="button" id="cancelRecordingBtn" class="ui-link">ยกเลิก</button>
+              </div>
+              <div class="ai-tools">
+                <input type="file" id="chatFileInput" multiple class="hidden" accept="image/*,.pdf,.csv,.docx,.xlsx,.txt">
+                <button type="button" id="attachFileBtn" class="ui-icon" title="แนบไฟล์" aria-label="แนบไฟล์"><i data-lucide="paperclip"></i></button>
+                <button type="button" id="chatLocationBtn" class="ui-icon" onclick="openGoogleMapPickerModal('groupChat')" title="แนบตำแหน่ง" aria-label="แนบตำแหน่ง"><i data-lucide="map-pin"></i></button>
+                <button type="button" id="groupVoiceBtn" class="ui-icon" title="อัดเสียง" aria-label="อัดเสียงหรือหยุดอัด"><i data-lucide="mic"></i></button>
+                <button type="button" id="sendGroupChatBtn" class="ui-btn main" style="margin-left:auto">ส่ง</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+        <!-- Chat View -->
+        <section id="view-chat" class="view ui g-main hidden">
+          <header class="ai-head">
+            <h1>แชทกับ AI</h1>
+            <span id="statusBadge" class="ui-tag warn"></span>
+            <button type="button" id="exportBtn" class="ui-icon" title="ดาวน์โหลดแชท" aria-label="ดาวน์โหลดแชท"><i data-lucide="download"></i></button>
+            <button type="button" id="clearChatBtn" class="ui-icon" title="ล้างแชท" aria-label="ล้างแชท"><i data-lucide="trash-2"></i></button>
+          </header>
+
+          <div id="mainChat" aria-live="polite"></div>
+          <p id="mainTypingIndicator" class="ui-muted hidden"><span id="mainTypingText"></span></p>
+
+          <div id="chatInputContainer">
+            <div id="suggestions"></div>
+            <div class="ai-box">
+              <div id="chatImagePreview" class="fd-extra hidden">
+                <img id="chatImageThumbnail" src="" alt="">
+                <span class="grow">แนบรูปแล้ว</span>
+                <button type="button" id="removeChatImage" class="ui-icon" title="เอารูปออก" aria-label="เอารูปออก"><i data-lucide="x"></i></button>
+              </div>
+              <div id="mainChatLocationPreview" class="fd-extra hidden">
+                <i data-lucide="map-pin"></i>
+                <span class="grow"><b id="mainChatLocationName"></b><small id="mainChatLocationCoords"></small></span>
+                <button type="button" class="ui-icon" onclick="clearMainChatLocation()" title="เอาตำแหน่งออก" aria-label="เอาตำแหน่งออก"><i data-lucide="x"></i></button>
+              </div>
+              <textarea id="msgInput" rows="1" placeholder="พิมพ์คำถาม" aria-label="พิมพ์คำถาม"></textarea>
+              <div class="ai-tools">
+                <button type="button" id="chatAttachBtn" class="ui-icon" title="แนบรูป" aria-label="แนบรูป"><i data-lucide="image"></i></button>
+                <input type="file" id="chatImageInput" class="hidden" accept="image/*">
+                <button type="button" class="ui-act" popovertarget="chatTools"><i data-lucide="sliders-horizontal"></i>เครื่องมือ</button>
+                <span id="activePersonaName" class="ui-muted clip"></span>
+                <button type="button" id="voiceBtn" class="ui-icon" title="พูดแทนพิมพ์" aria-label="พูดแทนพิมพ์"><i data-lucide="mic"></i></button>
+                <button type="button" id="sendBtn" class="ui-btn main">ส่ง</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="chatTools" popover class="ui ui-menu" onclick="this.hidePopover()"
+            onbeforetoggle="const r = document.querySelector('[popovertarget=chatTools]').getBoundingClientRect(); this.style.left = r.left + 'px'; this.style.bottom = innerHeight - r.top + 8 + 'px'">
+            <button type="button" class="ui-row" id="browserAgentBtn"><i data-lucide="globe"></i>ค้นข้อมูลจากเว็บ</button>
+            <button type="button" class="ui-row" id="realTimeCallBtn"><i data-lucide="phone"></i>คุยด้วยเสียง</button>
+            <button type="button" class="ui-row" onclick="openGoogleMapPickerModal('mainChat')"><i data-lucide="map-pin"></i>แนบตำแหน่ง</button>
+            <button type="button" class="ui-row" id="autoSpeakBtn"><i data-lucide="volume-2"></i><span class="grow">อ่านคำตอบให้ฟัง</span><span class="ui-tag" id="autoSpeakState"></span></button>
+            <small>ให้ AI ตอบแบบ</small>
+            <div id="personaList"></div>
+          </div>
+        </section>
+
+        <!-- Home Dashboard View (Smart Dashboard) -->
+        <section id="view-home" class="view ui g-main hidden">
+          <div class="ui-wrap fit">
+            <header class="sky" id="sky">
+              <div class="hello">
+                <span id="dashDate"></span>
+                <h1 id="dashGreeting">สวัสดี</h1>
+                <p id="dashAISummary"></p>
+              </div>
+              <div class="punch" id="homeAttendanceWidget">
+                <button type="button" id="homeAttActionBtn" class="ui-btn main" onclick="showView('attendance')"><i data-lucide="clock"></i><span id="homeAttActionBtnText">ลงเวลาเข้างาน</span></button>
+                <span><b id="homeAttStatusTitle">ยังไม่ได้ลงเวลาเข้างานวันนี้</b> <span id="homeAttStatusSub"></span></span>
+              </div>
+              <button type="button" class="wx" onclick="showWeatherDetail()" title="ดูพยากรณ์อากาศ">
+                <b id="currentTemp"></b><span id="weatherCondition"></span>
+                <span class="more">รู้สึกเหมือน <i id="dashFeelsLike">--</i> · ฝน <i id="rainChance">--</i> · PM2.5 <i id="dashPM25">--</i> µg/m³</span>
+                <span hidden><i id="dashHumidity">--</i><i id="dashUV">--</i></span>
+              </button>
+              <button type="button" class="ui-icon" onclick="loadDashboard()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+            </header>
+
+            <section class="ui-card kpis" aria-label="ภาพรวมองค์กร">
+              <div class="kp"><span class="kp-ic g-main"><i data-lucide="users"></i></span><span class="kp-t">สมาชิก</span><span class="kp-v"><b id="dashStatUsers">0</b><small>คน</small></span></div>
+              <button type="button" class="kp" onclick="showView('kanban')"><span class="kp-ic g-work"><i data-lucide="list-checks"></i></span><span class="kp-t">งานเสร็จแล้ว</span><span class="kp-v"><b id="dashStatCompletion">-</b><small id="dashStatCompletionOf"></small></span></button>
+              <button type="button" class="kp" onclick="showView('chat')"><span class="kp-ic g-know"><i data-lucide="sparkles"></i></span><span class="kp-t">ถาม AI ไปแล้ว</span><span class="kp-v"><b id="dashStatQueries">0</b><small>ครั้ง</small></span></button>
+              <button type="button" class="kp" onclick="showView('kb')"><span class="kp-ic g-know"><i data-lucide="library"></i></span><span class="kp-t">เอกสารในคลัง</span><span class="kp-v"><b id="dashStatFiles">0</b><small>ไฟล์</small></span></button>
+              <div class="kp" id="dashDriveKpi"><span class="kp-ic g-know"><i data-lucide="hard-drive"></i></span><span class="kp-t">ไฟล์ใน Drive</span><span class="kp-v"><b id="dashStatDriveFiles">0</b><small>ไฟล์</small></span><span id="dashDriveCategoryStats" hidden></span></div>
+              <div class="kp"><span class="kp-ic g-money"><i data-lucide="wallet"></i></span><span class="kp-t">ยอดการเงิน</span><span class="kp-v"><b id="dashStatTotalAmount">฿0</b></span></div>
+            </section>
+
+            <section class="ui-card note hidden" id="dashLatestAnnouncement">
+              <i data-lucide="megaphone"></i>
+              <span class="grow"><b id="dashAnnTitle"></b><span id="dashAnnContent"></span></span><small id="dashAnnMeta"></small>
+              <button type="button" class="ui-link" onclick="showView('org'); loadOrgMembers(); switchOrgTab('announcements');">ดูทั้งหมด</button>
+            </section>
+
+            <div class="home-grid">
+              <section class="ui-card week">
+                <header><h2>7 วันข้างหน้า</h2><span class="wk-key" aria-hidden="true"><span><i class="g-main"></i>ประชุม</span><span><i class="g-work"></i>งาน</span><span><i class="g-know"></i>กิจกรรม</span><span><i class="hol"></i>วันหยุด</span></span><button type="button" class="ui-link" onclick="showView('calendar')">เปิดปฏิทิน</button></header>
+                <div id="dashWeek"></div>
+              </section>
+              <section class="ui-card">
+                <header><h2>งานที่ยังไม่เสร็จ</h2><button type="button" class="ui-link" onclick="showView('kanban')">เปิดกระดานงาน</button></header>
+                <div id="dashTaskList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+              </section>
+              <section class="ui-card">
+                <header><h2>เอกสารล่าสุด</h2><button type="button" class="ui-link" onclick="showView('kb')">เปิดคลังความรู้</button></header>
+                <div id="dashRecentFiles" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+              </section>
+              <div class="home-side">
+                <section class="ui-card lunch" id="lunchCard">
+                  <header><h2 id="lunchAsk">เที่ยงนี้กินอะไรดี</h2><button type="button" class="ui-link" onclick="openLunchModal()">รายชื่อร้าน</button></header>
+                  <svg class="bowl" viewBox="0 0 120 84" aria-hidden="true"><path class="steam" d="M44 26c-6-7 6-10 0-18M60 24c-6-7 6-10 0-18M76 26c-6-7 6-10 0-18"/><path class="dish" d="M14 40h92c0 20-18 34-46 34S14 60 14 40z"/><path class="rim" d="M10 40h100"/><path class="foot" d="M44 78h32"/></svg>
+                  <div aria-live="polite"><b id="dashLunchPlaceName">ยังคิดไม่ออกใช่ไหม</b><small id="dashLunchPlaceType"></small></div>
+                  <button type="button" id="lunchRollBtn" class="ui-btn" onclick="rollLunch()">สุ่มร้านให้เลย</button>
+                </section>
+                <section class="ui-card hidden" id="myLineBannerAlert">
+                  <div class="ui-row"><span class="grow"><b>รับการแจ้งเตือนทาง LINE</b></span><button type="button" class="ui-btn" onclick="showView('settings')">ผูกบัญชี</button></div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Knowledge Base View -->
+        <section id="view-kb" class="view ui g-know hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head">
+              <h1>คลังความรู้</h1>
+              <button type="button" class="ui-btn main hidden" id="addFileBtn" onclick="fileInput.click()"><i data-lucide="plus"></i>เพิ่มไฟล์</button>
+              <input type="file" id="fileInput" multiple hidden accept=".pdf,.csv,.txt,.md,.png,.jpg,.jpeg,.bmp,.webp,.docx,.xlsx,.pptx,.ppt">
+            </header>
+            <div class="ui-tabs" id="kbTabs">
+              <button type="button" data-tab="files" class="active" onclick="switchKBSubTab('files')">ไฟล์</button>
+              <button type="button" data-tab="crawler" onclick="switchKBSubTab('crawler')">เว็บไซต์</button>
+              <button type="button" data-tab="search" onclick="switchKBSubTab('search')">ค้นหาทุกที่</button>
+              <button type="button" data-tab="summary" onclick="switchKBSubTab('summary')">สรุปด้วย AI</button>
+            </div>
+
+            <div id="kb-files" class="kb-cols">
+              <nav id="kbCategorySidebar" class="ui-tabs" aria-label="หมวดหมู่"></nav>
+              <div class="ui-card">
+                <header>
+                  <div class="ui-search"><i data-lucide="search"></i><input class="ui-input" id="kbSearchInput" type="search" placeholder="ค้นหาในไฟล์" aria-label="ค้นหาในไฟล์"></div>
+                  <button type="button" class="ui-icon hidden" id="kbCatBtn" onclick="openKBCategorySettings(kb.cat)" title="ตั้งค่าหมวดหมู่นี้" aria-label="ตั้งค่าหมวดหมู่นี้"><i data-lucide="settings"></i></button>
+                  <button type="button" class="ui-icon" id="refreshFilesBtn" title="ตรวจหาไฟล์ใหม่" aria-label="ตรวจหาไฟล์ใหม่"><i data-lucide="refresh-cw"></i></button>
+                </header>
+                <div id="uploadProgress" class="hidden" role="status"><span id="progressLabel"></span><div class="ui-meter"><i id="progressBar"></i></div></div>
+                <div id="bulkActionBar" class="ui-bar hidden"></div>
+                <div id="fileList" class="ui-list"></div>
+              </div>
+            </div>
+
+            <div id="kb-crawler" class="ui-stack hidden">
+              <form id="crawlForm" class="ui-card ui-form" onsubmit="event.preventDefault(); handleCrawlerIngest()">
+                <label>ลิงก์เว็บไซต์ที่ให้ AI อ่าน<input class="ui-input" type="url" name="url" required placeholder="https://"></label>
+                <div class="ui-form two">
+                  <label>หมวดหมู่<select class="ui-input" name="category_id"></select></label>
+                  <label>แผนก
+                    <select class="ui-input" name="department">
+                      <option value="General">ทุกแผนก</option><option value="Sales">ฝ่ายขาย</option><option value="IT">ไอที</option><option value="HR">ฝ่ายบุคคล</option>
+                    </select>
+                  </label>
+                  <label>จำนวนหน้า
+                    <select class="ui-input" name="max_pages">
+                      <option value="1">เฉพาะหน้านี้</option><option value="3">รวมหน้าย่อย ไม่เกิน 3 หน้า</option><option value="5">รวมหน้าย่อย ไม่เกิน 5 หน้า</option><option value="10">รวมหน้าย่อย ไม่เกิน 10 หน้า</option><option value="20">รวมหน้าย่อย ไม่เกิน 20 หน้า</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="ui-actions">
+                  <button type="button" class="ui-btn" onclick="handleCrawlerPreview(this)">ดูตัวอย่าง</button>
+                  <button class="ui-btn main" id="crawlBtn">เพิ่มเว็บไซต์</button>
+                </div>
+              </form>
+              <div class="ui-card"><h2>เว็บไซต์ที่ AI อ่านแล้ว</h2><div id="crawledWebsitesList" class="ui-list"></div></div>
+            </div>
+
+            <div id="kb-search" class="ui-card hidden">
+              <div class="ui-search"><i data-lucide="search"></i><input class="ui-input" id="searchInput" type="search" placeholder="ค้นหาไฟล์ โพสต์ ข้อความ และนัดหมาย" aria-label="ค้นหาทุกที่" autocomplete="off"></div>
+              <div id="searchResults" class="ui-list"></div>
+            </div>
+
+            <div id="kb-summary" class="ui-stack hidden">
+              <form id="summaryForm" class="ui-card ui-form" onsubmit="event.preventDefault(); generateGlobalSummary()">
+                <div class="ui-form two">
+                  <label>หมวดหมู่<select class="ui-input" name="category_id"></select></label>
+                  <label>เน้นเรื่อง (ไม่ใส่ก็ได้)<input class="ui-input" name="focus" placeholder="เช่น วันลา สวัสดิการ"></label>
+                </div>
+                <div class="ui-actions"><button class="ui-btn main" id="summaryBtn">สรุปเอกสาร</button></div>
+              </form>
+              <div id="summaryResult" class="ui-card hidden">
+                <header><h2>สรุป</h2><button type="button" class="ui-btn" onclick="copyText($('summaryOutput').innerText)"><i data-lucide="copy"></i>คัดลอก</button></header>
+                <div id="summaryOutput" class="prose"></div>
+                <small id="summaryRefs"></small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Google Drive View -->
+        <section id="view-drive" class="view ui g-know hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head">
+              <h1>Google Drive</h1>
+              <button type="button" class="ui-icon" onclick="loadDriveContents(state.drive.currentFolderId)" title="โหลดใหม่" aria-label="โหลดใหม่"><i data-lucide="refresh-cw"></i></button>
+            </header>
+            <div class="ui-card">
+              <nav id="driveBreadcrumbs" class="ui-bar" aria-label="ตำแหน่งโฟลเดอร์"></nav>
+              <div id="driveGrid" class="ui-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Analytics (Charts) View -->
+        <section id="view-viz" class="view ui g-know hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head">
+              <h1>วิเคราะห์ข้อมูล</h1>
+              <div><select class="ui-input auto" id="dvFile" aria-label="ไฟล์ข้อมูล" onchange="loadDvFile()"></select></div>
+            </header>
+            <div class="ui-tabs" id="dvTabs">
+                <button type="button" data-tab="chart" class="active" onclick="showDvTab('chart')">กราฟ</button>
+                <button type="button" data-tab="table" onclick="showDvTab('table')">ตาราง</button>
+              </div>
+            <div id="dvNone" class="ui-card ui-notice hidden">
+              {{ face('lost') }}
+              <h2>ยังไม่มีไฟล์ข้อมูล</h2>
+              <p>เพิ่มไฟล์ CSV ในคลังความรู้ แล้วกลับมาดูเป็นกราฟหรือตารางได้ที่นี่</p>
+              <button type="button" class="ui-btn main" onclick="showView('kb')">ไปที่คลังความรู้</button>
+            </div>
+            <div id="dvBody" class="ui-cols hidden">
+              <div>
+              <div id="dvChartPart" class="ui-card">
+                <div class="ui-form three">
+                  <label>แสดงตาม<select class="ui-input" id="dvX" onchange="renderDvChart()"></select></label>
+                  <label>ตัวเลขที่ดู<select class="ui-input" id="dvY" onchange="renderDvChart()"></select></label>
+                  <div class="ui-tabs" id="dvTypes" role="group" aria-label="แบบกราฟ">
+                    <button type="button" data-type="bar" class="active" onclick="setDvType('bar')">แท่ง</button>
+                    <button type="button" data-type="line" onclick="setDvType('line')">เส้น</button>
+                    <button type="button" data-type="pie" onclick="setDvType('pie')">วงกลม</button>
+                  </div>
+                </div>
+                <div id="dvNums" class="ui-nums"></div>
+                <div class="dv-plot"><canvas id="dvCanvas" role="img" aria-label="กราฟของข้อมูลที่เลือก ดูตัวเลขทั้งหมดได้ในแท็บตาราง"></canvas></div>
+                <p id="dvNoNumbers" class="ui-empty hidden">คอลัมน์นี้ไม่มีตัวเลข เลือกคอลัมน์อื่นในช่อง "ตัวเลขที่ดู"</p>
+                <div class="ui-actions"><button type="button" class="ui-btn" onclick="saveDvChart()"><i data-lucide="download"></i>บันทึกเป็นรูป</button></div>
+              </div>
+              <div id="dvTablePart" class="ui-card hidden">
+                <details><summary>เลือกคอลัมน์ที่แสดง</summary><div id="dvColumns" class="ui-checks"></div></details>
+                <div class="ui-scroll"><table class="ui-table" id="dvTable"></table></div>
+                <div class="ui-bar">
+                  <button type="button" class="ui-icon" id="dvPrev" onclick="dv.page--; renderDvTable()" title="หน้าก่อน" aria-label="หน้าก่อน"><i data-lucide="chevron-left"></i></button>
+                  <span id="dvPage"></span>
+                  <button type="button" class="ui-icon" id="dvNext" onclick="dv.page++; renderDvTable()" title="หน้าถัดไป" aria-label="หน้าถัดไป"><i data-lucide="chevron-right"></i></button>
+                  <button type="button" class="ui-btn" style="margin-left: auto" onclick="exportDv()"><i data-lucide="download"></i>ดาวน์โหลด CSV</button>
+                </div>
+              </div>
+              </div>
+              <div>
+              <div class="ui-card">
+                <header>
+                  <div class="ui-search"><i data-lucide="search"></i><input class="ui-input" id="dvSearch" type="search" placeholder="ค้นหาในข้อมูล" aria-label="ค้นหาในข้อมูล" oninput="dv.page = 1; renderDv()"></div>
+                  <button type="button" class="ui-btn" onclick="addDvFilter()"><i data-lucide="list-filter"></i>เพิ่มเงื่อนไข</button>
+                </header>
+                <div id="dvFilters"></div>
+                <small id="dvCount"></small>
+              </div>
+              <div class="ui-card">
+                <header><h2>สรุปด้วย AI</h2><button type="button" class="ui-btn" onclick="explainDv(this)">สรุปข้อมูลนี้</button></header>
+                <div id="dvAi" class="prose"></div>
+              </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+
+
+        <section id="view-calendar" class="view ui g-main hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head">
+              <div class="cal-nav">
+                <h1 id="calendarMonth"></h1>
+                <button type="button" class="ui-icon" id="prevMonth" title="เดือนก่อน" aria-label="เดือนก่อน"><i data-lucide="chevron-left"></i></button>
+                <button type="button" class="ui-icon" id="nextMonth" title="เดือนถัดไป" aria-label="เดือนถัดไป"><i data-lucide="chevron-right"></i></button>
+                <button type="button" class="ui-btn" id="calTodayBtn" onclick="goCalendarToday()">วันนี้</button>
+              </div>
+              <div class="ui-search"><i data-lucide="search"></i><input type="search" id="calendarSearchInput" class="ui-input" placeholder="ค้นหา" aria-label="ค้นหากิจกรรม"></div>
+              <button type="button" class="ui-icon" popovertarget="calMenu" id="calMenuBtn" title="อื่นๆ" aria-label="อื่นๆ"><i data-lucide="ellipsis"></i></button>
+              <div id="calMenu" popover class="ui ui-menu" onclick="this.hidePopover()"
+                onbeforetoggle="const r = calMenuBtn.getBoundingClientRect(); this.style.right = innerWidth - r.right + 'px'; this.style.top = r.bottom + 8 + 'px'">
+                <button type="button" class="ui-row" id="archivePastSchedulesBtn"><i data-lucide="archive"></i>เก็บกิจกรรมที่ผ่านไปแล้ว</button>
+                <button type="button" class="ui-row" id="exportCalendarBtn"><i data-lucide="download"></i>ดาวน์โหลดปฏิทิน</button>
+              </div>
+              <button type="button" class="ui-btn main" id="addScheduleBtn" aria-label="เพิ่มกิจกรรม"><i data-lucide="plus"></i><span>เพิ่ม<span class="wide">กิจกรรม</span></span></button>
+            </header>
+            <div class="ui-tabs" id="calendarFilters">
+                      <button type="button" class="active" data-cat="all">ทั้งหมด</button>
+                      <button type="button" data-cat="Meeting">ประชุม</button>
+                      <button type="button" data-cat="Task">งาน</button>
+                      <button type="button" data-cat="Event">กิจกรรม</button>
+                      <button type="button" data-cat="Holiday">วันหยุด</button>
+                    </div>
+
+            <div class="ui-cols">
+              <div>
+                <div class="ui-card cal-card">
+                  <div class="cal" id="calendarGrid"></div>
+                </div>
+              </div>
+              <div>
+                <section class="ui-card">
+                  <header><h2>เร็วๆ นี้</h2></header>
+                  <div id="upcomingSchedules" class="ui-list"></div>
+                </section>
+                <section class="ui-card">
+                  <header><h2>งานที่ต้องทำ</h2></header>
+                  <form class="fd-extra" onsubmit="event.preventDefault(); addTodoTask()">
+                    <input id="todoInput" type="text" class="ui-input" placeholder="เพิ่มงาน" aria-label="เพิ่มงาน" maxlength="120">
+                    <button class="ui-btn">เพิ่ม</button>
+                  </form>
+                  <div class="ui-tabs" id="todoTabs" style="margin-top:8px">
+                    <button type="button" class="active" data-filter="all" onclick="setTodoFilter('all')">ทั้งหมด</button>
+                    <button type="button" data-filter="pending" onclick="setTodoFilter('pending')">ยังไม่เสร็จ</button>
+                    <button type="button" data-filter="done" onclick="setTodoFilter('done')">เสร็จแล้ว</button>
+                  </div>
+                  <div class="ui-search hidden" style="margin-top:8px"><i data-lucide="search"></i><input id="todoSearch" type="search" class="ui-input" placeholder="ค้นหางาน" aria-label="ค้นหางาน" oninput="renderTodoList()"></div>
+                  <div id="todoList" class="ui-list"></div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- Social Feed View -->
+        <section id="view-feed" class="view ui g-main hidden">
+          <div class="ui-wrap">
+            <header class="ui-head"><h1>ฟีดทีม</h1></header>
+            <div class="ui-tabs" id="feedFilters">
+              <button type="button" data-cat="All" class="active">ทั้งหมด</button>
+              <button type="button" data-cat="General">ทั่วไป</button>
+              <button type="button" data-cat="Meeting">ประชุม</button>
+              <button type="button" data-cat="Event">กิจกรรม</button>
+              <button type="button" data-cat="Holiday">วันหยุด</button>
+            </div>
+            <div class="ui-cols feed-cols">
+            <aside class="feed-side">
+            <div class="ui-card fd-compose">
+              <header><h2><label for="postInput">โพสต์ใหม่</label></h2></header>
+              <textarea id="postInput" class="ui-input" rows="3" placeholder="อยากบอกอะไรกับทีม"></textarea>
+              <div id="linkInputContainer" class="fd-extra hidden">
+                <input type="url" id="postLink" class="ui-input" placeholder="วางลิงก์ เช่น https://" aria-label="ลิงก์">
+                <button type="button" class="ui-icon" onclick="linkInputContainer.classList.add('hidden'); postLink.value='';" title="เอาลิงก์ออก" aria-label="เอาลิงก์ออก"><i data-lucide="x"></i></button>
+              </div>
+              <div id="locationInputContainer" class="fd-extra hidden">
+                <i data-lucide="map-pin"></i>
+                <span class="grow"><b id="locationBadgeTitle"></b><small id="locationBadgeSubtitle"></small></span>
+                <input type="hidden" id="postLocationName"><input type="hidden" id="postLatitude"><input type="hidden" id="postLongitude">
+                <button type="button" class="ui-link" onclick="openGoogleMapPickerModal('composer')">เปลี่ยน</button>
+                <button type="button" class="ui-icon" onclick="clearPostLocation()" title="เอาตำแหน่งออก" aria-label="เอาตำแหน่งออก"><i data-lucide="x"></i></button>
+              </div>
+              <div id="pollComposer" class="hidden">
+                <div class="fd-extra">
+                  <input type="text" id="pollQuestion" class="ui-input" placeholder="คำถามของโพล" aria-label="คำถามของโพล">
+                  <button type="button" class="ui-icon" onclick="togglePollComposer(false)" title="เอาโพลออก" aria-label="เอาโพลออก"><i data-lucide="x"></i></button>
+                </div>
+                <div id="pollOptionsContainer"></div>
+                <button type="button" class="ui-link" onclick="addPollOption()"><i data-lucide="plus"></i>เพิ่มตัวเลือก</button>
+              </div>
+              <div id="postAttachmentPreview"></div>
+              <div class="fd-tools">
+                <button type="button" class="ui-act" onclick="postFileInput.click()"><i data-lucide="paperclip"></i>ไฟล์</button>
+                <button type="button" class="ui-act" onclick="linkInputContainer.classList.remove('hidden'); postLink.focus();"><i data-lucide="link"></i>ลิงก์</button>
+                <button type="button" class="ui-act" id="postLocationToggleBtn" onclick="openGoogleMapPickerModal('composer')"><i data-lucide="map-pin"></i>ตำแหน่ง</button>
+                <button type="button" class="ui-act" onclick="togglePollComposer()"><i data-lucide="chart-bar"></i>โพล</button>
+                <input type="file" id="postFileInput" multiple class="hidden" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg">
+                <span class="fd-send">
+                  <select id="postCategory" class="ui-input" aria-label="หมวดหมู่">
+                    <option value="General">ทั่วไป</option>
+                    <option value="Meeting">ประชุม</option>
+                    <option value="Event">กิจกรรม</option>
+                    <option value="Holiday">วันหยุด</option>
+                  </select>
+                  <button type="button" id="submitPostBtn" class="ui-btn main">โพสต์</button>
+                </span>
+              </div>
+            </div>
+
+            <div id="dailyDigest" class="ui-card hidden">
+              <header><h2>สรุปข่าววันนี้</h2><button type="button" id="refreshDigestBtn" class="ui-icon" title="สรุปใหม่" aria-label="สรุปใหม่"><i data-lucide="refresh-cw"></i></button></header>
+              <div id="digestContent" style="white-space:pre-line"></div>
+            </div>
+
+            </aside>
+            <div id="feedPosts"><p class="ui-empty">กำลังโหลด</p></div>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- Settings View (Original System Settings) -->
+        <section id="view-settings" class="view ui g-main hidden">
+          <div class="ui-wrap">
+            <div class="ui-head"><h1>การตั้งค่า</h1></div>
+            <div class="ui-tabs">
+              <button type="button" class="active" data-pane="setProfile">โปรไฟล์</button>
+              <button type="button" data-pane="setLook">การแสดงผล</button>
+              <button type="button" data-pane="setSecurity">ความปลอดภัย</button>
+              <button type="button" data-pane="setConnect">บัญชีที่เชื่อม</button>
+              <button type="button" data-pane="setDevice">แจ้งเตือนและมือถือ</button>
+            </div>
+
+            <div id="setProfile" class="ui-stack two">
+              <form class="ui-card ui-form" onsubmit="saveMyProfile(event)">
+                <div class="ui-row">
+                  <span class="ui-avatar" id="mySettingsAvatar"></span>
+                  <span class="grow"><b id="mySettingsUsernameLabel"></b><small id="mySettingsHandleLabel"></small></span>
+                  <label class="ui-btn" tabindex="0" onkeydown="if (event.key === 'Enter') this.click()">เปลี่ยนรูป<input type="file" id="avatarUploadInput" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif" onchange="uploadMyAvatar(this)"></label>
+                </div>
+                <label>ชื่อที่แสดง<input id="myDisplayNameInput" class="ui-input" maxlength="60" required autocomplete="name"></label>
+                <label>หมายเหตุ<textarea id="myNotesInput" class="ui-input"></textarea></label>
+                <div class="ui-actions"><button class="ui-btn main">บันทึก</button></div>
+              </form>
+              <div class="ui-card">
+                <header><h2>สิทธิ์ของคุณ</h2></header>
+                <div id="myPermissionsList" class="ui-list"></div>
+              </div>
+            </div>
+
+            <div id="setLook" class="ui-stack two hidden">
+              <div class="ui-card ui-form">
+                <div><b>โหมดสี</b>{{ theme_switch() }}</div>
+                <label>ฟอนต์<select id="lookFont" class="ui-input" onchange="setCustomFont(this.value)"></select></label>
+                <label>ขนาดตัวอักษร<select id="lookSize" class="ui-input" onchange="setCustomFontSize(this.value)"></select></label>
+                <div><b>สีของปุ่มและลิงก์</b><div id="lookAccent" class="look-colors"></div></div>
+              </div>
+              <div class="ui-card">
+                <label class="ui-check"><input type="checkbox" id="soundFxToggle">เสียงเมื่อพิมพ์และมีแจ้งเตือน</label>
+                <label class="ui-check"><input type="checkbox" id="hapticFxToggle">สั่นเมื่อส่งหรือรับข้อความบนมือถือ</label>
+              </div>
+              <div><button type="button" class="ui-link" onclick="resetCustomUISettings()">กลับไปใช้ค่าเริ่มต้น</button></div>
+            </div>
+
+            <div id="setSecurity" class="ui-stack two hidden">
+              <form class="ui-card ui-form" onsubmit="changeMyPassword(event)">
+                <h2>เปลี่ยนรหัสผ่าน</h2>
+                <input type="text" class="hidden" autocomplete="username" value="{{ session.get('user') or '' }}" readonly>
+                <label>รหัสผ่านปัจจุบัน<input id="myCurrentPw" type="password" class="ui-input" autocomplete="current-password"></label>
+                <label>รหัสผ่านใหม่<input id="myNewPw" type="password" class="ui-input" autocomplete="new-password" required><small>อย่างน้อย 8 ตัว มีตัวพิมพ์ใหญ่ พิมพ์เล็ก ตัวเลข และสัญลักษณ์</small></label>
+                <label class="ui-check"><input type="checkbox" onchange="myCurrentPw.type = myNewPw.type = this.checked ? 'text' : 'password'">แสดงรหัสผ่าน</label>
+                <div class="ui-actions"><button class="ui-btn main">เปลี่ยนรหัสผ่าน</button></div>
+              </form>
+              <div class="ui-card">
+                <div class="ui-row">
+                  <span class="grow"><b>ยืนยันตัวตนสองชั้น</b><small id="totpStatusBadge">ถามรหัสอีกครั้งทุกครั้งที่เข้าสู่ระบบ</small></span>
+                  <button type="button" class="ui-btn" id="totpOn" onclick="start2FASetup()">เปิดใช้</button>
+                  <button type="button" class="ui-btn danger hidden" id="totpOff" onclick="disable2FA()">ปิด</button>
+                </div>
+                <div class="ui-row">
+                  <span class="grow"><b>คุกกี้</b><small>เลือกว่าจะให้เราจดจำอะไรบ้าง</small></span>
+                  <button type="button" class="ui-btn" onclick="pdpaConsent.openSettings()">ตั้งค่า</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="setConnect" class="ui-stack two hidden">
+              <div class="ui-card">
+                <div class="ui-row">
+                  <span class="grow"><b>Google</b><small id="myGoogleStatusText"></small></span>
+                  <button type="button" class="ui-btn" id="btnMyBindGoogle" onclick="bindMyGoogleAccount()">เชื่อมต่อ</button>
+                  <button type="button" class="ui-btn danger hidden" id="btnMyUnbindGoogle" onclick="unbindMyGoogle()">เลิกเชื่อม</button>
+                </div>
+                <div class="ui-row">
+                  <span class="grow"><b>เข้าสู่ระบบด้วย LINE</b><small id="myLineLoginStatusText"></small></span>
+                  <a class="ui-btn" id="btnMyBindLineWeb" href="/api/line/login-init">เชื่อมต่อ</a>
+                </div>
+                <div class="ui-row">
+                  <span class="grow"><b>รับแจ้งเตือนทาง LINE</b><small id="myLineBotStatusText"></small></span>
+                  <button type="button" class="ui-btn" id="btnMyBindLine" onclick="openUserLineBindModal()">เชื่อมต่อ</button>
+                  <button type="button" class="ui-btn hidden" id="btnTestBriefing" onclick="testMorningBriefing()">ส่งสรุปวันนี้</button>
+                  <button type="button" class="ui-btn danger hidden" id="btnMyUnbindLine" onclick="unbindMyLine()">เลิกเชื่อม</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="setDevice" class="ui-stack two hidden">
+              <div class="ui-card">
+                <div class="ui-row">
+                  <span class="grow"><b>แจ้งเตือนบนเครื่องนี้</b><small id="notifStatusText">ปิดอยู่</small></span>
+                  <button type="button" class="ui-btn" id="requestNotifBtn">เปิดใช้</button>
+                  <button type="button" class="ui-btn hidden" id="testNotifBtn">ลองส่ง</button>
+                </div>
+                <div class="ui-row">
+                  <span class="grow"><b>เข้าสู่ระบบบนคอมพิวเตอร์ด้วยมือถือเครื่องนี้</b><small>สแกน QR ที่หน้าเข้าสู่ระบบ</small></span>
+                  <button type="button" class="ui-btn" onclick="openQRScanner()">สแกน QR</button>
+                </div>
+                <div class="ui-row" id="pwaInstallSection">
+                  <span class="grow"><b>ติดตั้งแอป</b><small>เปิด OrgChat จากหน้าจอหลักได้เหมือนแอปทั่วไป</small></span>
+                  <button type="button" class="ui-btn" id="installAppBtn">ติดตั้ง</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Leave Management View -->
+        <section id="view-leave" class="view ui g-work hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head"><h1>ลางาน</h1></header>
+            <div class="ui-tabs">
+              <button type="button" class="active" data-pane="leaveMine">ขอลา</button>
+              <button type="button" data-pane="leaveCalendarCard" id="leaveCalendarTitle">ปฏิทินวันลา</button>
+            </div>
+
+            <div class="ui-cols half" id="leaveMine">
+              <form class="ui-card" id="leaveRequestForm">
+                <header><h2>ขอลา</h2></header>
+                <div class="ui-form">
+                  <div>
+                    <label>ประเภทการลา
+                      <select id="leaveType" class="ui-input">
+                        <option value="Sick">ลาป่วย</option>
+                        <option value="Personal">ลากิจ</option>
+                        <option value="Vacation">ลาพักร้อน</option>
+                        <option value="Military">ลาเกณฑ์ทหาร</option>
+                        <option value="Maternity">ลาคลอด</option>
+                        <option value="Other">ลาอื่นๆ</option>
+                      </select>
+                    </label>
+                    <small>ลาพักร้อนแจ้งล่วงหน้า 3 วัน ลากิจแจ้งล่วงหน้า 1 วัน</small>
+                  </div>
+                  <div class="ui-form half">
+                    <label>วันแรก<input type="date" id="leaveStartDate" class="ui-input" required oninput="if (!leaveEndDate.value || leaveEndDate.value < this.value) leaveEndDate.value = this.value"></label>
+                    <label>วันสุดท้าย<input type="date" id="leaveEndDate" class="ui-input" required></label>
+                  </div>
+                  <label>เหตุผล<textarea id="leaveReason" class="ui-input" rows="3" placeholder="เช่น ไปธุระกับครอบครัว"></textarea></label>
+                  <button type="submit" class="ui-btn main big">ส่งคำขอลา</button>
+                </div>
+              </form>
+              <div>
+            <div class="ui-card">
+              <header><h2>วันลาที่เหลือ ปี <span id="leaveQuotaYear"></span></h2></header>
+              <div class="ui-nums">
+                {% for key, label in [('sick', 'ลาป่วย'), ('personal', 'ลากิจ'), ('vacation', 'ลาพักร้อน'), ('other', 'ลาอื่นๆ')] %}
+                <div>{{ label }}<b id="{{ key }}Remaining">-</b><small>จาก <span id="{{ key }}Max">-</span> วัน</small></div>
+                {% endfor %}
+              </div>
+            </div>
+              <section class="ui-card">
+                <header><h2>คำขอของฉัน</h2></header>
+                <div id="leaveHistoryList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+              </section>
+              </div>
+            </div>
+
+            <section class="ui-card cal-card hidden" id="leaveCalendarCard">
+              <header>
+                <h2 id="teamCalendarMonthLabel"></h2>
+                <button type="button" class="ui-icon" onclick="changeTeamCalendarMonth(-1)" title="เดือนก่อน" aria-label="เดือนก่อน"><i data-lucide="chevron-left"></i></button>
+                <button type="button" class="ui-icon" onclick="changeTeamCalendarMonth(1)" title="เดือนถัดไป" aria-label="เดือนถัดไป"><i data-lucide="chevron-right"></i></button>
+              </header>
+              <div class="cal" id="teamLeaveCalendarGrid"></div>
+            </section>
+          </div>
+        </section>
+
+        <!-- Time Attendance & GPS Clock-in View -->
+        <section id="view-attendance" class="view ui g-main hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head">
+              <h1>ลงเวลาเข้างาน</h1>
+              <button type="button" class="ui-icon" onclick="initAttendanceSystem()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+            </header>
+
+            <div class="at-grid">
+            <div class="at-clock-box">
+            <div class="ui-card at-clock">
+              <div class="at-ring zero" id="attRing" role="img" aria-label="ชั่วโมงทำงานวันนี้">
+                <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="54"/><circle class="val" cx="60" cy="60" r="54" pathLength="100"/></svg>
+                <div><b id="attLiveClock">--:--:--</b><small>ทำงาน <span id="attLiveDuration">0:00</span> ชม.</small></div>
+              </div>
+              <div class="at-main">
+                <p class="ui-muted" id="attLiveDate"></p>
+                <dl class="at-times">
+                  <div id="attStepIn"><dt>เข้างาน</dt><dd><b id="attCheckInTime">-</b><small id="attCheckInBadge"></small></dd></div>
+                  <div id="attStepOut"><dt>เลิกงาน</dt><dd><b id="attCheckOutTime">-</b><small id="attCheckOutBadge"></small></dd></div>
+                </dl>
+                <button type="button" id="attClockBtn" class="ui-btn main big" onclick="handleClockAction()">ลงเวลาเข้างาน</button>
+                <p id="attGpsStatus" class="ui-muted" aria-live="polite"></p>
+                <p id="attGpsHelp" class="hidden">
+                  <button type="button" class="ui-link" onclick="requestLocationPermissionPrompt()">ตรวจตำแหน่งของฉัน</button>
+                  <button type="button" class="ui-link" onclick="showLocationPermissionGuideModal()">วิธีเปิดตำแหน่ง</button>
+                </p>
+              </div>
+            </div>
+            </div>
+
+            <section class="ui-card at-month hidden" id="attMyMonth">
+              <header><h2>30 วันที่ผ่านมา</h2><p class="at-key"><span class="ok">ตรงเวลา</span><span class="bad">เข้าสาย</span><span class="warn">นอกพื้นที่</span></p></header>
+              <div id="attMyNums"></div>
+              <div id="attMyBars" class="at-strip" role="img"></div>
+              <p id="attMyAxis" class="at-axis" aria-hidden="true"></p>
+            </section>
+
+            <section class="ui-card at-hist">
+              <header><h2>ประวัติของฉัน</h2></header>
+              <div id="attHistoryTableBody" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+            </section>
+
+            <section id="attOrgSummaryCard" class="ui-card hidden">
+              <header><h2>ทีมวันนี้</h2>
+                <p class="at-sum">ลงเวลาแล้ว <b id="attOrgClockedIn">0</b> จาก <b id="attOrgTotalMembers">0</b> คน<span id="attOrgRest"> · ยังไม่ลงเวลา <b id="attOrgNotClockedIn">0</b></span><span id="attOrgLateBox"> · เข้าสาย <b id="attOrgLate">0</b></span></p>
+              </header>
+              <div id="attOrgMembersList" class="ui-list"></div>
+            </section>
+            </div>
+          </div>
+        </section>
+
+
+
+        <!-- Admin Dashboard View -->
+        <section id="view-admin" class="view ui g-admin hidden">
+          <div class="ui-wrap">
+            <div class="ui-head"><h1>แผงควบคุม</h1></div>
+            <div class="ui-tabs">
+              <button type="button" class="active" data-pane="adminOverview">ภาพรวม</button>
+              <button type="button" data-pane="adminUsers">ผู้ใช้</button>
+              {% if is_superadmin %}<button type="button" data-pane="adminSecurity">ตรวจความปลอดภัย</button>{% endif %}
+              <button type="button" data-pane="adminSystem">ระบบ</button>
+            </div>
+
+            <div id="adminOverview" class="ui-stack">
+              <div class="ui-card"><div id="adminNums"></div></div>
+              <div class="ui-cols admin-cols">
+                <div class="ui-card"><header><h2>การใช้งาน 7 วัน</h2></header><div class="dv-plot"><canvas id="activityChart"></canvas></div></div>
+                <div class="ui-card"><header><h2>การเข้าสู่ระบบ 30 วัน</h2><button type="button" class="ui-link" onclick="showView('org'); switchOrgTab('logs')">ดูบันทึก</button></header><div id="adminSecNums"></div><div class="dv-plot"><canvas id="loginChart"></canvas></div></div>
+                <div class="ui-card"><header><h2>คนที่โพสต์มากที่สุด</h2></header><div id="adminPosters" class="ui-list"></div></div>
+              </div>
+            </div>
+
+            <div id="adminUsers" class="ui-stack hidden">
+              <div class="ui-card">
+                <header>
+                  <div class="ui-search"><i data-lucide="search"></i><input type="search" id="adminUserSearch" class="ui-input" placeholder="ค้นหาผู้ใช้" aria-label="ค้นหาผู้ใช้" oninput="adminUserList.innerHTML = adminUserRows()"></div>
+                  <small id="adminUserCount"></small>
+                  <button type="button" class="ui-btn main" onclick="openCreateUserModal()"><i data-lucide="user-plus"></i>เพิ่มผู้ใช้</button>
+                </header>
+                <div id="adminUserList" class="ui-list"></div>
+              </div>
+            </div>
+
+            {% if is_superadmin %}
+            <div id="adminSecurity" class="ui-stack hidden">
+              <div class="ui-card"><header><div id="secNums"></div><a class="ui-btn" href="/api/security/export-report" download><i data-lucide="download"></i>รายงาน PDF</a></header></div>
+              <div class="ui-card">
+                {% for id, title, text in [('files', 'ไฟล์ของระบบ', 'หาไฟล์ที่ถูกแก้โดยไม่ได้รับอนุญาต'), ('kb', 'คลังความรู้', 'หาไฟล์ซ้ำ ไฟล์ว่าง และไฟล์ที่หายไป'), ('users', 'การใช้งาน', 'หาการดาวน์โหลดหรือส่งคำสั่งถี่ผิดปกติ')] %}
+                <div class="ui-row"><span class="grow"><b>{{ title }}</b><small>{{ text }}</small></span><button type="button" class="ui-btn" onclick="runSecurityCheck(this, '{{ id }}')">ตรวจ</button></div>
+                {% endfor %}
+                <div class="ui-row"><span class="grow"><b>ข้อมูลส่วนตัว</b><small>ระบบปิดเลขบัตร เบอร์โทร และอีเมลก่อนส่งให้ AI</small></span><button type="button" class="ui-btn" onclick="testPiiMasking()">ลองดู</button></div>
+              </div>
+              <div class="ui-card"><header><h2>IP ที่ถูกบล็อกและน่าสงสัย</h2></header><div id="secBlocked" class="ui-list"></div></div>
+              <div class="ui-card"><header><h2>เหตุการณ์ล่าสุด</h2></header><div id="secLogs" class="ui-list"></div></div>
+            </div>
+            {% endif %}
+
+            <div id="adminSystem" class="ui-stack hidden">
+              {% if is_superadmin %}
+              <div class="ui-card">
+                <label class="ui-row"><span class="grow"><b>ให้ทุกคนแก้ไฟล์ในคลังความรู้</b><small>เพิ่ม แก้ และลบไฟล์ได้</small></span><input type="checkbox" id="settingAllowUserEdit" onchange="saveAdminSetting('allow_user_edit', this.checked ? '1' : '0')"></label>
+                <label class="ui-row"><span class="grow"><b>จำกัดอีเมลที่เข้าด้วย Google</b><small>เข้าได้เฉพาะอีเมลในรายการ</small></span><input type="checkbox" id="settingEmailWhitelist" onchange="toggleEmailWhitelist(this.checked)"></label>
+              </div>
+              <div class="ui-card hidden" id="whitelistContainer">
+                <header><h2>อีเมลที่เข้าได้</h2><button type="button" class="ui-btn" onclick="addWhitelistEmail()"><i data-lucide="plus"></i>เพิ่มอีเมล</button></header>
+                <div id="whitelistEmailList" class="ui-list"></div>
+              </div>
+              {% endif %}
+              <div class="ui-card">
+                {% if is_superadmin %}<div class="ui-row"><span class="grow"><b>ข้อความแชท</b><small>ดูและลบข้อความในทุกแชท</small></span><button type="button" class="ui-btn" onclick="openAdminChatPanel()">จัดการ</button></div>{% endif %}
+                <div class="ui-row"><span class="grow"><b>การแจ้งเตือนของทุกคน</b></span><button type="button" class="ui-btn danger" onclick="adminClearAllNotifs()">ลบทั้งหมด</button></div>
+                {% if is_superadmin %}<div class="ui-row"><span class="grow"><b>คลังความรู้</b><small>เอกสารทั้งหมดที่ AI ใช้ตอบ</small></span><button type="button" class="ui-btn danger" onclick="wipeKnowledgeBase()">ล้างทั้งหมด</button></div>{% endif %}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {#- โลโก้ LINE ใช้ทั้งหน้าจัดการองค์กรและหน้า LINE -#}
+        {% macro line_logo(cls='') %}<svg class="ln-logo {{ cls }}" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="11" fill="#06C755"/><path fill="#fff" transform="translate(6 6.4) scale(1.5)" d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/></svg>{% endmacro %}
+        <!-- Org Management View -->
+        <section id="view-org" class="view ui g-admin hidden">
+          <div class="ui-wrap fit">
+            <div class="ui-head">
+              <div><h1 id="orgPanelName">จัดการองค์กร</h1><small id="orgQuotaUsageText"></small></div>
+              <button type="button" class="ui-btn main" onclick="showInviteMemberModal()"><i data-lucide="user-plus"></i>เชิญสมาชิก</button>
+            </div>
+            <div class="side-cols">
+              <nav class="ui-tabs" aria-label="หมวดของหน้าจัดการองค์กร">
+                {% for group, items in [
+                  ('คน', [('members', 'สมาชิก', 'users'), ('departments', 'แผนก', 'layers'), ('tree', 'ผังองค์กร', 'network')]),
+                  ('งานบุคคล', [('leave', 'การลา', 'calendar-off'), ('attendance', 'เวลาเข้างาน', 'clock'), ('approvals', 'คำขอเบิกเงิน', 'receipt')]),
+                  ('บริษัท', [('business', 'ข้อมูลบริษัท', 'building-2'), ('announcements', 'ประกาศ', 'megaphone'), ('categories', 'หมวดรายจ่าย', 'tags'), ('access', 'สิทธิ์เอกสาร', 'folder-lock'), ('connect', 'การเชื่อมต่อ', 'plug')]),
+                  ('ความปลอดภัย', [('overview', 'ภาพรวม', 'shield-check'), ('usage', 'การใช้ AI', 'sparkles'), ('security', 'นโยบาย', 'lock'), ('logs', 'บันทึกกิจกรรม', 'history')])] %}
+                <small>{{ group }}</small>
+                {% for id, label, icon in items %}<button type="button" data-pane="orgTabContent-{{ id }}"{{ ' class=active' if id == 'members' }}><i data-lucide="{{ icon }}"></i>{{ label }}</button>{% endfor %}
+                {% endfor %}
+              </nav>
+              <div>
+                <div id="orgTabContent-members" class="ui-stack">
+                  <div class="ui-card om-card">
+                    <header>
+                      <h2>สมาชิก<span id="orgMemberCount" class="om-count"></span></h2>
+                      <div id="orgSeats" class="om-seats hidden"></div>
+                    </header>
+                    <div class="ui-bar">
+                      <div class="ui-search"><i data-lucide="search"></i><input type="search" id="orgMemberSearch" class="ui-input" placeholder="ค้นหาสมาชิก" aria-label="ค้นหาสมาชิก" oninput="renderOrgMembers()"></div>
+                      <select id="orgFilterDept" class="ui-input auto" aria-label="แผนก" onchange="renderOrgMembers()"></select>
+                      <select id="orgFilterRole" class="ui-input auto" aria-label="บทบาท" onchange="renderOrgMembers()"><option value="">ทุกบทบาท</option><option value="owner">เจ้าของ</option><option value="admin">ผู้ดูแล</option><option value="member">สมาชิก</option></select>
+                      <button type="button" class="ui-icon" onclick="openOrgMembersMenu(this)" title="เพิ่มเติม" aria-label="เพิ่มเติม"><i data-lucide="ellipsis-vertical"></i></button>
+                    </div>
+                    <div class="om-cols" aria-hidden="true"><span>ชื่อ</span><span>ตำแหน่งและแผนก</span><span>เข้าร่วม</span><span>บทบาท</span></div>
+                    <div id="orgMemberList" class="ui-list om-list"></div>
+                  </div>
+                </div>
+                <div id="orgTabContent-departments" class="ui-stack hidden">
+                  <div class="ui-card">
+                    <header><h2>แผนก</h2><button type="button" class="ui-btn" onclick="openDeptModal()"><i data-lucide="plus"></i>เพิ่มแผนก</button></header>
+                    <div id="orgDepartmentsGrid" class="ui-list grid"></div>
+                  </div>
+                </div>
+                <div id="orgTabContent-tree" class="ui-stack hidden">
+                  <div class="ui-card">
+                    <header><h2>ผังองค์กร</h2><div class="ui-search"><i data-lucide="search"></i><input type="search" id="orgTreeSearchInput" class="ui-input" placeholder="ค้นหาชื่อหรือตำแหน่ง" aria-label="ค้นหาในผัง" oninput="searchOrgTreeNode(this.value)"></div></header>
+                    <div id="orgTree"></div>
+                  </div>
+                </div>
+                <div id="orgTabContent-leave" class="ui-stack hidden">
+                  <div class="ui-card">
+                    <header><h2>การลา<span id="adminLeaveWait" class="om-wait"></span></h2><button type="button" class="ui-link" onclick="showView('leave'); showPane('leaveCalendarCard')">ดูปฏิทินวันลา</button><button type="button" class="ui-icon" onclick="exportAdminLeavesToCsv()" title="ดาวน์โหลด CSV" aria-label="ดาวน์โหลด CSV"><i data-lucide="download"></i></button></header>
+                    <div class="ui-bar">
+                      <div class="ui-search"><i data-lucide="search"></i><input type="search" id="adminLeaveSearchInput" class="ui-input" placeholder="ค้นหาชื่อหรือเหตุผล" aria-label="ค้นหาคำขอลา" oninput="renderAdminLeaves()"></div>
+                      <select id="adminLeaveStatusFilter" class="ui-input auto" aria-label="สถานะ" onchange="renderAdminLeaves()"><option value="">ทุกสถานะ</option><option value="pending">รออนุมัติ</option><option value="approved">อนุมัติแล้ว</option><option value="rejected">ไม่อนุมัติ</option></select>
+                      <select id="adminLeaveTypeFilter" class="ui-input auto" aria-label="ประเภทการลา" onchange="renderAdminLeaves()"></select>
+                      <select id="adminLeaveDeptFilter" class="ui-input auto" aria-label="แผนก" onchange="renderAdminLeaves()"></select>
+                    </div>
+                    <div id="adminLeaveBatchBar" class="ui-bar hidden">
+                      <label class="ui-check"><input type="checkbox" id="masterLeaveCheckbox" onchange="toggleSelectAllLeaves(this.checked)">เลือกคำขอที่รออนุมัติทั้งหมด</label>
+                      <button type="button" class="ui-btn" onclick="adminBatchSetLeaveStatus('approved')">อนุมัติที่เลือก</button>
+                      <button type="button" class="ui-btn danger" onclick="adminBatchSetLeaveStatus('rejected')">ไม่อนุมัติที่เลือก</button>
+                    </div>
+                    <div id="adminLeaveList" class="ui-list"></div>
+                  </div>
+                </div>
+                <div id="orgTabContent-attendance" class="ui-stack hidden">
+                  <div class="ui-card">
+                    <header>
+                      <h2>เวลาเข้างาน</h2>
+                      <button type="button" class="ui-icon" onclick="setOrgAttDateOffset(-1)" title="วันก่อนหน้า" aria-label="วันก่อนหน้า"><i data-lucide="chevron-left"></i></button>
+                      <input type="date" id="orgAttDateInput" class="ui-input auto" aria-label="วันที่" data-no-th-hint="1" onchange="loadOrgAttendance(this.value)">
+                      <button type="button" class="ui-icon" onclick="setOrgAttDateOffset(1)" title="วันถัดไป" aria-label="วันถัดไป"><i data-lucide="chevron-right"></i></button>
+                      <button type="button" class="ui-icon" onclick="exportOrgAttendanceCSV()" title="ดาวน์โหลด CSV" aria-label="ดาวน์โหลด CSV"><i data-lucide="download"></i></button>
+                    </header>
+                    <div id="orgAttNums"></div>
+                    <div class="ui-bar">
+                      <div class="ui-search"><i data-lucide="search"></i><input type="search" id="orgAttSearchInput" class="ui-input" placeholder="ค้นหาชื่อ" aria-label="ค้นหาพนักงาน" oninput="renderOrgAttendance()"></div>
+                      <select id="orgAttStatusFilter" class="ui-input auto" aria-label="สถานะ" onchange="renderOrgAttendance()"><option value="">ทุกสถานะ</option><option value="in">มาแล้ว</option><option value="absent">ยังไม่ลงเวลา</option><option value="late">มาสาย</option><option value="manual_admin">ผู้ดูแลลงให้</option></select>
+                      <select id="orgAttDeptFilter" class="ui-input auto" aria-label="แผนก" onchange="renderOrgAttendance()"></select>
+                    </div>
+                    <div id="orgAttList" class="ui-list"></div>
+                  </div>
+                  <div class="ui-card">
+                    <header><h2>สรุปทั้งเดือน</h2><input type="month" id="attSumMonth" class="ui-input auto" aria-label="เดือน" onchange="loadAttendanceSummary()"></header>
+                    <div id="attSummary"></div>
+                  </div>
+                  <form class="ui-card ui-form" id="attSettings" onsubmit="saveAttendanceSettings(event)">
+                    <h2>จุดและเวลาเข้างาน</h2>
+                    <p class="ui-muted" id="attSettingsHint"></p>
+                    <label>ค้นหาสถานที่ หรือวางลิงก์ Google Maps<input type="search" id="attMapSearch" class="ui-input" placeholder="พิมพ์ชื่อแล้วกด Enter"></label>
+                    <div id="attCfgMap"></div>
+                    <div class="ui-bar">
+                      <button type="button" class="ui-btn" onclick="useMyLocationForOffice()"><i data-lucide="locate-fixed"></i>ใช้ตำแหน่งของฉัน</button>
+                      <a id="attMapGoogle" class="ui-link hidden" target="_blank" rel="noopener">เปิดใน Google Maps</a>
+                    </div>
+                    <div class="ui-form two">
+                      <label>ละติจูด<input name="office_lat" type="number" step="any" class="ui-input"></label>
+                      <label>ลองจิจูด<input name="office_lng" type="number" step="any" class="ui-input"></label>
+                      <label>รัศมีที่ลงเวลาได้ (เมตร)<input name="radius_m" type="number" min="20" max="20000" class="ui-input" required></label>
+                      <label>เวลาเข้างาน<input name="work_start" type="time" class="ui-input" required></label>
+                    </div>
+                    <div class="ui-actions"><button class="ui-btn main">บันทึก</button></div>
+                  </form>
+                </div>
+                <div id="orgTabContent-approvals" class="ui-stack hidden"></div>
+                <div id="orgTabContent-business" class="ui-stack hidden">
+                  <form class="ui-card om-biz" id="orgBusinessForm" onsubmit="saveOrgBusinessProfile(event)" oninput="drawBizPreview()" onchange="drawBizPreview()">
+                    <div class="ui-form">
+                      <header><div><h2>ข้อมูลบริษัท</h2><small>ใช้ในใบเสนอราคา ใบแทนใบเสร็จ และช่วยให้ AI อ่านใบเสร็จแม่นขึ้น</small></div></header>
+                      <fieldset class="om-sec"><legend>ชื่อและภาษี</legend><div class="ui-form two">
+                        <label>ชื่อธุรกิจ (ไทย)<input name="business_name_th" class="ui-input" required placeholder="เช่น บริษัท ตัวอย่าง จำกัด"></label>
+                        <label>ชื่อธุรกิจ (อังกฤษ)<input name="business_name_en" class="ui-input" placeholder="เช่น Example Co., Ltd."></label>
+                        <label>ประเภทธุรกิจ<select name="business_type" class="ui-input" required>{% for t in ['บริษัทจำกัด', 'ห้างหุ้นส่วนจำกัด', 'บริษัทมหาชนจำกัด', 'บุคคลธรรมดา/ร้านค้า', 'สมาคม/มูลนิธิ/องค์กร'] %}<option>{{ t }}</option>{% endfor %}</select></label>
+                        <label>เลขประจำตัวผู้เสียภาษี<input name="tax_id" class="ui-input" inputmode="numeric" maxlength="13" placeholder="13 หลัก"></label>
+                        <label>VAT<select name="vat_status" class="ui-input"><option>จด VAT แล้ว</option><option>ยังไม่จด VAT</option></select></label>
+                        <label>สาขา<select name="branch_type" class="ui-input"><option>ไม่มี</option><option>สำนักงานใหญ่</option><option>สาขา</option></select></label>
+                      </div></fieldset>
+                      <fieldset class="om-sec"><legend>ที่อยู่และเบอร์ติดต่อ</legend><div class="ui-form two">
+                        <label>ที่อยู่<input name="address_line1" class="ui-input" placeholder="เลขที่ ถนน"></label>
+                        <label>ที่อยู่ (ต่อ)<input name="address_line2" class="ui-input" placeholder="แขวงหรือตำบล"></label>
+                        <label>เขตหรืออำเภอ<input name="district" class="ui-input"></label>
+                        <label>จังหวัด<select name="province" class="ui-input"><option value="">เลือกจังหวัด</option>{% for p in 'กรุงเทพมหานคร กระบี่ กาญจนบุรี กาฬสินธุ์ กำแพงเพชร ขอนแก่น จันทบุรี ฉะเชิงเทรา ชลบุรี ชัยนาท ชัยภูมิ ชุมพร เชียงราย เชียงใหม่ ตรัง ตราด ตาก นครนายก นครปฐม นครพนม นครราชสีมา นครศรีธรรมราช นครสวรรค์ นนทบุรี นราธิวาส น่าน บึงกาฬ บุรีรัมย์ ปทุมธานี ประจวบคีรีขันธ์ ปราจีนบุรี ปัตตานี พระนครศรีอยุธยา พะเยา พังงา พัทลุง พิจิตร พิษณุโลก เพชรบุรี เพชรบูรณ์ แพร่ ภูเก็ต มหาสารคาม มุกดาหาร แม่ฮ่องสอน ยะลา ยโสธร ร้อยเอ็ด ระนอง ระยอง ราชบุรี ลพบุรี ลำปาง ลำพูน เลย ศรีสะเกษ สกลนคร สงขลา สตูล สมุทรปราการ สมุทรสงคราม สมุทรสาคร สระแก้ว สระบุรี สิงห์บุรี สุโขทัย สุพรรณบุรี สุราษฎร์ธานี สุรินทร์ หนองคาย หนองบัวลำภู อ่างทอง อุดรธานี อุทัยธานี อุตรดิตถ์ อุบลราชธานี อำนาจเจริญ'.split() %}<option>{{ p }}</option>{% endfor %}</select></label>
+                        <label>รหัสไปรษณีย์<input name="zipcode" class="ui-input" inputmode="numeric" maxlength="5"></label>
+                        <label>เบอร์โทร<input name="phone" type="tel" class="ui-input" required></label>
+                      </div></fieldset>
+                      <fieldset class="om-sec om-pics"><legend>โลโก้และลายเซ็น</legend>
+                      <div class="ui-row">
+                        <span class="grow"><b>โลโก้</b><small>ภาพสี่เหลี่ยมจัตุรัส</small></span>
+                        <img class="thumb hidden" alt="โลโก้"><input type="hidden" name="logo_url">
+                        <button type="button" class="ui-btn danger hidden" onclick="setBizImage('logo_url', '')">ลบ</button>
+                        <label class="ui-btn">เลือกรูป<input type="file" class="hidden" accept="image/*" onchange="uploadBizImage(this, 'logo_url', '/api/org/upload-logo')"></label>
+                      </div>
+                      <div class="ui-row">
+                        <span class="grow"><b>ลายเซ็น</b><small>ใช้ลงนามในเอกสาร ระบบตัดพื้นหลังให้</small></span>
+                        <img class="thumb hidden" alt="ลายเซ็น"><input type="hidden" name="signature_url">
+                        <button type="button" class="ui-btn danger hidden" onclick="setBizImage('signature_url', '')">ลบ</button>
+                        <label class="ui-btn">เลือกรูป<input type="file" class="hidden" accept="image/*" onchange="uploadBizImage(this, 'signature_url', '/api/signature/process-background')"></label>
+                      </div>
+                      </fieldset>
+                      <div class="ui-actions"><button class="ui-btn main">บันทึก</button></div>
+                    </div>
+                    <figure class="om-paper" aria-label="ตัวอย่างหัวเอกสาร">
+                      <figcaption>ตัวอย่างหัวใบเสนอราคา</figcaption>
+                      <div class="om-sheet">
+                        <div class="om-sheet-head"><span id="bizPrevLogo" class="om-logo"></span><span><b id="bizPrevName"></b><small id="bizPrevEn"></small></span></div>
+                        <p id="bizPrevAddr"></p>
+                        <p id="bizPrevTax"></p>
+                        <i class="om-lines" aria-hidden="true"><i></i><i></i><i></i><i></i></i>
+                        <div class="om-sign"><span id="bizPrevSign"></span><small>ผู้มีอำนาจลงนาม</small></div>
+                      </div>
+                    </figure>
+                  </form>
+                </div>
+                <div id="orgTabContent-announcements" class="ui-stack hidden">
+                  <div class="ui-card">
+                    <header><h2>ประกาศ</h2><button type="button" class="ui-btn" onclick="openAnnouncementModal()"><i data-lucide="plus"></i>เพิ่มประกาศ</button></header>
+                    <div id="orgAnnouncementList" class="ui-list"></div>
+                  </div>
+                </div>
+                <div id="orgTabContent-categories" class="ui-stack two hidden">
+                  <div class="ui-card">
+                    <header><h2>หมวดรายจ่าย</h2><button type="button" class="ui-btn" onclick="openCategoryModal()"><i data-lucide="plus"></i>เพิ่มหมวด</button></header>
+                    <div id="customCatList" class="ui-list"></div>
+                  </div>
+                  <div class="ui-card">
+                    <header><h2>จัดหมวดอัตโนมัติ</h2><button type="button" class="ui-btn" onclick="openCategoryRuleModal()"><i data-lucide="plus"></i>เพิ่มกฎ</button></header>
+                    <p class="ui-muted">ถ้าพบคำนี้ในใบเสร็จ AI จะลงหมวดให้ทันที</p>
+                    <div id="aiRuleList" class="ui-list"></div>
+                  </div>
+                </div>
+                <div id="orgTabContent-access" class="ui-stack hidden"></div>
+                <div id="orgTabContent-connect" class="ui-stack hidden">
+                  <div class="ui-card om-connect">
+                    <header><div><h2>การเชื่อมต่อ</h2><small>เชื่อมบริการที่บริษัทใช้อยู่ ให้ข้อมูลไหลเข้าออกเอง</small></div></header>
+                    <div class="ui-row">
+                      <span class="om-logo-tile g" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="#0066da" d="M3.4 18.6 4.5 20.4c.2.4.5.7.9.9l3.6-6.2H1.8c0 .4.1.8.3 1.2z"/><path fill="#00ac47" d="M12 8.6 8.4 2.4c-.4.2-.7.5-.9.9L1.1 14.2c-.2.4-.3.8-.3 1.2H8z"/><path fill="#ea4335" d="M19.8 21.3c.4-.2.7-.5.9-.9l.4-.7 2-3.4c.2-.4.3-.8.3-1.2H16.3l1.5 2.9z"/><path fill="#00832d" d="M12 8.6 15.6 2.4c-.4-.2-.8-.3-1.2-.3H9.6c-.4 0-.8.1-1.2.3z"/><path fill="#2684fc" d="M16 15.1H8l-3.6 6.2c.4.2.8.3 1.2.3h12.8c.4 0 .8-.1 1.2-.3z"/><path fill="#ffba00" d="M19.7 9.2 16.4 3.3c-.2-.4-.5-.7-.9-.9L12 8.6l4 6.5h7.2c0-.4-.1-.8-.3-1.2z"/></svg></span>
+                      <span class="grow"><b>Google Drive และ Sheets<em id="orgGoogleState" class="om-state"></em></b><small id="orgGoogleStatus">เชื่อมครั้งเดียว ใช้ได้ทั้งบริษัท</small></span>
+                      <a id="orgGoogleSheet" class="ui-link hidden" target="_blank" rel="noopener">เปิดชีต</a>
+                      <a id="orgGoogleDrive" class="ui-link hidden" target="_blank" rel="noopener">เปิดไดรฟ์</a>
+                      <a id="orgGoogleOn" class="ui-btn" href="/api/auth/google/start?mode=org">เชื่อมต่อ</a>
+                      <button type="button" id="orgGoogleOff" class="ui-btn danger hidden" onclick="disconnectOrgGoogle()">เลิกเชื่อม</button>
+                    </div>
+                    <div class="ui-row">
+                      <span class="om-logo-tile p" aria-hidden="true">P</span>
+                      <span class="grow"><b>PEAK<em id="peakState" class="om-state"></em></b><small id="peakSettingsStatus">ดึงใบแจ้งหนี้มากระทบยอด</small></span>
+                      <button type="button" class="ui-btn" onclick="openPeakModal()">ตั้งค่า</button>
+                    </div>
+                    <div class="ui-row">
+                      {{ line_logo() }}
+                      <span class="grow"><b>เมนูใน LINE<em id="richMenuState" class="om-state"></em></b><small id="richMenuStatus">เมนูแยกตามพนักงาน หัวหน้า และผู้ดูแล</small></span>
+                      <button type="button" class="ui-btn" id="richMenuBtn" onclick="setupRichMenus()">สร้างเมนู</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="orgTabContent-overview" class="ui-stack hidden"></div>
+                <div id="orgTabContent-usage" class="ui-stack hidden"></div>
+                <div id="orgTabContent-security" class="ui-stack hidden"></div>
+                <div id="orgTabContent-logs" class="ui-stack hidden">
+                  <div class="ui-card">
+                    <header><h2>บันทึกกิจกรรม</h2><button type="button" class="ui-btn" onclick="exportOrgAudit()"><i data-lucide="download"></i>CSV</button></header>
+                    <form class="ui-form four" id="auditForm" onsubmit="event.preventDefault(); loadOrgAudit()">
+                      <label>ผู้ใช้<input name="user" class="ui-input" autocomplete="off"></label>
+                      <label>คำค้น<input name="action" class="ui-input" autocomplete="off"></label>
+                      <label>ตั้งแต่<input name="from" type="date" class="ui-input" data-no-th-hint="1"></label>
+                      <label>ถึง<input name="to" type="date" class="ui-input" data-no-th-hint="1"></label>
+                      <button class="ui-btn">ค้นหา</button>
+                    </form>
+                    <div id="auditResult" class="ui-scroll"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+
+
+        <!-- 🛡️ 2FA Verification Modal (Login Intercept) -->
+  <div id="totpVerifyModal" class="ui ui-modal hidden">
+    <form role="dialog" aria-modal="true" aria-label="ยืนยันตัวตน" onsubmit="submit2FAVerify(); return false">
+      <header><h2>ยืนยันตัวตน</h2><button type="button" class="ui-icon" data-close onclick="cancel2FAVerify()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button></header>
+      <div class="body ui-form">
+        <p id="totpVerifyHint"></p>
+        <label>รหัสยืนยัน<input id="totpVerifyCodeInput" class="ui-input" autocomplete="one-time-code" required></label>
+        <p id="totpVerifyError" class="bad hidden" role="alert"></p>
+        <div id="btnSendVerifyEmailOTPContainer" class="hidden"><button type="button" class="ui-link" onclick="send2FAEmailOTP(true)" id="btnVerifyResendEmailOTP"><span id="btnVerifyResendEmailOTPLabel">ส่งรหัสไปที่อีเมล</span></button></div>
+      </div>
+      <footer><button class="ui-btn main">เข้าสู่ระบบ</button></footer>
+    </form>
+  </div>
+
+        <!-- Notifications View -->
+        <section id="view-notifications" class="view ui g-main hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head">
+              <h1>การแจ้งเตือน</h1>
+              <button type="button" class="ui-btn" id="notifReadAllBtn" onclick="readAllNotifications()">อ่านแล้วทั้งหมด</button>
+              <button type="button" class="ui-icon" id="notifClearBtn" onclick="clearAllNotifications()" title="ลบทั้งหมด" aria-label="ลบการแจ้งเตือนทั้งหมด"><i data-lucide="trash-2"></i></button>
+            </header>
+            <div class="ui-tabs" id="notifFilterBar">
+              <button type="button" class="active" onclick="setNotificationFilter('all')" data-filter="all">ทั้งหมด</button>
+              <button type="button" onclick="setNotificationFilter('unread')" data-filter="unread">ยังไม่อ่าน <span id="pillCountUnread"></span></button>
+              <button type="button" onclick="setNotificationFilter('leave')" data-filter="leave">คำขอลา</button>
+              <button type="button" onclick="setNotificationFilter('feed')" data-filter="feed">ฟีดทีม</button>
+              <button type="button" onclick="setNotificationFilter('system')" data-filter="system">ระบบและประกาศ</button>
+            </div>
+            <div id="notificationsContainer"><p class="ui-empty">กำลังโหลด</p></div>
+          </div>
+        </section>
+
+        <!-- Whiteboard View -->
+        <section id="view-whiteboard" class="view ui g-work hidden">
+          <header class="ui-head wb-head">
+            <h1>ไวท์บอร์ด</h1>
+            <button type="button" class="ui-btn danger" onclick="askFirst('ล้างกระดานของทุกคนใช่ไหม').then(yes => yes && clearWhiteboardLocal(true))">ล้างกระดาน</button>
+            <button type="button" class="ui-btn" onclick="downloadWhiteboard()"><i data-lucide="download"></i>บันทึกเป็นรูป</button>
+          </header>
+          <div id="whiteboardContainer">
+            <canvas id="whiteboardCanvas"></canvas>
+            <canvas id="whiteboardOverlay" aria-label="กระดานวาดร่วมกัน"></canvas>
+          </div>
+          <div class="wb-tools">
+            {% for tool, icon, label in [('pencil', 'pencil', 'ดินสอ'), ('eraser', 'eraser', 'ยางลบ'), ('line', 'minus', 'เส้นตรง'), ('rect', 'square', 'สี่เหลี่ยม'), ('circle', 'circle', 'วงกลม'), ('text', 'type', 'ข้อความ')] %}
+            <button type="button" class="ui-icon wb-tool-btn{{ ' on' if loop.first }}" id="tool-{{ tool }}" onclick="setWhiteboardTool('{{ tool }}')" title="{{ label }}" aria-label="{{ label }}"><i data-lucide="{{ icon }}"></i></button>
+            {% endfor %}
+            <i class="gap"></i>
+            {% for color, label in [('auto', 'สีเข้ม'), ('#ef4444', 'สีแดง'), ('#3b82f6', 'สีน้ำเงิน'), ('#10b981', 'สีเขียว'), ('#f59e0b', 'สีส้ม')] %}
+            <button type="button" class="ui-icon wb-color-btn{{ ' on' if loop.first }}" style="--c: {{ 'var(--text)' if color == 'auto' else color }}" onclick="setWhiteboardColor('{{ color }}', this)" title="{{ label }}" aria-label="{{ label }}"></button>
+            {% endfor %}
+            <i class="gap"></i>
+            <label class="ui-check">ขนาดเส้น<input type="range" min="1" max="20" value="3" id="brushSize"></label>
+          </div>
+        </section>
+
+        <!-- Kanban Board View -->
+        <section id="view-kanban" class="view ui g-work hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head">
+              <h1>กระดานงาน</h1>
+              <button type="button" class="ui-btn hidden" id="kanbanPermsBtn" onclick="openKanbanPermissionsModal()"><i data-lucide="shield"></i>ตั้งค่าสิทธิ์</button>
+              <button type="button" class="ui-btn main" id="addKanbanCardBtn" onclick="openKanbanCard()"><i data-lucide="plus"></i>เพิ่มงาน</button>
+            </header>
+            <div id="kanbanBoard"></div>
+          </div>
+        </section>
+
+        <!-- Internal Wiki View -->
+        <section id="view-wiki" class="view ui g-know hidden">
+            <div id="wikiHome" class="ui-wrap fit">
+              <header class="ui-head">
+                <h1>วิกิองค์กร</h1>
+                <button type="button" class="ui-btn main" onclick="editWikiPage(true)"><i data-lucide="plus"></i>เขียนบทความ</button>
+              </header>
+              <div class="ui-card">
+                <header>
+                  <div class="ui-search"><i data-lucide="search"></i><input class="ui-input" id="wikiSearch" type="search" placeholder="ค้นหาบทความ" aria-label="ค้นหาบทความ" oninput="clearTimeout(this.t); this.t = setTimeout(loadWikiPages, 300)"></div>
+                </header>
+                <div id="wikiPagesList" class="ui-list grid"></div>
+              </div>
+            </div>
+            <div id="wikiArticle" class="ui-wrap hidden">
+              <header class="ui-head">
+                <div><button type="button" class="ui-link" onclick="loadWikiPages()"><i data-lucide="arrow-left"></i>บทความทั้งหมด</button></div>
+                <button type="button" class="ui-btn" onclick="editWikiPage()"><i data-lucide="pencil"></i>แก้ไข</button>
+                <button type="button" class="ui-icon" onclick="wikiMenu(this)" title="ดาวน์โหลดหรือลบ" aria-label="ดาวน์โหลดหรือลบ"><i data-lucide="ellipsis"></i></button>
+              </header>
+              <article class="ui-card">
+                <h1 id="wikiTitle"></h1>
+                <small id="wikiMeta"></small>
+                <div id="wikiContent" class="prose"></div>
+              </article>
+            </div>
+            <form id="wikiEditor" class="ui-wrap hidden" onsubmit="event.preventDefault(); saveWikiPage()">
+              <header class="ui-head">
+                <h1>เขียนบทความ</h1>
+                <button type="button" class="ui-btn" onclick="showWikiPart(_wikiPage ? 'wikiArticle' : 'wikiHome')">ยกเลิก</button>
+                <button class="ui-btn main" name="save">บันทึก</button>
+              </header>
+              <div class="ui-card ui-form">
+                <label>ชื่อบทความ<input class="ui-input" name="title" required autocomplete="off"></label>
+                <label>เนื้อหา<textarea class="ui-input" name="content" rows="18"></textarea></label>
+                <small>ขึ้นต้นบรรทัดด้วย # เพื่อทำหัวข้อ และ - เพื่อทำรายการ ครอบคำด้วย **สองดอกจัน** เพื่อทำตัวหนา</small>
+              </div>
+            </form>
+        </section>
+
+        <!-- AI Customer Support Draft Generator View -->
+        <section id="view-reply-assistant" class="view ui g-know hidden">
+          <div class="ui-wrap fit">
+            <header class="ui-head"><h1>ช่วยตอบแชทลูกค้า</h1></header>
+            <div class="ui-cols half ra-cols">
+            <form id="raForm" class="ui-card ra-card" onsubmit="event.preventDefault(); generateAIDraft()">
+              <header><h2>ข้อความจากลูกค้า</h2></header>
+              <textarea class="ui-input ra-text" name="query" required aria-label="ข้อความจากลูกค้า" placeholder="วางข้อความที่ลูกค้าส่งมา เช่น &quot;ส่งของกี่วันคะ เก็บเงินปลายทางได้ไหม&quot;" onkeydown="if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') this.form.requestSubmit()"></textarea>
+              <fieldset class="ra-tone">
+                <legend>น้ำเสียง</legend>
+                {% for value, label in [('formal', 'สุภาพ เป็นทางการ'), ('friendly', 'เป็นกันเอง'), ('sales', 'ชวนให้ซื้อ'), ('concise', 'สั้น ตรงคำถาม')] %}
+                <label><input type="radio" name="tone" value="{{ value }}"{% if loop.first %} checked{% endif %}>{{ label }}</label>
+                {% endfor %}
+              </fieldset>
+              <label class="ra-src">หาคำตอบจาก<select class="ui-input" name="file_id"><option value="">ทุกไฟล์ในคลังความรู้</option></select></label>
+              <footer class="ra-foot"><small class="desk">กด Ctrl + Enter เพื่อร่างได้เลย</small><button class="ui-btn main" id="raSubmitBtn"><i data-lucide="sparkles"></i>ร่างคำตอบ</button></footer>
+            </form>
+            <section class="ui-card ra-card">
+              <header><h2>คำตอบที่ร่างให้</h2><button type="button" class="ui-btn ra-copy hidden" onclick="copyText($('raDraft').value)"><i data-lucide="copy"></i>คัดลอก</button></header>
+              <div id="raEmpty" class="ra-empty">
+                {{ face('ok') }}
+                <ol>
+                  <li>วางข้อความที่ลูกค้าส่งมา</li>
+                  <li>เลือกน้ำเสียงที่อยากตอบ</li>
+                  <li>กดร่างคำตอบ แก้ได้ตามใจ แล้วคัดลอกไปส่ง</li>
+                </ol>
+                <small>AI ตอบจากไฟล์ในคลังความรู้ขององค์กร</small>
+              </div>
+              <div id="raResult" class="ra-result hidden">
+                <textarea class="ui-input ra-text" id="raDraft" aria-label="คำตอบที่ร่างให้"></textarea>
+                <p id="raTips" class="ra-tips"></p>
+              </div>
+            </section>
+            </div>
+          </div>
+        </section>
+
+        <!-- Reconciliation View -->
+        <section id="view-reconciliation" class="view ui g-money hidden">
+          <div class="ui-wrap">
+            <header class="ui-head"><h1>กระทบยอด</h1><small id="reconLastRun"></small></header>
+
+            <form id="reconForm" class="ui-card" onsubmit="runReconciliation(event)">
+              <p class="ui-muted" style="margin-bottom:8px">เทียบยอดขายออนไลน์ คลังสินค้า และบัญชี แล้วบอกรายการที่ไม่ตรงกัน</p>
+              {% for name, label, hint in [('marketplace', 'ยอดขาย', 'ไฟล์จาก Shopee หรือ Lazada'), ('shipnity', 'คลังสินค้า', 'ไฟล์จาก Shipnity')] %}
+              <div class="ui-row">
+                <span class="grow"><b>{{ label }}</b><small>{{ hint }}</small></span>
+                <label class="ui-btn">เลือกไฟล์<input type="file" name="{{ name }}" class="sr-only" multiple accept=".xlsx,.xls,.csv" onchange="reconPicked(this)"></label>
+              </div>
+              {% endfor %}
+              <div class="ui-row">
+                <span class="grow"><b>บัญชี</b><small>ไฟล์จาก PEAK</small></span>
+                <label class="ui-btn">เลือกไฟล์<input type="file" name="peak" class="sr-only" multiple accept=".xlsx,.xls,.csv" onchange="reconPicked(this)"></label>
+              </div>
+              <label class="ui-check"><input type="checkbox" id="reconPeakApi" onchange="reconPeakMode()"> ดึงบัญชีจาก PEAK ให้เลย ไม่ต้องเลือกไฟล์</label>
+              <div id="peakApiZone" class="ui-form two hidden">
+                <label>จากวันที่<input type="date" id="peakStartDate" class="ui-input"></label>
+                <label>ถึงวันที่<input type="date" id="peakEndDate" class="ui-input"></label>
+                <p id="peakApiNotConnected" class="all warn hidden">ยังไม่ได้เชื่อมต่อ PEAK <button type="button" class="ui-link" onclick="showView('org'); switchOrgTab('peak')">ตั้งค่า PEAK</button></p>
+              </div>
+              <div class="ui-actions">
+                <button type="button" id="resetReconBtn" class="ui-btn hidden" onclick="resetReconciliation()">ล้างข้อมูล</button>
+                <button type="submit" id="startReconBtn" class="ui-btn main">เริ่มกระทบยอด</button>
+              </div>
+            </form>
+
+            <section id="reconSummary" class="ui-card hidden">
+              <div class="ui-nums" id="reconNums"></div>
+              <div class="ui-tabs" id="reconTabs" style="margin:16px 0 8px"></div>
+              <div class="ui-bar">
+                <div class="ui-search"><i data-lucide="search"></i><input type="search" id="reconSearchInput" class="ui-input" placeholder="ค้นหาเลขคำสั่งซื้อหรือใบกำกับภาษี" aria-label="ค้นหาเลขคำสั่งซื้อหรือใบกำกับภาษี" oninput="applyReconFilters()"></div>
+                <select id="reconPlatformFilter" class="ui-input auto" onchange="applyReconFilters()" aria-label="ช่องทางขาย"><option value="">ทุกช่องทาง</option><option>Shopee</option><option>Lazada</option></select>
+                <select id="reconBrandFilter" class="ui-input auto" onchange="applyReconFilters()" aria-label="แบรนด์"></select>
+                <button type="button" class="ui-btn" onclick="downloadRecon()">ดาวน์โหลด Excel</button>
+              </div>
+              <div id="reconTable"></div>
+            </section>
+
+            <div class="ui-card">
+              <div class="ui-row">
+                <span class="grow"><b>อ่านเอกสาร ภ.ง.ด.53 บนเซิร์ฟเวอร์</b><small>นำใบเสร็จและสลิปในโฟลเดอร์ของเซิร์ฟเวอร์เข้าคลังความรู้ แล้วกระทบยอดใน Google Sheets</small></span>
+                <button type="button" id="startLocalScanBtn" class="ui-btn" onclick="triggerLocalScan()">เริ่มอ่าน</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- LINE Management View -->
+
+        <!-- Quotation & Invoice View -->
+        {% macro items_box() %}
+        <div class="item-row head"><span>รายการ</span><span>จำนวน</span><span>หน่วย</span><span>ราคา</span></div>
+        <div class="items"></div>
+        <button type="button" class="ui-link" onclick="itemAdd(this)"><i data-lucide="plus"></i> เพิ่มรายการ</button>
+        {% endmacro %}
+
+        {# ฟอร์มออกเอกสาร A4 พร้อมตัวอย่าง ใช้ทั้งใบเสนอราคาและใบแทนใบเสร็จ #}
+        {% macro doc_form(id, title, replacement=False) %}
+        <form id="{{ id }}" class="ui-wrap fit doc-form" data-org="{{ org_info.name if org_info else '' }}" oninput="docDraw(this)" onsubmit="event.preventDefault(); docPdf(this, 'save', event.submitter)">
+          <header class="ui-head">
+            <h1>{{ title }}</h1>
+            {% if replacement %}
+            <label class="ui-btn">อ่านจากใบเสร็จ<input type="file" class="sr-only" accept="image/*,application/pdf" onchange="scanReceiptWithAI(this)"></label>
+            {% else %}
+            <button type="button" class="ui-btn" onclick="switchQtTab('list')">กลับไปรายการ</button>
+            {% endif %}
+            <button type="submit" class="ui-btn main">ดาวน์โหลด PDF</button>
+          </header>
+          <div class="ui-cols half">
+            <div>
+              <section class="ui-card ui-form">
+                <h2>เอกสาร</h2>
+                <div class="ui-form two">
+                  {% if replacement %}<input type="hidden" name="type" value="replacement">{% else %}
+                  <label class="all">ประเภท<select name="type" class="ui-input" onchange="docType(this.form)"><option value="quotation">ใบเสนอราคา</option><option value="invoice">ใบแจ้งหนี้</option><option value="receipt">ใบเสร็จรับเงิน</option></select></label>
+                  {% endif %}
+                  <label>เลขที่<input name="no" class="ui-input" required></label>
+                  <label>วันที่<input type="date" name="date" class="ui-input" required></label>
+                  {% if replacement %}
+                  <label>แทนใบเสร็จเลขที่<input name="orig_no" class="ui-input" required></label>
+                  <label>วันที่ในใบเสร็จเดิม<input type="date" name="orig_date" class="ui-input"></label>
+                  <label class="all">เหตุผล<select name="reason" class="ui-input"><option value="ใบเสร็จเดิมสูญหาย">สูญหาย</option><option value="ใบเสร็จเดิมชำรุด">ชำรุด</option><option value="ใบเสร็จเดิมไม่ชัดเจน">อ่านไม่ชัด</option><option>อื่นๆ</option></select></label>
+                  <label class="all doc-reason">ระบุเหตุผล<input name="reason_text" class="ui-input"></label>
+                  {% endif %}
+                </div>
+              </section>
+              <section class="ui-card ui-form">
+                <h2>ลูกค้า</h2>
+                <div class="ui-form two">
+                  <label class="all">ชื่อลูกค้าหรือบริษัท<input name="cust_name" class="ui-input" required></label>
+                  <label class="all">ที่อยู่<textarea name="cust_addr" class="ui-input" rows="2"></textarea></label>
+                  <label>เลขผู้เสียภาษี<input name="cust_tax" class="ui-input" inputmode="numeric"></label>
+                  <label>ผู้ติดต่อ<input name="cust_contact" class="ui-input"></label>
+                </div>
+              </section>
+              <section class="ui-card">
+                <header><h2>สินค้าและบริการ</h2></header>
+                {{ items_box() }}
+                <div class="ui-form two" style="margin-top:12px">
+                  <label>ส่วนลด (บาท)<input type="number" step="0.01" min="0" name="discount" class="ui-input"></label>
+                  <label>หัก ณ ที่จ่าย (บาท)<input type="number" step="0.01" min="0" name="wht" class="ui-input"></label>
+                  <label>VAT<select name="vat_rate" class="ui-input"><option value="7">7%</option><option value="0">ไม่มี VAT</option><option value="x">ใส่ยอดเอง</option></select></label>
+                  <label class="doc-vat">ยอด VAT (บาท)<input type="number" step="0.01" min="0" name="vat" class="ui-input"></label>
+                </div>
+              </section>
+              <details class="ui-card">
+                <summary><h2>ผู้ออกเอกสาร</h2></summary>
+                <div class="ui-form two" style="padding-top:8px">
+                  <label class="all">ชื่อบริษัท<input name="seller_name" class="ui-input"></label>
+                  <label class="all">ที่อยู่<textarea name="seller_addr" class="ui-input" rows="2"></textarea></label>
+                  <label>เลขผู้เสียภาษี<input name="seller_tax" class="ui-input" inputmode="numeric"></label>
+                  <label>โทรศัพท์<input name="seller_phone" class="ui-input"></label>
+                </div>
+                <button type="button" class="ui-link" onclick="showView('org'); loadOrgMembers(); switchOrgTab('business')">ตั้งค่าโลโก้และลายเซ็น</button>
+              </details>
+            </div>
+            <div class="doc-side">
+              <div class="paper-box"><div class="paper-fit"><div class="paper"></div></div></div>
+              <div class="ui-bar">
+                <button type="button" class="ui-link" onclick="docPdf(this.form, 'open', this)">เปิดเต็มจอหรือพิมพ์</button>
+                <button type="button" class="ui-link" onclick="docPdf(this.form, 'drive', this)">เก็บใน Google Drive</button>
+                <button type="button" class="ui-link" onclick="docReset(this.form)" style="margin-left:auto">ล้างข้อมูล</button>
+              </div>
+            </div>
+          </div>
+        </form>
+        {% endmacro %}
+
+        <section id="view-quotation" class="view ui g-money hidden">
+          <div id="qtListPanel" class="ui-wrap fit">
+            <header class="ui-head">
+              <h1>ใบเสนอราคาและใบแจ้งหนี้</h1>
+              <button type="button" class="ui-btn" onclick="openQtDoc()">ออกเอกสารมีโลโก้</button>
+              <button type="button" class="ui-btn main" onclick="openQuotationModal()">สร้างเอกสาร</button>
+            </header>
+            <div class="ui-tabs" id="qtTabs"></div>
+            <section class="ui-card">
+              <div class="ui-bar">
+                <div class="ui-search"><i data-lucide="search"></i><input type="search" id="qt-search" class="ui-input" placeholder="ค้นหาเลขที่หรือชื่อลูกค้า" aria-label="ค้นหาเลขที่หรือชื่อลูกค้า" oninput="renderQuotations()"></div>
+                <select id="qt-type-f" class="ui-input auto" onchange="renderQuotations()" aria-label="ประเภทเอกสาร"><option value="">ทุกประเภท</option><option value="quotation">ใบเสนอราคา</option><option value="invoice">ใบแจ้งหนี้</option></select>
+              </div>
+              <small id="qtSum"></small>
+              <div id="quotation-list" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+            </section>
+          </div>
+          <div id="qtDocPanel" class="hidden">{{ doc_form('docSale', 'ออกเอกสาร') }}</div>
+        </section>
+
+        <!-- LINE Groups & OA View (Unified LINE Management Center) -->
+        {#- โลโก้ LINE (รูปทรงทางการจาก Simple Icons ตัวอักษรเจาะทะลุฟอง) และห้องแชทจำลองสำหรับตัวอย่าง -#}
+        {% macro ln_phone(title, room=False, cap='ตัวอย่างในแชท LINE') %}
+                <figure class="ln-chat">
+                  <figcaption>{{ cap }}</figcaption>
+                  <div class="ln-phone">
+                    <div class="ln-bar" aria-hidden="true"><i data-lucide="chevron-left"></i><b>{{ title }}</b><i data-lucide="search"></i><i data-lucide="menu"></i></div>
+                    <div class="ln-room">
+                      <span class="ln-day" aria-hidden="true">วันนี้</span>
+                      {%- set body = caller() %}{% if room %}{{ body }}{% else %}{% call ln_msg() %}{{ body }}{% endcall %}{% endif %}
+                    </div>
+                    <div class="ln-inputbar" aria-hidden="true"><i data-lucide="plus"></i><i data-lucide="camera"></i><i data-lucide="image"></i><span>Aa</span><i data-lucide="smile"></i><i data-lucide="mic"></i></div>
+                  </div>
+                </figure>
+        {%- endmacro %}
+        {#- ข้อความหนึ่งแถวในห้องแชทจำลอง: who เป็นอักษรแรกของชื่อคนในกลุ่ม ไม่ใส่คือบอท -#}
+        {% macro ln_msg(name='OrgChat', who='', time='10:00') %}
+                      <div class="ln-msgrow">
+                        <span class="ln-av{{ ' p' if who }}" aria-hidden="true">{% if who %}{{ who }}{% else %}<i data-lucide="bot"></i>{% endif %}</span>
+                        <div class="ln-msgbody">
+                          <small class="ln-from" aria-hidden="true">{{ name }}</small>
+                          <div class="ln-bub">{{ caller() }}<time aria-hidden="true">{{ time }}</time></div>
+                        </div>
+                      </div>
+        {%- endmacro %}
+        {#- ยังไม่มีกลุ่ม: ซ้ายบอกว่าได้อะไร ขวาเป็นกลุ่ม LINE ที่ AI ช่วยตอบอยู่ -#}
+        <template id="lineIntroTpl">
+              <div class="ln-intro">
+                <div class="ln-intro-text">
+                  {{ line_logo('big') }}
+                  <h2>เชื่อมกลุ่ม LINE ของทีมกับ OrgChat</h2>
+                  <p>เชิญบอทเข้ากลุ่ม แล้วทั้งทีมถาม AI ได้จากในแชทเลย</p>
+                  <ul>
+                    <li><i data-lucide="sparkles"></i><span><b>AI ช่วยตอบในกลุ่ม</b><small>ตอบจากเอกสารของบริษัท เปิดหรือปิดได้ทีละกลุ่ม</small></span></li>
+                    <li><i data-lucide="folder-down"></i><span><b>เก็บไฟล์เข้า Google Drive</b><small>ไฟล์ที่ส่งในกลุ่มลงโฟลเดอร์ที่เลือกไว้</small></span></li>
+                    <li><i data-lucide="megaphone"></i><span><b>ประกาศและโพสต์ส่งเข้ากลุ่ม</b><small>ทุกคนในกลุ่มเห็นพร้อมกัน</small></span></li>
+                  </ul>
+                  <button type="button" class="ui-btn main" onclick="openAddLineGroup()"><i data-lucide="plus"></i>เพิ่มกลุ่มแรก</button>
+                </div>
+                {% call ln_phone('ฝ่ายขาย', True, 'ตัวอย่างในกลุ่ม LINE') %}
+                  {% call ln_msg('สมหญิง', 'ส', '09:41') %}<p class="ln-text">@OrgChat ลาพักร้อนต้องแจ้งล่วงหน้ากี่วัน</p>{% endcall %}
+                  {% call ln_msg(time='09:41') %}<p class="ln-text">ตามคู่มือพนักงาน แจ้งล่วงหน้าอย่างน้อย 3 วันทำการ ยื่นได้ที่เมนูลางานใน OrgChat</p>{% endcall %}
+                  {% call ln_msg('วิทยา', 'ว', '10:02') %}<p class="ln-file"><i data-lucide="file-text"></i><span><b>ใบเสนอราคา_บ้านสวน.pdf</b><small>248 KB</small></span></p>{% endcall %}
+                  {% call ln_msg(time='10:02') %}<p class="ln-text">เก็บไฟล์ลง Drive โฟลเดอร์ ฝ่ายขาย แล้ว</p>{% endcall %}
+                {% endcall %}
+              </div>
+        </template>
+        <section id="view-line-groups" class="view ui g-admin g-line hidden" data-bot="{{ line_bot_id or '' }}">
+          <div class="ui-wrap">
+            <div class="ui-head ln-head">
+              <div class="ln-title">{{ line_logo() }}<div><h1>LINE</h1><small>AI ในกลุ่ม ประกาศ และการ์ดที่ส่งเข้า LINE ของทีม</small></div></div>
+              <div id="lineStats" class="ln-stats"></div>
+            </div>
+            <div class="ui-tabs">
+              <button type="button" class="active" data-pane="lineGroups">กลุ่ม<span id="lineGroupCount"></span></button>
+              <button type="button" data-pane="lineSend">ประกาศ</button>
+              <button type="button" data-pane="lineCard">การ์ดในกลุ่ม</button>
+              <button type="button" data-pane="lineBot">บอทและ AI</button>
+            </div>
+
+            {#- กลุ่ม: กลุ่ม LINE ที่บอทอยู่ AI ตอบได้ และเก็บไฟล์เข้า Drive -#}
+            <div id="lineGroups" class="ui-stack">
+              <div class="ui-card">
+                <header id="lineGroupHead" class="hidden">
+                  <h2>กลุ่มที่เชื่อมแล้ว</h2>
+                  <button type="button" class="ui-btn" onclick="syncLineGroupNames(this)" title="ดึงชื่อกลุ่มล่าสุดจาก LINE"><i data-lucide="refresh-cw"></i>อัปเดตชื่อจาก LINE</button>
+                  <button type="button" class="ui-btn main" onclick="openAddLineGroup()"><i data-lucide="plus"></i>เพิ่มกลุ่ม</button>
+                </header>
+                <div id="lineGroupList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+              </div>
+            </div>
+
+            {#- ประกาศ: ส่งข้อความถึงทุกคนที่เชื่อม LINE และทุกกลุ่มที่ AI ตอบอยู่ -#}
+            <div id="lineSend" class="ui-stack hidden">
+              <form class="ui-card ln-split" oninput="drawLineNews()" onsubmit="sendLineBroadcast(event)">
+                <div class="ui-form">
+                  <label>ข้อความประกาศ<textarea name="text" class="ui-input" rows="6" required placeholder="เช่น พรุ่งนี้ออฟฟิศปิดซ่อมไฟ ให้ทุกคนทำงานจากบ้าน"></textarea></label>
+                  <p class="ln-note"><i data-lucide="users"></i><span id="lineSendTo">ส่งถึงทุกคนที่เชื่อม LINE กับ OrgChat และทุกกลุ่มที่ AI ตอบอยู่</span></p>
+                  <fieldset class="ln-when">
+                    <legend>เวลาส่ง</legend>
+                    <div class="ln-seg">
+                      <label><input type="radio" name="timing" value="now" checked onchange="lineTiming()">ส่งเลย</label>
+                      <label><input type="radio" name="timing" value="later" onchange="lineTiming()">ตั้งเวลา</label>
+                    </div>
+                    <label id="lineWhenField" class="hidden">วันและเวลาที่จะส่ง<input type="datetime-local" name="when" class="ui-input"></label>
+                  </fieldset>
+                </div>
+                {% call ln_phone('OrgChat') %}<div class="ln-news"><b>📢 ประกาศจากแอดมิน</b><p id="lineNewsText"></p><small>เปิดแอปเพื่อดูรายละเอียดเพิ่มเติม</small></div>{% endcall %}
+                <div class="ui-actions"><button class="ui-btn main" id="lineSendBtn"><i data-lucide="send"></i><span>ส่งประกาศ</span></button></div>
+              </form>
+              <div class="ui-card">
+                <header><h2>ประกาศที่ส่งแล้ว</h2></header>
+                <div id="broadcastHistoryList" class="ui-list"></div>
+              </div>
+            </div>
+
+            {#- การ์ด: หน้าตาการ์ดที่ส่งเข้ากลุ่มเมื่อมีโพสต์ในฟีด -#}
+            {% macro color(name, label) %}<label class="ln-color"><input type="color" name="{{ name }}"><span>{{ label }}<small></small></span></label>{% endmacro %}
+            {% macro text(name, label, max=60) %}<label>{{ label }}<input name="{{ name }}" class="ui-input" maxlength="{{ max }}"></label>{% endmacro %}
+            <div id="lineCard" class="ui-stack hidden">
+              <form id="lineCardForm" class="ui-card ln-split" oninput="drawLineCard()" onsubmit="saveFlexSettings(event)">
+                <div class="ui-form">
+                  <p class="ln-note"><i data-lucide="info"></i><span>เมื่อมีโพสต์ใหม่ในฟีด OrgChat ส่งการ์ดนี้เข้ากลุ่ม LINE ให้ โพสต์หมวดประกาศใช้การ์ดประกาศ โพสต์อื่นใช้การ์ดโพสต์ใหม่</span></p>
+                  <div class="ln-seg" role="radiogroup" aria-label="การ์ดที่จะแก้">
+                    <label><input type="radio" name="kind" value="news" checked>การ์ดประกาศ</label>
+                    <label><input type="radio" name="kind" value="feed">การ์ดโพสต์ใหม่</label>
+                  </div>
+                  <fieldset class="ln-set"><legend>ชุดสีสำเร็จรูป</legend><div id="lineCardPresets" class="ln-presets"></div></fieldset>
+                  <div data-kind="news" class="ui-form">
+                    <fieldset class="ln-set"><legend>ข้อความ</legend><div class="ui-form half">
+                      {{ text('header_title', 'หัวข้อ') }}{{ text('header_sub', 'ข้อความใต้หัวข้อ') }}
+                      {{ text('header_icon', 'อีโมจิ', 4) }}{{ text('portal_button_text', 'ข้อความบนปุ่ม') }}
+                    </div></fieldset>
+                    <fieldset class="ln-set"><legend>สี</legend><div class="ln-colors">
+                      {{ color('header_bg', 'หัวการ์ด') }}{{ color('primary_color', 'ปุ่ม') }}
+                      {{ color('badge_bg', 'พื้นป้าย') }}{{ color('badge_color', 'ตัวอักษรป้าย') }}
+                    </div></fieldset>
+                  </div>
+                  <div data-kind="feed" class="ui-form hidden">
+                    <fieldset class="ln-set"><legend>ข้อความ</legend><div class="ui-form half">
+                      {{ text('feed_header_title', 'หัวข้อ') }}{{ text('feed_header_sub', 'ข้อความใต้หัวข้อ') }}
+                      {{ text('feed_header_icon', 'อีโมจิ', 4) }}
+                    </div></fieldset>
+                    <fieldset class="ln-set"><legend>สี</legend><div class="ln-colors">
+                      {{ color('feed_header_bg', 'หัวการ์ด') }}{{ color('feed_primary_color', 'ปุ่ม') }}
+                    </div></fieldset>
+                  </div>
+                </div>
+                {% call ln_phone('กลุ่มของทีม') %}<div id="lineCardPreview" aria-label="ตัวอย่างการ์ด"></div>{% endcall %}
+                <div class="ui-actions"><button type="button" class="ui-btn" onclick="resetFlexSettings()">ใช้ค่าเริ่มต้น</button><button class="ui-btn main">บันทึกการ์ด</button></div>
+              </form>
+            </div>
+
+            {#- บอทและ AI: บุคลิกที่ AI ใช้ตอบ และบอทที่ใช้ (บอทกลางหรือบอทขององค์กร) -#}
+            <div id="lineBot" class="ui-stack two hidden">
+              <form id="lineBotForm" class="ui-card" onsubmit="saveLineSettings(event)" onchange="if (event.target.name === 'persona') this.requestSubmit()">
+                <header>
+                  <div><h2>บุคลิกของ AI ใน LINE</h2><small>AI ตอบในกลุ่มและแชท LINE ด้วยบุคลิกที่เลือก</small></div>
+                  <button type="button" class="ui-btn" onclick="openPersona()"><i data-lucide="plus"></i>เพิ่มบุคลิก</button>
+                </header>
+                <div id="adminPersonaList" class="ui-list" role="radiogroup" aria-label="บุคลิกของ AI"><p class="ui-empty">กำลังโหลด</p></div>
+              </form>
+              <div class="ui-card ln-botcard">
+                <div class="ln-botnow">
+                  {{ line_logo('mid') }}
+                  <div class="grow">
+                    <h2>บอท LINE</h2>
+                    <b id="lineBotKind">กำลังโหลด</b>
+                    <small id="lineBotIdText"></small>
+                    <a id="lineBotFriend" class="ui-btn ln-friend hidden" target="_blank" rel="noopener"><i data-lucide="user-plus"></i>เพิ่มเพื่อน</a>
+                  </div>
+                  <img id="lineBotQr" class="ln-qr hidden" alt="QR เพิ่มบอทเป็นเพื่อนใน LINE" onerror="this.dataset.bad = this.src; this.classList.add('hidden')">
+                </div>
+                <details id="lineKeysBox" class="ln-keys">
+                  <summary><span><b>ใช้บอทขององค์กรเอง</b><small>ใช้ชื่อและรูปของ LINE OA บริษัทคุณ</small></span></summary>
+                  <form id="lineKeysForm" class="ui-form" onsubmit="saveLineKeys(event)">
+                    <ol class="ui-steps">
+                      <li>สร้าง Messaging API channel ใน <a class="ui-link" href="https://developers.line.biz/console/" target="_blank" rel="noopener">LINE Developers</a></li>
+                      <li>คัดลอกรหัสด้านล่างมาใส่ แล้วกดทดสอบ</li>
+                      <li>นำ Webhook URL ไปใส่ในหน้า Messaging API ของ channel</li>
+                    </ol>
+                    <label>ไอดีบอท<input name="bot_id" class="ui-input" placeholder="@mybot" autocomplete="off"></label>
+                    <label>Channel access token<input name="token" class="ui-input" type="password" autocomplete="new-password"></label>
+                    <label>Channel secret<input name="secret" class="ui-input" type="password" autocomplete="new-password"></label>
+                    <div class="ln-hook"><span class="grow"><b>Webhook URL</b><code id="lineWebhookUrlText"></code></span><button type="button" class="ui-btn" onclick="copyText($('lineWebhookUrlText').textContent)"><i data-lucide="copy"></i>คัดลอก</button></div>
+                    <div class="ui-actions">
+                      <button type="button" class="ui-btn danger hidden" id="btnResetLineBot" onclick="resetOrgLineBot()">กลับไปใช้บอทกลาง</button>
+                      <button type="button" class="ui-btn" onclick="testOrgLineConnection(this)">ทดสอบการเชื่อมต่อ</button>
+                      <button class="ui-btn main">บันทึกบอท</button>
+                    </div>
+                  </form>
+                </details>
+              </div>
+            </div>
+          </div>
+        </section>
+
+    <!-- 🧾 REPLACEMENT RECEIPT (ใบแทนใบเสร็จ) -->
+    <section id="view-receipt-replacement" class="view ui g-money hidden">
+      {{ doc_form('docReplacement', 'ใบแทนใบเสร็จ', True) }}
+    </section>
+
+    <!-- 👥 CRM -->
+    <section id="view-crm" class="view ui g-money hidden">
+      <div class="ui-wrap fit">
+        <header class="ui-head">
+          <h1>ลูกค้า</h1>
+          <button type="button" id="crmAddCustomer" class="ui-btn main" onclick="openCrmCustomerModal()">เพิ่มลูกค้า</button>
+          <button type="button" id="crmAddDeal" class="ui-btn main hidden" onclick="openCrmDealModal()">เพิ่มงานขาย</button>
+        </header>
+        <div class="ui-tabs" id="crmTabs">
+          <button type="button" data-tab="customers" class="active" onclick="crmShowTab('customers')">รายชื่อ</button>
+          <button type="button" data-tab="deals" onclick="crmShowTab('deals')">งานขาย</button>
+        </div>
+        <section id="crm-customers-panel" class="ui-card">
+          <div class="ui-bar"><div class="ui-search"><i data-lucide="search"></i><input type="search" id="crm-search" class="ui-input" placeholder="ค้นหาลูกค้า" aria-label="ค้นหาลูกค้า" oninput="loadCrmCustomers()"></div></div>
+          <div id="crm-customers-list" class="ui-list grid"><p class="ui-empty">กำลังโหลด</p></div>
+        </section>
+        <section id="crm-deals-panel" class="ui-card hidden">
+          <div class="ui-tabs" id="crmStages"></div>
+          <div id="crm-deals-list" class="ui-list" style="margin-top:8px"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- 📋 WHT Certificate -->
+    <section id="view-wht" class="view ui g-money hidden">
+      <div class="ui-wrap fit">
+        <header class="ui-head">
+          <h1>หนังสือรับรองหัก ณ ที่จ่าย</h1>
+          <button type="button" id="whtPdfBtn" class="ui-btn main" onclick="downloadWhtPdf()">ดาวน์โหลด PDF</button>
+        </header>
+        <section class="ui-card">
+          <div class="ui-bar"><select id="wht-ym" class="ui-input auto" onchange="loadWhtSummary()" aria-label="เดือน"></select></div>
+          <div id="whtBody"><p class="ui-empty">กำลังโหลด</p></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- 🎤 Meeting Notes AI -->
+    <section id="view-meetings" class="view ui g-work hidden">
+      <div class="ui-wrap fit">
+        <header class="ui-head">
+          <h1>บันทึกประชุม</h1>
+          <button type="button" class="ui-btn main" onclick="openMeetingUploadModal()"><i data-lucide="plus"></i>เพิ่มไฟล์เสียง</button>
+        </header>
+        <div id="meetings-list" class="ui-card"></div>
+      </div>
+    </section>
+
+    <!-- 💰 INTEGRATED EXPENSE MANAGER & FINANCIAL DASHBOARD -->
+    <section id="view-dashboard" class="view ui g-money hidden">
+      <div class="ui-wrap fit">
+        <header class="ui-head">
+          <h1>รายจ่ายองค์กร</h1>
+          <button type="button" class="ui-icon" onclick="loadDashboardData()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+          <button type="button" class="ui-btn exp-ready" onclick="downloadFullExcel()">ดาวน์โหลด Excel</button>
+          <button type="button" class="ui-btn main exp-ready" onclick="showView('chat')" title="ส่งรูปบิลหรือสลิปให้ AI อ่านแล้วบันทึก">เพิ่มรายจ่าย</button>
+        </header>
+        <div class="ui-tabs exp-ready" id="expTabs">
+          <button type="button" data-tab="all" class="active" onclick="switchTab('all')">รายการ</button>
+          <button type="button" data-tab="cat" onclick="switchTab('cat')">แยกตามหมวด</button>
+          <button type="button" data-tab="vat" onclick="switchTab('vat')">รายการที่มีภาษี</button>
+          <button type="button" data-tab="unclear" onclick="switchTab('unclear')">ต้องตรวจสอบ <span id="expUnclearCount"></span></button>
+          <button type="button" data-tab="pnd" onclick="switchTab('pnd')">ภ.ง.ด. รายเดือน</button>
+          <button type="button" data-tab="trend" onclick="switchTab('trend')">แนวโน้ม</button>
+        </div>
+
+        <div id="expNotice" class="ui-card ui-notice hidden"></div>
+
+        <div class="ui-card exp-ready">
+          <div class="ui-nums">
+            <div>รายจ่ายทั้งหมด<b id="valExpense">-</b><small>บาท</small></div>
+            <div>ภาษีซื้อ (VAT)<b id="valVat">-</b><small>บาท</small></div>
+            <div>หัก ณ ที่จ่าย บุคคล<b id="valWht3">-</b><small>ภ.ง.ด.3</small></div>
+            <div>หัก ณ ที่จ่าย บริษัท<b id="valWht53">-</b><small>ภ.ง.ด.53</small></div>
+          </div>
+        </div>
+
+        <section class="ui-card exp-ready">
+          <div id="expFilters">
+            <div class="ui-bar">
+              <div class="ui-search"><i data-lucide="search"></i><input type="search" id="filterSearch" class="ui-input" oninput="applyAllFilters()" placeholder="ค้นหาร้านค้าหรือรายละเอียด" aria-label="ค้นหาร้านค้าหรือรายละเอียด"></div>
+              <button type="button" id="batchPVBtn" class="ui-btn main hidden" onclick="createBatchPaymentVoucher()"></button>
+            </div>
+            <details>
+              <summary>ตัวกรองและการเรียง</summary>
+              <div class="ui-form two" style="padding:8px 0 16px">
+                <label>ประเภทเอกสาร
+                  <select id="filterDocType" class="ui-input" onchange="applyAllFilters()">
+                    <option value="">ทั้งหมด</option>
+                    {% for t in ['ใบเสร็จ/ใบกำกับภาษี', 'สลิปโอนเงิน', 'ใบหัก ณ ที่จ่าย', 'บันทึกค่าใช้จ่าย', 'peak'] %}<option>{{ t }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>สถานะ
+                  <select id="filterStatus" class="ui-input" onchange="applyAllFilters()"><option value="">ทั้งหมด</option><option>จ่ายแล้ว</option><option>ยังไม่จ่าย</option></select>
+                </label>
+                <label>ผู้เบิก
+                  <select id="filterRequester" class="ui-input" onchange="applyAllFilters()"><option value="">ทั้งหมด</option></select>
+                </label>
+                <label>วันที่<input type="date" id="filterDate" class="ui-input" onchange="applyAllFilters()"></label>
+                <label>นับวันที่จาก
+                  <select id="filterDateBy" class="ui-input" onchange="applyAllFilters()"><option value="date">วันที่ในเอกสาร</option><option value="upload_date">วันที่อัปโหลด</option></select>
+                </label>
+                <label>เรียงจาก
+                  <select id="filterSortOrder" class="ui-input" onchange="applyAllFilters()"><option value="new">ใหม่ไปเก่า</option><option value="old">เก่าไปใหม่</option></select>
+                </label>
+              </div>
+            </details>
+          </div>
+          <div id="pndBar" class="ui-bar hidden">
+            <label class="ui-check">ปี <select id="pndYearFilter" class="ui-input" style="width:auto;margin:0" onchange="loadPndReport()"></select></label>
+            <button type="button" id="pndExportBtn" class="ui-btn" onclick="exportPndExcel()" style="margin-left:auto">ดาวน์โหลดสำหรับยื่นสรรพากร</button>
+          </div>
+          <div id="expList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+        </section>
+
+        <p class="ui-muted exp-ready">ข้อมูลมาจาก <a id="dashboardSheetsLink" class="ui-link" href="https://docs.google.com/spreadsheets" target="_blank" rel="noopener">Google Sheets</a> และ <a id="dashboardDriveLink" class="ui-link" href="https://drive.google.com" target="_blank" rel="noopener">Google Drive</a> ขององค์กร</p>
+      </div>
+    </section>
+
+    <!-- 👑 SUPER ADMIN VIEW -->
+    <section id="view-super-admin"
+      class="view hidden flex-1 flex flex-col overflow-hidden animate-in fade-in duration-300 w-full h-full">
+      <iframe id="super-admin-iframe" src="about:blank" class="w-full h-full border-none bg-[#070c16]"
+        style="min-height: calc(100vh - 3.5rem);"></iframe>
+    </section>
+
+    <!-- 💳 PLAN MANAGEMENT VIEW -->
+    <section id="view-plan" class="view ui g-main hidden">
+      <div class="ui-wrap">
+        <div class="ui-head"><h1>แพ็กเกจ</h1></div>
+        <div id="planContent" class="ui-stack"></div>
+      </div>
+    </section>
+
+    </main>
+  </div>
+
+  <!-- ═══════════ PREMIUM EDIT EXPENSE MODAL ═══════════ -->
+  <div id="qtModal" class="ui ui-modal wide hidden">
+    <form id="qtForm" role="dialog" aria-modal="true" aria-labelledby="qtModalTitle" oninput="qtCalc()" onsubmit="saveQuotation(event)">
+      <header>
+        <h2 id="qtModalTitle">สร้างเอกสาร</h2>
+        <button type="button" class="ui-icon" data-close onclick="qtModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <div class="ui-form two">
+          <label>ประเภท<select name="type" class="ui-input"><option value="quotation">ใบเสนอราคา</option><option value="invoice">ใบแจ้งหนี้</option></select></label>
+          <label>สถานะ<select name="status" class="ui-input"><option value="draft">ร่าง</option><option value="sent">ส่งแล้ว</option><option value="approved">อนุมัติแล้ว</option><option value="paid">ชำระแล้ว</option><option value="rejected">ไม่อนุมัติ</option></select></label>
+          <label>ชื่อลูกค้า<input name="customer_name" class="ui-input" required></label>
+          <label>บริษัท<input name="customer_company" class="ui-input"></label>
+        </div>
+        <div>
+          <h3>สินค้าและบริการ</h3>
+          {{ items_box() }}
+        </div>
+        <div class="ui-form three">
+          <label>ส่วนลด (บาท)<input type="number" step="0.01" min="0" name="discount" class="ui-input" value="0"></label>
+          <label>VAT (%)<input type="number" step="0.01" min="0" max="20" name="vat_rate" class="ui-input" value="7"></label>
+          <label>หัก ณ ที่จ่าย (%)<input type="number" step="0.01" min="0" max="15" name="wht_rate" class="ui-input" value="0"></label>
+        </div>
+        <div id="qtTotals"></div>
+        <details>
+          <summary><h3>ที่อยู่ การติดต่อ และหมายเหตุ</h3></summary>
+          <div class="ui-form two" style="padding-top:8px">
+            <label>เลขผู้เสียภาษี<input name="customer_tax_id" class="ui-input" inputmode="numeric"></label>
+            <label>ใช้ได้ถึงวันที่<input type="date" name="valid_until" class="ui-input"></label>
+            <label>อีเมล<input type="email" name="customer_email" class="ui-input"></label>
+            <label>โทรศัพท์<input type="tel" name="customer_phone" class="ui-input"></label>
+            <label class="all">ที่อยู่<textarea name="customer_address" class="ui-input" rows="2"></textarea></label>
+            <label class="all">หมายเหตุ<textarea name="notes" class="ui-input" rows="2"></textarea></label>
+          </div>
+        </details>
+      </div>
+      <footer>
+        <button type="button" class="ui-btn danger old" onclick="deleteQuotation()">ลบ</button>
+        <button type="button" class="ui-btn old" onclick="openQtDoc(true)">ออกเอกสารมีโลโก้</button>
+        <button type="submit" class="ui-btn main">บันทึก</button>
+      </footer>
+    </form>
+  </div>
+
+  <div id="crmCustModal" class="ui ui-modal hidden">
+    <form id="crmCustForm" role="dialog" aria-modal="true" aria-labelledby="crmCustTitle" onsubmit="saveCrmCustomer(event)">
+      <header>
+        <h2 id="crmCustTitle">เพิ่มลูกค้า</h2>
+        <button type="button" class="ui-icon" data-close onclick="crmCustModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <label>ชื่อ<input name="name" class="ui-input" required></label>
+        <label>บริษัท<input name="company" class="ui-input"></label>
+        <label>โทรศัพท์<input type="tel" name="phone" class="ui-input"></label>
+        <label>อีเมล<input type="email" name="email" class="ui-input"></label>
+        <label>เลขผู้เสียภาษี<input name="tax_id" class="ui-input" inputmode="numeric"></label>
+        <label>ที่อยู่<textarea name="address" class="ui-input" rows="2"></textarea></label>
+        <label>หมายเหตุ<textarea name="notes" class="ui-input" rows="2"></textarea></label>
+      </div>
+      <footer><button type="submit" class="ui-btn main">บันทึก</button></footer>
+    </form>
+  </div>
+
+  <div id="crmDealModal" class="ui ui-modal hidden">
+    <form id="crmDealForm" role="dialog" aria-modal="true" aria-labelledby="crmDealTitle" onsubmit="saveCrmDeal(event)">
+      <header>
+        <h2 id="crmDealTitle">เพิ่มงานขาย</h2>
+        <button type="button" class="ui-icon" data-close onclick="crmDealModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <label>ชื่องาน<input name="title" class="ui-input" required placeholder="เช่น ติดตั้งระบบสาขาใหม่"></label>
+        <label>ลูกค้า<select name="customer_id" class="ui-input"></select></label>
+        <label>ขั้นตอน<select name="stage" class="ui-input"><option value="lead">ผู้สนใจ</option><option value="qualified">มีโอกาสซื้อ</option><option value="proposal">เสนอราคาแล้ว</option><option value="negotiation">กำลังต่อรอง</option><option value="won">ขายได้</option><option value="lost">ขายไม่ได้</option></select></label>
+        <div class="ui-form half">
+          <label>มูลค่า (บาท)<input type="number" step="0.01" min="0" name="value" class="ui-input"></label>
+          <label>โอกาสขายได้ (%)<input type="number" min="0" max="100" name="probability" class="ui-input" value="50"></label>
+        </div>
+        <label>คาดว่าจะปิดการขาย<input type="date" name="expected_close" class="ui-input"></label>
+        <label>ผู้รับผิดชอบ<input name="assigned_to" class="ui-input"></label>
+        <label>หมายเหตุ<textarea name="notes" class="ui-input" rows="2"></textarea></label>
+      </div>
+      <footer>
+        <button type="button" id="crmDealDelete" class="ui-btn danger" onclick="deleteCrmDeal()">ลบ</button>
+        <button type="submit" class="ui-btn main">บันทึก</button>
+      </footer>
+    </form>
+  </div>
+
+  <div id="editExpenseModal" class="ui ui-modal split hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="expModalTitle">
+      <header>
+        <h2 id="expModalTitle">รายจ่าย</h2>
+        <button type="button" class="ui-icon" data-close onclick="closeEditModal()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <aside id="expFile">
+          <iframe id="editMediaFrame" title="เอกสารต้นฉบับ"></iframe>
+          <a id="expFileLink" class="ui-link" target="_blank" rel="noopener">เปิดเอกสารต้นฉบับ</a>
+        </aside>
+        <form id="expForm" class="ui-form" onsubmit="event.preventDefault(); saveExpenseRow()">
+          <div class="ui-form two">
+            <label>ร้านค้าหรือผู้ขาย<input name="merchant" class="ui-input" required></label>
+            <label>วันที่ในเอกสาร<input type="date" name="date" class="ui-input"></label>
+            <label class="all">รายละเอียด<textarea name="details" class="ui-input" rows="2"></textarea></label>
+            <label>ผู้เบิก<input name="line_sender_name" class="ui-input"></label>
+            <label>สถานะ<select name="status" class="ui-input"><option>จ่ายแล้ว</option><option>ยังไม่จ่าย</option></select></label>
+          </div>
+
+          <h3>ยอดเงิน (บาท)</h3>
+          <div class="ui-form two" oninput="recalculateTotals(event)">
+            <label>ก่อนภาษี<input type="number" step="0.01" name="gross_amount" class="ui-input"></label>
+            <label>ส่วนลด<input type="number" step="0.01" name="discount" class="ui-input"></label>
+            <label>VAT<input type="number" step="0.01" name="vat_amount" class="ui-input"></label>
+            <label>หัก ณ ที่จ่าย<input type="number" step="0.01" name="wht_amount" class="ui-input"></label>
+            <label class="all">ยอดชำระ<input type="number" step="0.01" name="net_amount" class="ui-input" required></label>
+          </div>
+
+          <h3>ผู้ขายและใบกำกับภาษี</h3>
+          <div class="ui-form two">
+            <label>เลขที่ใบกำกับภาษี<input name="ref_number" class="ui-input" placeholder="เว้นว่างถ้าไม่มี"></label>
+            <label>เลขผู้เสียภาษี<input name="tax_id" class="ui-input" inputmode="numeric" placeholder="13 หลัก"></label>
+            <label class="all">ที่อยู่<textarea name="address" class="ui-input" rows="2"></textarea></label>
+            <label>สาขา<select name="branch" class="ui-input"><option>สำนักงานใหญ่</option><option>สาขา</option><option>ไม่มีสาขา</option></select></label>
+          </div>
+
+          <div class="ui-form" data-for="สลิปโอนเงิน">
+            <h3>สลิปโอนเงิน</h3>
+            <div class="ui-form two">
+              <label>ผู้รับเงิน<input name="receiver" class="ui-input"></label>
+              <label>เวลาโอน<input name="time" class="ui-input" placeholder="เช่น 17:52"></label>
+              <label>ธนาคารต้นทาง<input name="bank_from" class="ui-input"></label>
+              <label>ธนาคารปลายทาง<input name="bank_to" class="ui-input"></label>
+              <label class="all">บันทึกช่วยจำ<input name="memo" class="ui-input"></label>
+            </div>
+          </div>
+          <div class="ui-form" data-for="ใบหัก ณ ที่จ่าย|ใบเสร็จ/ใบกำกับภาษี">
+            <h3>ภาษีหัก ณ ที่จ่าย</h3>
+            <div class="ui-form two">
+              <label>ประเภท
+                <select name="wht_type" class="ui-input">
+                  <option value="-">ไม่ระบุ</option>
+                  <option value="1%">1% ค่าขนส่ง ค่าเบี้ยประกัน</option>
+                  <option value="2%">2% ค่าโฆษณา</option>
+                  <option value="3%">3% ค่าบริการ ค่าจ้างทำของ วิชาชีพอิสระ</option>
+                  <option value="5%">5% ค่าเช่า ค่านักแสดง</option>
+                </select>
+              </label>
+              <label>อัตราภาษี<input name="wht_rate" class="ui-input" placeholder="เช่น 3%"></label>
+              <label>ผู้จ่ายเงิน (ผู้หักภาษี)<input name="payer_name" class="ui-input"></label>
+              <label>ผู้รับเงิน (ผู้ถูกหักภาษี)<input name="payee_name" class="ui-input"></label>
+            </div>
+          </div>
+          <label data-for="บันทึกค่าใช้จ่าย|ใบเสร็จ/ใบกำกับภาษี">ประเภทค่าใช้จ่าย<input name="expense_type" class="ui-input" placeholder="เช่น ค่าเดินทาง"></label>
+        </form>
+      </div>
+      <footer>
+        <button type="button" class="ui-btn danger" onclick="deleteExpenseRow()">ลบ</button>
+        <button type="button" class="ui-btn" onclick="closeEditModal(); openReplacementFromExpense(expEdit)">ออกใบแทนใบเสร็จ</button>
+        <button type="submit" form="expForm" id="btnSaveExpense" class="ui-btn main">บันทึก</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ═══════════ MEDIA SIDEBAR ═══════════ -->
+
+  <!-- ═══════════ MOVE MODAL ═══════════ -->
+  <div id="moveModal" class="ui ui-modal hidden">
+    <form role="dialog" aria-modal="true" aria-labelledby="moveTitle" onsubmit="submitMoveExpense(event)">
+      <header>
+        <h2 id="moveTitle">ย้ายรายการ</h2>
+        <button type="button" class="ui-icon" data-close onclick="moveModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <p id="moveFrom" class="ui-muted"></p>
+        <label>ย้ายไปที่ชีต<select id="moveToSheet" class="ui-input" required></select></label>
+      </div>
+      <footer><button type="submit" id="moveSubmitBtn" class="ui-btn main">ย้าย</button></footer>
+    </form>
+  </div>
+
+  <!-- 📅 Add / Edit Schedule Modal -->
+  <div id="scheduleModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="scheduleModalTitle">
+      <header>
+        <h2 id="scheduleModalTitle">เพิ่มกิจกรรม</h2>
+        <button type="button" id="closeScheduleModal" class="ui-icon" data-close title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <input type="hidden" id="scheduleStatus" value="todo">
+        <label>ชื่อกิจกรรม<input type="text" id="scheduleTitle" class="ui-input" placeholder="เช่น ประชุมทีมขาย"></label>
+        <div class="ui-form half">
+          <label>วันที่<input type="date" id="scheduleDate" class="ui-input"></label>
+          <label>เวลา<input type="time" id="scheduleTime" class="ui-input" value="09:00"></label>
+        </div>
+        <div class="ui-form half">
+          <label>หมวดหมู่
+            <select id="scheduleCategory" class="ui-input">
+              <option value="Meeting">ประชุม</option>
+              <option value="Event">กิจกรรม</option>
+              <option value="Task">งาน</option>
+              <option value="Holiday">วันหยุด</option>
+            </select>
+          </label>
+          <label>ใครเห็นบ้าง
+            <select id="scheduleVisibility" class="ui-input" onchange="setScheduleVisibility(this.value)">
+              <option value="me">เฉพาะฉัน</option>
+              <option value="all">ทุกคนในองค์กร</option>
+              <option value="some">เลือกแผนกหรือคน</option>
+            </select>
+          </label>
+        </div>
+        <div id="scheduleVisibilitySection" class="hidden"></div>
+        <label>รายละเอียด (ถ้ามี)<textarea id="scheduleDesc" class="ui-input" rows="3"></textarea></label>
+      </div>
+      <footer><button type="button" id="saveScheduleBtn" class="ui-btn main">เพิ่มกิจกรรม</button></footer>
+    </div>
+  </div>
+
+  <!-- 📅 Day Detail Modal (Full Day Schedules & Details) -->
+  <div id="dayDetailModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="dayDetailModalTitle">
+      <header>
+        <h2 id="dayDetailModalTitle"></h2>
+        <button type="button" id="closeDayDetailModal" class="ui-icon" data-close title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <p id="dayDetailHolidayBadge" class="bad hidden"></p>
+        <div id="dayDetailList" class="ui-list"></div>
+      </div>
+      <footer><button type="button" id="dayDetailAddBtn" class="ui-btn main"><i data-lucide="plus"></i>เพิ่มกิจกรรม</button></footer>
+    </div>
+  </div>
+
+  <!-- ✏️ Edit Post Modal -->
+  <div id="editPostModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="editPostTitle">
+      <header>
+        <h2 id="editPostTitle">แก้ไขโพสต์</h2>
+        <button type="button" id="closeEditPostModal" class="ui-icon" data-close title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <label>ข้อความ<textarea id="editPostInput" class="ui-input" rows="5"></textarea></label>
+        <label>ลิงก์ (ถ้ามี)<input type="url" id="editPostLink" class="ui-input" placeholder="https://"></label>
+        <div>
+          <label>ตำแหน่ง (ถ้ามี)<input type="text" id="editPostLocation" class="ui-input"></label>
+          <input type="hidden" id="editPostLat"><input type="hidden" id="editPostLng">
+          <button type="button" class="ui-link" onclick="openGoogleMapPickerModal('editPost')">เลือกบนแผนที่</button>
+          <button type="button" class="ui-link" onclick="clearEditPostLocation()" style="margin-left:16px">ล้างตำแหน่ง</button>
+          <small id="editPostCoordsText" style="display:block"></small>
+        </div>
+        <label>หมวดหมู่
+          <select id="editPostCategory" class="ui-input">
+            <option value="General">ทั่วไป</option>
+            <option value="Meeting">ประชุม</option>
+            <option value="Event">กิจกรรม</option>
+            <option value="Holiday">วันหยุด</option>
+          </select>
+        </label>
+      </div>
+      <footer><button type="button" id="saveEditPostBtn" class="ui-btn main">บันทึก</button></footer>
+    </div>
+  </div>
+
+  <!-- เลือกตำแหน่งบนแผนที่ (สไตล์ใน /static/css/overlays.css) -->
+  <div id="googleMapPickerModal" class="ui ui-modal wide hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="mapTitle">
+      <header>
+        <h2 id="mapTitle">เลือกตำแหน่ง</h2>
+        <button type="button" class="ui-icon" data-close onclick="closeGoogleMapPickerModal()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <form class="map-find" onsubmit="event.preventDefault(); searchPlacesOnMap()">
+        <div class="ui-search"><i data-lucide="search"></i><input type="search" id="mapSearchInput" class="ui-input" placeholder="ชื่อสถานที่หรือที่อยู่" aria-label="ค้นหาสถานที่" autocomplete="off"></div>
+        <button class="ui-btn" id="mapSearchBtn">ค้นหา</button>
+        <div id="mapSearchResults" class="ui-list hidden"></div>
+      </form>
+      <div class="map-area">
+        <div id="googleMapCanvas"></div>
+        <button type="button" class="ui-btn" id="mapStyleToggleBtn" onclick="toggleMapTileStyle()">ดาวเทียม</button>
+        <div class="map-tools">
+          <button type="button" class="ui-icon" id="mapMyGpsBtn" onclick="mapCenterOnCurrentGps()" title="ตำแหน่งของฉัน" aria-label="ตำแหน่งของฉัน"><i data-lucide="locate-fixed"></i></button>
+          <button type="button" class="ui-icon" onclick="mapZoomIn()" title="ขยาย" aria-label="ขยาย"><i data-lucide="plus"></i></button>
+          <button type="button" class="ui-icon" onclick="mapZoomOut()" title="ย่อ" aria-label="ย่อ"><i data-lucide="minus"></i></button>
+        </div>
+      </div>
+      <div class="map-place">
+        <label>ชื่อสถานที่<input id="mapSelectedPlaceName" class="ui-input"></label>
+        <small><span id="mapSelectedAddress"></span> (<span id="mapSelectedCoords"></span>)</small>
+      </div>
+      <footer><button type="button" class="ui-btn main" id="confirmMapBtn" onclick="confirmGoogleMapLocation()">ใช้ตำแหน่งนี้</button></footer>
+    </div>
+  </div>
+
+  </div>
+
+  <!-- 🫧 Floating Chat Head -->
+
+  <!-- 💬 Unified Messenger Modal -->
+
+  <!-- 👥 Room Members Panel -->
+
+  <!-- 🏗️ Create Group Modal -->
+  <div id="createGroupModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="createGroupModalTitle">
+      <header>
+        <h2 id="createGroupModalTitle">สร้างกลุ่ม</h2>
+        <button type="button" class="ui-icon" data-close onclick="createGroupModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <label>ชื่อกลุ่ม<input type="text" id="newGroupName" class="ui-input" placeholder="เช่น ทีมขาย"></label>
+        <h3 style="margin-top:16px">สมาชิก</h3>
+        <div id="memberSelectList"></div>
+      </div>
+      <footer>
+        <button type="button" id="confirmCreateGroup" class="ui-btn main">สร้างกลุ่ม</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 👤 Start DM Modal -->
+  <div id="startDmModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="startDmModalTitle">
+      <header>
+        <h2 id="startDmModalTitle">แชทใหม่</h2>
+        <button type="button" class="ui-icon" data-close onclick="startDmModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <div class="ui-search"><i data-lucide="search"></i><input type="search" id="searchDmUser" class="ui-input" placeholder="ค้นหาชื่อ" aria-label="ค้นหาชื่อ"></div>
+        <div id="dmUserSelectList" style="margin-top:8px"></div>
+      </div>
+      <footer>
+        <button type="button" id="openCreateGroupModal" class="ui-btn"><i data-lucide="users"></i>สร้างกลุ่ม</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ➕ Add Member Modal -->
+  <div id="addMemberModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="addMemberModalTitle">
+      <header>
+        <h2 id="addMemberModalTitle">เพิ่มสมาชิก</h2>
+        <button type="button" class="ui-icon" data-close onclick="addMemberModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <div id="addMemberSelectList"></div>
+      </div>
+      <footer>
+        <button type="button" id="confirmAddMember" class="ui-btn main">เพิ่มในกลุ่ม</button>
+      </footer>
+    </div>
+  </div>
+  <!-- Duplicate modal removed -->
+
+
+
+
+
+
+  <!-- หน้าต่างโทร (สไตล์ใน /static/css/overlays.css) -->
+  <div id="incomingCallModal" class="ui call-in hidden" role="alertdialog" aria-modal="true" aria-labelledby="callerName">
+    <div>
+      <span id="callerAvatar" class="ui-avatar call-face"></span>
+      <h2 id="callerName"></h2>
+      <p id="callerCallType" class="ui-muted"></p>
+      <div class="call-keys">
+        <button type="button" id="rejectCallBtn" class="call-key end" onclick="rejectCall()"><i data-lucide="phone-off"></i>ไม่รับ</button>
+        <button type="button" id="acceptCallBtn" class="call-key accept" onclick="acceptCall()"><i data-lucide="phone"></i>รับสาย</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="activeCallModal" class="ui call hidden">
+    <video id="remoteVideo" class="hidden" autoplay playsinline></video>
+    <div id="remoteAvatarFallback" class="call-who">
+      <span id="activeCallAvatar" class="ui-avatar call-face"></span>
+      <h2 id="activeCallName"></h2>
+      <p id="callDuration">00:00</p>
+    </div>
+    <div id="localVideoContainer" class="hidden"><video id="localVideo" autoplay playsinline muted></video></div>
+    <div id="callTopInfo"><b id="activeCallNameMobile"></b><span id="callDurationMobile">00:00</span></div>
+
+    <div class="call-bar">
+      <div id="callVolumePanel" class="hidden">
+        <label>เสียงของอีกฝั่ง <span id="callGainLabel">200%</span><input id="callGainSlider" type="range" min="100" max="400" step="10" value="200" oninput="setCallGain(this.value)"></label>
+        <label id="callOutputRow" class="hidden">ออกเสียงทาง<select id="callOutputSelect" class="ui-input" onchange="setCallOutput(this.value)"></select></label>
+        <button type="button" id="callMuteBtn" class="ui-btn" onclick="muteSpeaker()">ปิดเสียงอีกฝั่ง</button>
+      </div>
+      <div class="call-keys">
+        <button type="button" id="toggleMicBtn" class="call-key" onclick="toggleMic()"><i id="micIcon" data-lucide="mic"></i>ไมค์</button>
+        <button type="button" id="toggleCamBtn" class="call-key" onclick="toggleCam()"><i id="camIcon" data-lucide="video"></i>กล้อง</button>
+        <button type="button" id="toggleSpeakerBtn" class="call-key" onclick="toggleSpeaker()"><i id="speakerIcon" data-lucide="volume-2"></i>เสียง</button>
+        <button type="button" id="shareScreenBtn" class="call-key" onclick="shareScreen()"><i data-lucide="monitor-up"></i>แชร์จอ</button>
+        <button type="button" id="endCallBtn" class="call-key end" onclick="endCall()"><i data-lucide="phone-off"></i>วางสาย</button>
+      </div>
+    </div>
+    <audio id="remoteAudio" autoplay></audio>
+  </div>
+
+  <!-- 🔊 Ringtone Audio Element -->
+  <audio id="ringtoneAudio" loop preload="auto">
+    <!-- Using Web Audio API generated tone as fallback -->
+  </audio>
+
+  <!-- 📱 Mobile Bottom Navigation Bar (only visible on mobile) -->
+  <nav id="mobileBottomNav" aria-label="เมนูมือถือ">
+    <div>
+      <button onclick="showView('home')" class="mobile-nav-btn" data-mobile-view="home">
+        <i data-lucide="home"></i>
+        <span>หน้าหลัก</span>
+      </button>
+      <button onclick="openMobileChat()" class="mobile-nav-btn" id="mobileMessagesBtn">
+        <div class="relative">
+          <i data-lucide="messages-square"></i>
+          <span id="mobileChatBadge"
+            class="sb-count hidden">0</span>
+        </div>
+        <span>ข้อความ</span>
+      </button>
+      <button onclick="showView('calendar')" class="mobile-nav-btn" data-mobile-view="calendar">
+        <i data-lucide="calendar"></i>
+        <span>ปฏิทิน</span>
+      </button>
+      <button onclick="showView('chat')" class="mobile-nav-btn" data-mobile-view="chat">
+        <i data-lucide="bot"></i>
+        <span>AI แชท</span>
+      </button>
+      <button id="mobileMoreBtn" class="mobile-nav-btn"
+        onclick="document.getElementById('mobileMenuModal').classList.toggle('hidden')">
+        <div class="relative">
+          <i data-lucide="menu"></i>
+          <span id="mobileNotifBadge"
+            class="sb-count hidden">0</span>
+        </div>
+        <span>เพิ่มเติม</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- 📱 Mobile More Menu Modal -->
+  <div id="mobileMenuModal" class="hidden" onclick="if (event.target.closest('button, .mm-back')) this.classList.add('hidden')">
+    <div class="mm-sheet">
+      {%- macro tile(view, icon, label, attrs='') -%}
+      {%- set pro = view in ['dashboard', 'drive', 'viz'] -%}
+      <button type="button" class="mobile-menu-row{{ ' perk' if pro }}{{ ' pro-off' if pro and org_plan == 'free' }}" onclick="showView('{{ view }}')" {{ 'data-pro' if pro }} {{ attrs|safe }}><i data-lucide="{{ icon }}"></i><span>{{ label }}</span>{% if pro %}<i data-lucide="sparkle" class="perk-ic"></i><span class="sr-only">สิทธิ์จากแพ็กเกจ Pro</span>{% endif %}</button>
+      {%- endmacro %}
+      {% for group, title, items in [
+        ('main', 'ทั่วไป', [('attendance', 'clock', 'ลงเวลา'), ('feed', 'newspaper', 'ฟีดทีม'), ('notifications', 'bell', 'แจ้งเตือน')]),
+        ('work', 'งานและทีม', [('leave', 'umbrella', 'ลางาน'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด')]),
+        ('money', 'เงินและลูกค้า', [('dashboard', 'chart-pie', 'รายจ่าย'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('wht', 'stamp', 'หัก ณ ที่จ่าย'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ'), ('crm', 'contact', 'ลูกค้า')]),
+        ('know', 'ความรู้และ AI', [('kb', 'database', 'คลังความรู้'), ('search', 'search', 'ค้นหาทุกที่'), ('summary', 'file-text', 'สรุปเอกสาร'), ('wiki', 'book-open', 'วิกิองค์กร'), ('drive', 'cloud', 'Google Drive'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')])] %}
+      <p>{{ title }}</p>
+      <div class="mm-grid g-{{ group }}">{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>
+      {% endfor %}
+      <p>บัญชีและระบบ</p>
+      <div class="mm-grid g-admin">
+        {% if is_org_admin or is_admin %}
+        {{ tile('org', 'users-round', 'จัดการองค์กร', 'id="nav-org-mobile"') }}
+        {{ tile('line-groups', 'message-circle', 'LINE', 'id="nav-line-groups-mobile"') }}
+        {% endif %}
+        <button type="button" id="nav-admin-mobile" onclick="showView('admin')" class="mobile-menu-row hidden"><i data-lucide="gauge"></i><span>แผงควบคุม</span></button>
+        <button type="button" id="nav-superadmin-mobile" onclick="showView('super-admin')" class="mobile-menu-row {{ '' if is_superadmin else 'hidden' }}"><i data-lucide="crown"></i><span>Super Admin</span></button>
+        {{ tile('settings', 'settings', 'การตั้งค่า') }}
+        {{ tile('plan', 'credit-card', 'แพ็กเกจ', 'id="nav-plan-mobile"') }}
+        <button type="button" class="mobile-menu-row" onclick="openHelp()"><i data-lucide="circle-help"></i><span>ช่วยเหลือ</span></button>
+        <button type="button" class="mobile-menu-row" onclick="document.getElementById('logoutBtn').click()"><i data-lucide="log-out"></i><span>ออกจากระบบ</span></button>
+      </div>
+    </div>
+    <div class="mm-back"></div>
+  </div>
+
+  <!-- Final Modals & Scripts -->
+  <!-- ⚙️ Edit Group Modal -->
+  <div id="editGroupModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="editGroupModalTitle">
+      <header>
+        <h2 id="editGroupModalTitle">แก้ไขกลุ่ม</h2>
+        <button type="button" class="ui-icon" data-close onclick="editGroupModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <label class="ui-check"><span id="groupAvatarPreview" class="ui-avatar"></span><span class="ui-link">เปลี่ยนรูป</span><input type="file" id="groupAvatarUpload" class="hidden" accept="image/*"></label>
+        <label>ชื่อกลุ่ม<input type="text" id="editGroupName" class="ui-input"></label>
+      </div>
+      <footer>
+        <button type="button" id="confirmEditGroup" class="ui-btn main">บันทึก</button>
+      </footer>
+    </div>
+  </div>
+
+
+
+
+
+  <script>console.log("HTML Version: 11.2 loaded (WebRTC Fixed)");</script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // Safely initialize mobile drag drop
+      if (typeof MobileDragDrop !== 'undefined') {
+        MobileDragDrop.polyfill({ holdToDrag: 300 });
+      }
+    });
+  </script>
+  <!-- 📝 Leave Comment Modal -->
+  <div id="leaveCommentModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="leaveCommentModalTitle">
+      <header>
+        <h2 id="leaveCommentModalTitle">ข้อความเรื่องการลา</h2>
+        <button type="button" class="ui-icon" data-close onclick="$('leaveCommentModal').classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-list" id="leaveCommentList"></div>
+      <footer>
+        <form id="leaveCommentForm" class="fd-extra" style="flex:1;margin:0">
+          <input type="hidden" id="leaveCommentId">
+          <input type="text" id="leaveCommentInput" class="ui-input" placeholder="พิมพ์ข้อความ" aria-label="พิมพ์ข้อความ" maxlength="2000">
+          <button class="ui-btn main">ส่ง</button>
+        </form>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 🍱 Lunch Randomizer Modal -->
+  <div id="lunchModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="lunchTitle">
+      <header>
+        <h2 id="lunchTitle">รายชื่อร้านอาหาร</h2>
+        <button type="button" class="ui-icon" data-close onclick="$('lunchModal').classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-list" id="lunchPlaceList"></div>
+      <footer><button type="button" class="ui-btn main" onclick="addLunchPlacePrompt()"><i data-lucide="plus"></i>เพิ่มร้าน</button></footer>
+    </div>
+  </div>
+
+
+
+  <script src="/static/js/core.js?v=c3157a71"></script>
+  <script src="/static/js/sound-fx.js?v=52cafa16"></script>
+  <script src="/static/js/appearance.js?v=f65fde46"></script>
+  <script src="/static/js/chat.js?v=20dd35b7"></script>
+  <script src="/static/js/teamwork.js?v=0cdc178c"></script>
+  <script src="/static/js/audit_labels.js?v=c8814af7"></script>
+  <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
+  <script src="/static/js/settings.js?v=f98c0ee8"></script>
+  <script src="/static/js/org.js"></script>
+  <script src="/static/js/org_company.js"></script>
+  <script src="/static/js/line-oa.js?v=1e7e1948"></script>
+  <script src="/static/js/billing.js?v=7b7291e3"></script>
+  <script src="/static/js/kb.js?v=9e30425c"></script>
+  <script src="/static/js/admin.js?v=6a559398"></script>
+  <script src="/static/js/attendance.js?v=e4a4b01a"></script>
+  <script src="/static/js/plans-modal.js?v=727b9cdc"></script>
+  <script src="/static/js/sheets-reconcile.js?v=7c47a609"></script>
+  <script src="/static/js/financial-dashboard.js?v=0ed39b4a"></script>
+  <!-- 🌩️ Weather Detail Modal -->
+  <div id="weatherDetailModal" class="ui ui-modal hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="weatherTitle">
+      <header>
+        <h2 id="weatherTitle">พยากรณ์อากาศ กรุงเทพฯ</h2>
+        <button type="button" class="ui-icon" data-close onclick="$('weatherDetailModal').classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body">
+        <div class="ui-kv"><span>รู้สึกเหมือน</span><b id="detailFeelsLike">--°C</b></div>
+        <div class="ui-kv"><span>ความชื้น</span><b id="detailHumidity">--%</b></div>
+        <div class="ui-kv"><span>แสง UV</span><b id="detailUV">--</b></div>
+        <div class="ui-kv"><span>ฝุ่น PM 2.5</span><b id="detailPM25">--</b></div>
+        <h3 style="margin-top:16px">วันนี้</h3>
+        <div id="hourlyForecastList" class="wx-hours"></div>
+        <h3 style="margin-top:16px">7 วันข้างหน้า</h3>
+        <div id="dailyForecastList" class="ui-list"></div>
+        <small>ข้อมูลจาก Open-Meteo</small>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🔗 Personal LINE Account Binding Modal -->
+  <div id="userLineBindModal" class="ui ui-modal hidden">
+    <form role="dialog" aria-modal="true" aria-label="เชื่อมต่อ LINE" onsubmit="submitDirectLineBind(); return false">
+      <header><h2>รับแจ้งเตือนทาง LINE</h2><button type="button" class="ui-icon" data-close onclick="userLineBindModal.classList.add('hidden')" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button></header>
+      <div class="body ui-form">
+        <ol class="at-steps">
+          <li><a id="lineAddFriendLink" class="ui-link" href="https://line.me/R/ti/p/@905gsngi" target="_blank" rel="noopener">เพิ่มเพื่อนบอท <span id="userLineBotIdDisplay">@905gsngi</span></a></li>
+          <li>พิมพ์ <b>ผูกบัญชี</b> ในแชทกับบอท</li>
+          <li>กรอกรหัส 8 ตัวที่บอทตอบกลับ รหัสใช้ได้ 10 นาที</li>
+        </ol>
+        <label>รหัสจากบอท<input id="userDirectLineToken" class="ui-input" placeholder="เช่น K7MP-4XQ9" required autocomplete="off" autocapitalize="characters"></label>
+      </div>
+      <footer><button class="ui-btn main" id="btnSubmitDirectLine">เชื่อมต่อ</button></footer>
+    </form>
+  </div>
+
+
+
+
+
+  <!-- 💰 EXPENSE MANAGER CONTROLLER & SERVICES -->
+
+  <!-- ╔══════════════════════════════════════════════════════════════════╗ -->
+  <!-- ║               HELP & TOUR SYSTEM                                ║ -->
+  <!-- ╚══════════════════════════════════════════════════════════════════╝ -->
+
+  <!-- Floating Help Button -->
+  <!-- Floating Help Button (Hidden on Mobile to prevent blocking mobile UI) -->
+  <button id="helpFab" type="button" onclick="openHelp()" title="ศูนย์ช่วยเหลือ (Shift+?)" aria-label="ศูนย์ช่วยเหลือ"
+    class="hidden md:flex"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <path d="M12 17h.01" />
+      <circle cx="12" cy="12" r="10" />
+    </svg></button>
+
+  <!-- ทัวร์แนะนำ -->
+  <div id="tourSpot" hidden></div>
+  <div id="tourCard" class="ui" role="dialog" aria-labelledby="tTitle" hidden>
+    <h2 id="tTitle"></h2>
+    <p id="tBody"></p>
+    <footer>
+      <small id="tStep"></small>
+      <button type="button" class="ui-btn" onclick="endTour()">ปิด</button>
+      <button type="button" class="ui-btn" id="tPrev" onclick="tourGo(-1)">ย้อนกลับ</button>
+      <button type="button" class="ui-btn main" id="tNext" onclick="tourGo(1)"></button>
+    </footer>
+  </div>
+
+  <!-- Help Center Modal -->
+  <div id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <div class="help-box">
+      <div class="help-head">
+        <h2 id="helpTitle">ศูนย์ช่วยเหลือ</h2>
+        <button type="button" class="help-close" onclick="closeHelp()" aria-label="ปิด">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+        <div class="help-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.35-4.35" />
+          </svg>
+          <input id="helpSearch" type="text" placeholder="ค้นหา เช่น อัปโหลดเอกสาร การลา" aria-label="ค้นหาคำถาม"
+            autocomplete="off" oninput="filterHelp(this.value)" />
+        </div>
+      </div>
+      <div class="help-main">
+        <div id="helpNav"></div>
+        <div id="helpBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════
+     FEATURES: Quotation, CRM, WHT, Meeting Notes
+     ══════════════════════════════════════════════════════════ -->
+
+  <!-- Global Loading Overlay -->
+  <div id="globalLoadingOverlay" class="ui ui-modal hidden">
+    <div role="alert"><p id="globalLoadingText" class="ui-notice">กำลังทำงาน รอสักครู่</p></div>
+  </div>
+
+
+  <!-- 🍪 PDPA Cookie Consent Banner (Chapter 3 - U0-3 Mobile Lift & Opt-in) -->
+  <div id="pdpaConsentBanner" class="hidden" role="region" aria-label="การใช้คุกกี้">
+    <p>เราใช้คุกกี้เพื่อจดจำการตั้งค่าและดูแลความปลอดภัยของบัญชีคุณ
+      <button type="button" class="ck-link" onclick="window.pdpaConsent.openSettings()">ตั้งค่าคุกกี้</button></p>
+    <div class="ck-actions">
+      <button type="button" onclick="window.pdpaConsent.saveConsent(true, false, false)">ปฏิเสธทั้งหมด</button>
+      <button type="button" onclick="window.pdpaConsent.saveConsent(true, true, true)">ยินยอมทั้งหมด</button>
+    </div>
+  </div>
+
+  <!-- 🍪 PDPA Preferences Modal -->
+  <div id="pdpaPreferencesModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="ckTitle"
+    onclick="if (event.target === this) window.pdpaConsent.closeSettings()">
+    <div class="ck-box">
+      <div class="ck-head">
+        <h2 id="ckTitle">ตั้งค่าคุกกี้</h2>
+        <button type="button" class="ck-close" onclick="window.pdpaConsent.closeSettings()" aria-label="ปิด">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="ck-row">
+        <span><b>จำเป็นต่อการใช้งาน</b><small>ใช้เข้าสู่ระบบและป้องกันการโจมตี ปิดไม่ได้</small></span>
+        <em>เปิดเสมอ</em>
+      </div>
+      <label class="ck-row">
+        <span><b>จดจำการตั้งค่า</b><small>ฟอนต์ ขนาดตัวอักษร ธีม และเสียงที่คุณเลือก</small></span>
+        <input type="checkbox" id="pdpaPrefCookies">
+      </label>
+      <label class="ck-row">
+        <span><b>สถิติและความปลอดภัย</b><small>ตรวจการเข้าสู่ระบบที่ผิดปกติเพื่อแจ้งเตือนคุณ</small></span>
+        <input type="checkbox" id="pdpaAnalCookies">
+      </label>
+      <div class="ck-actions">
+        <button type="button" onclick="window.pdpaConsent.saveConsent(true, false, false)">ปฏิเสธทั้งหมด</button>
+        <button type="button" class="ck-save"
+          onclick="window.pdpaConsent.saveConsent(true, document.getElementById('pdpaPrefCookies').checked, document.getElementById('pdpaAnalCookies').checked)">บันทึก</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- 🔒 Auto Session Lock Screen Overlay (Chapter 1 & 2) -->
+  <div id="screenLockOverlay" class="ui ui-modal hidden">
+    <form role="dialog" aria-modal="true" aria-label="หน้าจอล็อกอยู่" onsubmit="sessionLock.unlock(lockScreenPassword.value); return false">
+      <header><h2>หน้าจอล็อกอยู่</h2></header>
+      <div class="body ui-form">
+        <p>คุณไม่ได้ใช้งานมาสักพัก กรอกรหัสผ่านเพื่อใช้งานต่อ</p>
+        <label>รหัสผ่าน<input type="password" id="lockScreenPassword" class="ui-input" autocomplete="current-password" required></label>
+      </div>
+      <footer><button type="button" class="ui-link" onclick="logout()">ออกจากระบบ</button><button class="ui-btn main">ปลดล็อก</button></footer>
+    </form>
+  </div>
+
+</body>
+
+
+</html>

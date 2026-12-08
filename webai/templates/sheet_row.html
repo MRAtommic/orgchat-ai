@@ -1,0 +1,43 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import error, face %}
+{# แก้รายการใน Google Sheets เปิดจากปุ่มใน LINE (/edit_expense_form) #}
+{% block title %}แก้ไขรายการ{% endblock %}
+
+{% block page %}
+<div class="px-card" id="formCard">
+  <h1>แก้ไขรายการ</h1>
+  <p class="px-muted">{{ sheet }} แถว {{ row }}</p>
+  <form id="rowForm" novalidate>
+    {% for f in fields %}
+    <div class="px-field">
+      <label for="f{{ loop.index }}">{{ f.name }}</label>
+      {% if f.type == 'long' %}
+      <textarea id="f{{ loop.index }}" name="{{ f.name }}" class="px-input" rows="3">{{ f.value }}</textarea>
+      {% else %}
+      <input id="f{{ loop.index }}" name="{{ f.name }}" class="px-input" type="{{ f.type }}" value="{{ f.value }}"{{ ' step=any inputmode=decimal' if f.type == 'number' }}{{ ' readonly' if f.locked }}>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {{ error() }}
+    <button class="px-btn px-main">บันทึก</button>
+  </form>
+</div>
+<div class="px-card" id="doneCard" hidden>
+  {{ face('ok') }}
+  <h1>บันทึกแล้ว</h1>
+  <p class="px-muted">Google Sheets อัปเดตแล้ว ปิดหน้านี้ได้เลย</p>
+  <button type="button" class="px-btn" onclick="location.reload()">แก้ไขอีกครั้ง</button>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+  onSubmit('rowForm', 'กำลังบันทึก...', async () => {
+    const changed = [...$('rowForm').elements].filter(el => el.name && el.value !== el.defaultValue);
+    if (!changed.length) fail('ยังไม่ได้แก้อะไร');
+    await post(location.href, Object.fromEntries(changed.map(el => [el.name, el.value])));
+    $('formCard').hidden = true;
+    $('doneCard').hidden = false;
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,1791 @@
+/* Global Utility Overrides */
+.hidden {
+  display: none;
+}
+.hidden:not([class*='sm:']):not([class*='md:']):not([class*='lg:']):not([class*='xl:']) {
+  display: none !important;
+}
+@media (max-width: 639.98px) {
+  .hidden[class*="sm:"] {
+    display: none !important;
+  }
+}
+@media (max-width: 767.98px) {
+  .hidden[class*="md:"] {
+    display: none !important;
+  }
+}
+@media (max-width: 1023.98px) {
+  .hidden[class*="lg:"] {
+    display: none !important;
+  }
+}
+
+.view {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+/* Hallmark Typography: tabular figures for metrics, timestamps, counters */
+.tabular-nums,
+[data-stat],
+.metric-val,
+.badge-count,
+.timestamp,
+.font-mono {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Meta-style Typing Indicator Animation */
+.meta-typing {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: 18px;
+  width: fit-content;
+}
+
+.dark .meta-typing {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.meta-typing span {
+  width: 10px;
+  height: 10px;
+  background: #8e8e8e;
+  border-radius: 50%;
+  display: inline-block;
+  animation: meta-bounce 1.4s infinite ease-in-out both;
+}
+
+.meta-typing span:nth-child(1) {
+  animation-delay: -0.32s;
+}
+
+.meta-typing span:nth-child(2) {
+  animation-delay: -0.16s;
+}
+
+@keyframes meta-bounce {
+
+  0%,
+  80%,
+  100% {
+    transform: scale(0);
+    opacity: 0.3;
+  }
+
+  40% {
+    transform: scale(1.0);
+    opacity: 1;
+  }
+}
+
+@keyframes reactionPop {
+  0% {
+    transform: scale(0) translateY(8px);
+    opacity: 0;
+  }
+
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+/* Scrollbar hide for reaction tabs */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+
+/* Hallmark · genre: modern-minimal · macrostructure: workbench · design-system: design.md · designed-as-app */
+/* 3-Layer Design Token Architecture (design-system / ui-ux-pro-max) */
+:root {
+  /* Layer 1: Primitive Tokens */
+  --slate-50: #f5f6f8;
+  --slate-100: #eef0f4;
+  --slate-200: #dfe2e8;
+  --slate-300: #c5cad4;
+  --slate-400: #a9b0bd;
+  --slate-500: #586071;
+  --slate-600: #454c5a;
+  --slate-700: #2e333c;
+  --slate-800: #242831;
+  --slate-900: #191c22;
+  --slate-950: #101216;
+
+  /* Layer 2: Semantic Tokens (Light Mode - Clean Technical Slate) */
+  --color-paper: var(--slate-50);
+  --color-paper-2: #ffffff;
+  --color-paper-3: var(--slate-100);
+  --color-ink: var(--slate-900);
+  --color-ink-2: var(--slate-500);
+  --color-rule: var(--slate-200);
+  --color-accent: #2563eb;
+  --color-accent-ink: #ffffff;
+  --color-accent-emerald: #10b981;
+  --color-secondary-accent: #2563eb;
+  --color-focus: #2563eb;
+
+  --brand-600: #2563eb;
+  --brand-700: #1d4ed8;
+  --brand-50: #eff4fe;
+  --brand-100: #e0eafd;
+  --brand-rgb: 37, 99, 235;
+  --surface: var(--slate-50);
+
+  /* Layer 3: Component Tokens */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --shadow-subtle: 0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.04);
+  --shadow-card: 0 2px 8px -2px rgba(25, 28, 34, 0.06);
+}
+
+html.dark,
+.dark {
+  /* Semantic Tokens (Dark Mode - Deep Technical Slate) */
+  --color-paper: var(--slate-950);
+  --color-paper-2: var(--slate-900);
+  --color-paper-3: var(--slate-800);
+  --color-ink: var(--slate-50);
+  --color-ink-2: var(--slate-400);
+  --color-rule: var(--slate-800);
+  --color-accent: #2563eb;
+  --color-accent-ink: #ffffff;
+  --color-accent-emerald: #10b981;
+  --color-secondary-accent: #2563eb;
+  --color-focus: #2563eb;
+  --surface: var(--slate-950);
+}
+
+html.dark body,
+.dark body {
+  background-color: var(--slate-950);
+  color: var(--slate-50);
+}
+
+/* Studio Technical Slate overrides: Flatten redundant glass nesting & glow */
+.dark .glass {
+  background: rgba(25, 28, 34, 0.88) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.25) !important;
+}
+
+.glass .glass {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+/* Strict Tabular Numbers for Data Integrity */
+.tabular-nums,
+[data-stat],
+.metric-val,
+.badge-count,
+.timestamp,
+.font-mono {
+  font-variant-numeric: tabular-nums !important;
+  font-feature-settings: "tnum" 1 !important;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--user-font-family, 'Prompt', 'Anuphan', 'IBM Plex Sans Thai', 'Inter', system-ui, -apple-system, sans-serif);
+  background-color: var(--surface);
+  color: #191c22;
+  line-height: 1.625;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.view {
+  width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+  transition: opacity 0.3s ease;
+}
+
+
+
+/* Sidebar Overlay - always hidden on desktop */
+.sidebar-overlay {
+  display: none;
+}
+
+/* Mobile-Specific Layout Utilities */
+@media (max-width: 1023px) {
+  .mobile-header {
+    display: flex !important;
+  }
+
+  /* Override collapsed width on mobile - sidebar always full 300px when open */
+
+  /* The main content wrapper must take full width since sidebar is position:fixed */
+  #mainContentWrapper,
+  .flex.h-full.relative.overflow-hidden > .flex-1 {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  /* Overlay for mobile sidebar */
+  .sidebar-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(8px);
+    z-index: 900;
+    display: none;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+
+  .sidebar-overlay.active {
+    display: block;
+    opacity: 1;
+  }
+
+  /* Mobile Grid Adjustments - Removed to allow Tailwind responsive classes to work */
+
+  .view {
+    padding-bottom: 80px;
+    flex: 1 !important;
+    min-height: 0 !important;
+    max-height: 100%;
+    overscroll-behavior-y: contain;
+    width: 100%;
+    position: relative;
+  }
+}
+
+/* Fix for overlapping modals */
+.fixed.inset-0.z-\[10000\] {
+  backdrop-filter: blur(20px) !important;
+}
+
+/* ── Chat Bubble Layout Fix ── */
+.message-bubble-container {
+  max-width: 85% !important;
+}
+
+/* Ensure icons have minimum size if Lucide fails to scale them */
+[data-lucide] {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* Premium Component Styles (Plain CSS to avoid IDE warnings) */
+.glass {
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.dark .glass {
+  background: rgba(17, 22, 37, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.btn-primary {
+  background-color: var(--brand-600);
+  color: white;
+  font-weight: 600;
+  padding: 0.625rem 1.25rem;
+  border-radius: 0.75rem;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: none;
+  cursor: pointer;
+}
+
+.btn-primary:hover {
+  background-color: var(--brand-700);
+  box-shadow: 0 4px 6px -1px rgba(var(--brand-rgb), 0.2);
+}
+
+.btn-primary:active {
+  transform: scale(0.97);
+}
+
+.btn-secondary {
+  background-color: white;
+  border: 1px solid #dfe2e8;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  color: #454c5a;
+  transition: all 0.2s;
+}
+
+.dark .btn-secondary {
+  background-color: #242831;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #c5cad4;
+}
+
+.input-field {
+  background-color: white;
+  border: 1px solid #dfe2e8;
+  border-radius: 0.75rem;
+  padding: 0.625rem 1rem;
+  outline: none;
+  transition: all 0.2s;
+}
+
+.dark .input-field {
+  background-color: #242831;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Mobile Touch & Navigation */
+.mobile-header {
+  display: none !important;
+}
+
+@media (max-width: 1023px) {
+  .mobile-header {
+    display: flex !important;
+    height: 60px;
+    background: rgba(255, 255, 255, 0.8) !important;
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(223, 226, 232, 0.8);
+    align-items: center;
+    padding: 0 1rem;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+}
+
+  .dark .mobile-header {
+    background: rgba(11, 15, 25, 0.8) !important;
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
+
+/* Bottom Sheet Style Modals on Mobile */
+@media (max-width: 640px) {
+
+  #apiModal>div {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin-top: auto;
+    border-bottom-left-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+    border-top-left-radius: 1.5rem !important;
+    border-top-right-radius: 1.5rem !important;
+    animation: slide-up-modal 0.3s ease-out;
+  }
+}
+
+@keyframes slide-up-modal {
+  from {
+    transform: translateY(100%);
+  }
+
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* Interactive Hit Areas */
+.btn-primary,
+.btn-secondary,
+.suggestion-chip {
+  min-height: 44px;
+  /* Native touch target size */
+}
+
+/* Active Touch State */
+@media (hover: none) {
+
+  .btn-primary:active,
+  .btn-secondary:active {
+    transform: scale(0.96);
+    opacity: 0.8;
+  }
+}
+
+.suggestion-chip {
+  padding: 0.5rem 1rem;
+  background-color: white;
+  font-size: 0.75rem;
+  border: 1px solid #dfe2e8;
+  border-radius: 0.75rem;
+  color: #454c5a;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  transition: all 0.2s;
+}
+
+.dark .suggestion-chip {
+  background-color: #242831;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #c5cad4;
+}
+
+.suggestion-chip:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+
+.delete-row-btn {
+  color: #ef4444;
+  opacity: 0.5;
+  transition: opacity 0.2s;
+}
+
+tr:hover .delete-row-btn {
+  opacity: 1;
+}
+
+.search-result-card {
+  perspective: 1000px;
+}
+
+.snippet-box {
+  padding-left: 1rem;
+  border-left: 2px solid #eef0f4;
+}
+
+.dark .snippet-box {
+  border-left-color: #242831;
+}
+
+.snippet-content {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  transition: all 0.3s ease;
+}
+
+.search-result-card:hover .snippet-content {
+  -webkit-line-clamp: 50;
+  line-clamp: 50;
+}
+
+/* Smart Search page suggestion tags */
+.search-suggestion-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.375rem 0.875rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1.5px solid #e0eafd;
+  background: #eef2ff;
+  color: #4338ca;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.search-suggestion-tag:hover {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: white;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+.dark .search-suggestion-tag {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.3);
+  color: #8ab4ff;
+}
+
+.dark .search-suggestion-tag:hover {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: white;
+}
+
+/* Bulk Bar Animation */
+#bulkActionBar {
+  animation: slide-up 0.3s ease-out;
+}
+
+@keyframes slide-up {
+  from {
+    transform: translate(-50%, 100%);
+    opacity: 0;
+  }
+
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+/* Profile Presets */
+.bg-preset-btn {
+  cursor: pointer;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+}
+
+.bg-preset-btn:hover {
+  transform: scale(1.05);
+}
+
+.bg-preset-btn:active {
+  transform: scale(0.95);
+}
+
+.bg-preset-btn.border-brand-600 {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.2);
+}
+
+/* Custom Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.1);
+  border-radius: 10px;
+}
+
+.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+/* Modal Animations */
+.animate-in {
+  animation-duration: 0.3s;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  animation-fill-mode: both;
+}
+
+.fade-in {
+  animation-name: fade-in;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes badge-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+    transform: scale(1);
+  }
+
+  70% {
+    box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+    transform: scale(1.1);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+    transform: scale(1);
+  }
+}
+
+@media (max-width: 1023px) {
+
+  #chatBackToList {
+    display: flex !important;
+    width: 44px !important;
+    height: 44px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    color: #2563eb !important;
+    background: transparent !important;
+    border-radius: 50% !important;
+    margin-right: 4px !important;
+  }
+
+  #chatBackToList:active {
+    background: rgba(37, 99, 235, 0.1) !important;
+  }
+
+  #sidebarToggleInHeader,
+  #fullscreenGroupChat,
+  #closeGroupChat,
+  #fullscreenChatSidebar {
+    display: none !important;
+  }
+}
+
+@keyframes typing {
+
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+
+  50% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4);
+  }
+
+  70% {
+    box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+}
+
+
+.chat-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  border: 1px solid transparent;
+  position: relative;
+  margin: 2px 8px;
+}
+
+.chat-sidebar-item:hover {
+  background: rgba(37, 99, 235, 0.04);
+}
+
+.chat-sidebar-item.active {
+  background: #f0f7ff;
+  border-color: rgba(37, 99, 235, 0.1);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.05);
+}
+
+.dark .chat-sidebar-item.active {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.2);
+}
+
+.dark .chat-item-badge {
+  border-color: #191c22;
+}
+
+.chat-sidebar-item.active .chat-item-name {
+  color: #2563eb;
+  /* brand-600 */
+}
+
+@media (max-width: 768px) {
+}
+
+/* ═══════════════════════════════════════════════════
+   📱 COMPREHENSIVE MOBILE UX/UI
+   ═══════════════════════════════════════════════════ */
+
+/* Safe area insets for iPhone notch / home indicator */
+:root {
+  --safe-area-bottom: env(safe-area-inset-bottom, 16px);
+  --mobile-nav-height: 64px;
+}
+
+/* Bottom padding for all content on mobile to avoid being covered by bottom nav  */
+@media (max-width: 1023px) {
+  .view {
+    padding-bottom: calc(var(--mobile-nav-height) + var(--safe-area-bottom) + 20px) !important;
+  }
+
+  /* Fix main content area to start below mobile header */
+  #mainContent {
+    padding-top: 0;
+  }
+
+  /* Mobile friendly scrolling */
+  .view {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Improve table readability on mobile */
+  .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ─── Mobile Bottom Navigation Bar ─────────────── */
+
+/* Safe area bottom padding */
+.pb-safe {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+
+/* ─── Mobile More Menu Rows ─────────────────────── */
+
+/* ─── Better Mobile Header ──────────────────────── */
+@media (max-width: 1023px) {
+  .mobile-header {
+    display: flex;
+    height: 56px;
+    align-items: center;
+    padding: 0 16px;
+    gap: 12px;
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+
+  .dark .mobile-header {
+    background: rgba(25, 28, 34, 0.9);
+    border-bottom-color: rgba(255, 255, 255, 0.05);
+  }
+
+  /* Mobile-sized cards: full width */
+  .file-card {
+    border-radius: 16px !important;
+  }
+
+  /* Make input-fields easier to tap */
+  .input-field,
+  textarea,
+  input[type="text"],
+  input[type="password"],
+  input[type="email"],
+  select {
+    font-size: 16px !important;
+    /* Prevents iOS zoom on focus */
+    min-height: 48px;
+  }
+
+  /* Make buttons easier to tap */
+  .btn-primary,
+  .btn-secondary {
+    min-height: 48px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    font-size: 15px;
+  }
+
+  /* Ensure all elements respect padding correctly */
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+}
+
+/* ─── Small Phones (< 400px) ─────────────────────── */
+@media (max-width: 399px) {
+}
+
+/* ─── Landscape Mobile ─ Keep as bottom bar, just shrink height ─── */
+
+/* ─── Scroll Snap for better mobile UX ──────────── */
+@media (max-width: 1023px) {
+  .view:not(.hidden) {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-behavior: smooth;
+  }
+}
+
+/* ─── Calendar Mobile Fixes ──────────────────────── */
+@media (max-width: 1023px) {
+
+  /* Improve event item styling for mobile */
+  .group\/item {
+    height: auto !important;
+    min-height: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 640px) {
+}
+
+/* ─── KB Mobile Fixes ────────────────────────────── */
+@media (max-width: 1023px) {
+}
+
+/* ─── Viz Chart Mobile Fixes ─────────────────────── */
+@media (max-width: 1023px) {
+}
+
+/* Hide the orphaned chat badge on mobile (replaced by mobileChatBadge in bottom nav) */
+@media (max-width: 1023px) {
+}
+
+/* AI Deep Analysis Animation */
+#aiSummaryResult {
+  animation: slide-down-fade 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slide-down-fade {
+  from {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.95);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Dashboard & Briefing Responsive Fixes */
+.briefing-actions {
+  display: flex !important;
+  gap: 8px !important;
+  width: 100% !important;
+  flex-wrap: wrap !important;
+}
+
+.briefing-actions button,
+.briefing-actions a {
+  flex: 1 !important;
+  min-width: 120px !important;
+  white-space: nowrap !important;
+}
+
+@media (max-width: 640px) {
+  .briefing-actions {
+    flex-direction: column !important;
+  }
+
+  .briefing-actions button,
+  .briefing-actions a {
+    width: 100% !important;
+    min-width: auto !important;
+  }
+}
+
+/* 🎙️ Voice Feedback Icons */
+.speak-btn {
+  color: #586071;
+  opacity: 0.5;
+}
+
+.group\/msg:hover .speak-btn {
+  opacity: 1;
+}
+
+.speak-btn:hover {
+  color: var(--brand-600);
+  background: rgba(37, 99, 235, 0.1) !important;
+}
+
+/* Digest Content Typography */
+#home-digest-content h1,
+#home-digest-content h2 {
+  font-size: 1.125rem;
+  font-weight: 800;
+  color: var(--brand-600);
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+#home-digest-content p {
+  margin-bottom: 0.75rem;
+  line-height: 1.6;
+}
+
+#home-digest-content strong {
+  color: #191c22;
+}
+
+.dark #home-digest-content strong {
+  color: #f5f6f8;
+}
+
+/* Animations */
+@keyframes dash-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ═══════════════════════════════════════════════════
+   🛡️ ROBUST MOBILE CHAT FIXES
+   ═══════════════════════════════════════════════════ */
+
+/* Global word-breaking for long strings (URLs, non-spaced text) */
+.prose,
+.message-bubble {
+  word-break: break-word !important;
+  overflow-wrap: break-word !important;
+  word-wrap: break-word !important;
+}
+
+/* Weather Card Responsive Fixes */
+@media (max-width: 480px) {
+  .weather-metrics {
+    gap: 12px !important;
+  }
+
+  .weather-metric-label {
+    font-size: 10px !important;
+  }
+
+  .weather-metric-value {
+    font-size: 14px !important;
+  }
+}
+
+/* Ensure Smart Search box doesn't overflow */
+.chat-container,
+.response-container {
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+}
+
+/* Unified Chat Shell & Sidebar - Commented out to let Tailwind backdrop blur classes work perfectly
+#groupChatModal {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: rgba(255, 255, 255, 0.7) !important;
+}
+
+.dark #groupChatModal {
+  background: rgba(25, 28, 34, 0.8) !important;
+}
+*/
+
+#chatContactList button {
+  margin: 4px 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+#chatContactList button:hover {
+  background: rgba(37, 99, 235, 0.08);
+  transform: translateX(4px);
+}
+
+.dark #chatContactList button:hover {
+  background: rgba(37, 99, 235, 0.15);
+}
+
+#chatContactList button.active {
+  background: var(--brand-600, #2563eb);
+  color: white !important;
+  box-shadow: 0 8px 16px -4px rgba(37, 99, 235, 0.4);
+}
+
+.prose {
+  display: block !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+/* Recording UI */
+.recording-ui {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  padding: 8px 16px;
+  border-radius: 20px;
+  flex: 1;
+}
+
+.dark .recording-ui {
+  background: #242831;
+}
+
+.recording-dot {
+  width: 10px;
+  height: 10px;
+  background: #ef4444;
+  border-radius: 50%;
+  animation: pulse-red 1s infinite;
+}
+
+@keyframes pulse-red {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  50% {
+    transform: scale(1.3);
+    opacity: 0.5;
+  }
+
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.recording-timer {
+  font-weight: 700;
+  font-family: monospace;
+  color: #ef4444;
+}
+
+/* Chat Animations */
+@keyframes messageSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-message {
+  animation: messageSlideIn 0.3s cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+@media (max-width: 768px) {}
+
+/* Main Chat Area Mobile Adjustments */
+@media (max-width: 1023px) {
+
+  #unifiedChatList {
+    padding-bottom: 24px !important;
+  }
+
+  /* Specific handling for user messages to avoid pushing content */
+  .flex-row-reverse {
+    justify-content: flex-start !important;
+  }
+
+  @media (max-width: 480px) {
+  }
+
+  /* ═══════════════════════════════════════════════════
+   📱 MOBILE SPACE OPTIMIZATION (Compact Mode)
+   ═══════════════════════════════════════════════════ */
+  @media (max-width: 640px) {
+
+    /* Reduce padding in modals to save vertical space */
+    header.p-6,
+    footer.p-6,
+    .p-6,
+    .p-8 {
+      padding: 1rem !important;
+    }
+
+    header.h-16,
+    footer.h-16 {
+      height: 3.5rem !important;
+      /* Slightly shorter headers */
+    }
+
+    /* Compact Buttons */
+    .btn-primary,
+    .btn-secondary {
+      padding-top: 0.5rem !important;
+      padding-bottom: 0.5rem !important;
+      border-radius: 0.75rem !important;
+    }
+
+    /* Compact Sidebar/Nav */
+
+    /* Compact Dashboard Cards */
+    .bg-white.rounded-3xl,
+    .bg-white.rounded-2xl {
+      border-radius: 1.25rem !important;
+    }
+
+    /* Message Bubbles - even more compact */
+    .prose {
+      padding: 8px 12px !important;
+      font-size: 13px !important;
+    }
+
+    /* Reduce gaps between items */
+    .space-y-6>*+* {
+      margin-top: 0.75rem !important;
+    }
+
+    .space-y-4>*+* {
+      margin-top: 0.5rem !important;
+    }
+
+    .gap-6 {
+      gap: 0.75rem !important;
+    }
+
+    .gap-4 {
+      gap: 0.5rem !important;
+    }
+
+    /* Compact File List */
+    .file-item {
+      padding: 0.75rem !important;
+      gap: 0.75rem !important;
+    }
+
+    /* KB & View Headers - Ultra Thin */
+    #view-summary header,
+    #view-search header,
+    #view-stats header {
+      height: 3rem !important;
+      padding: 0 0.75rem !important;
+    }
+
+    /* Summary View Controls - Compact stack */
+    #view-summary header {
+      flex-direction: column !important;
+      height: auto !important;
+      padding: 0.5rem 0.75rem !important;
+      gap: 0.25rem !important;
+    }
+
+    #view-summary header h2 {
+      align-self: flex-start;
+    }
+
+    #view-summary header div.flex-col {
+      width: 100%;
+      flex-direction: row !important;
+      gap: 0.25rem !important;
+    }
+
+    #generateGlobalSummaryBtn {
+      padding: 0.35rem 0.5rem !important;
+      font-size: 10px !important;
+      border-width: 1px !important;
+    }
+
+    #generateGlobalSummaryBtn i {
+      width: 3rem !important;
+      height: 3rem !important;
+    }
+
+    .admin-stat-chip {
+      padding: 2px 6px !important;
+      font-size: 9px !important;
+    }
+
+    /* Avatars - Slightly smaller */
+    div.w-10.h-10:not(#sidebarAvatar) {
+      width: 2rem !important;
+      height: 2rem !important;
+    }
+
+    div.w-10.h-10 i {
+      width: 1rem !important;
+      height: 1rem !important;
+    }
+  }
+
+  /* ─── @Mention Tag ─────────────────────────────────────────────── */
+  .mention-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 900;
+    background: rgba(37, 99, 235, 0.12);
+    color: #2563eb;
+    white-space: nowrap;
+    letter-spacing: 0.02em;
+    transition: background 0.15s;
+  }
+
+  .mention-tag:hover {
+    background: rgba(37, 99, 235, 0.22);
+    cursor: pointer;
+  }
+
+  .dark .mention-tag {
+    background: rgba(96, 165, 250, 0.18);
+    color: #8ab4ff;
+  }
+
+  @keyframes card-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.95) translateY(10px);
+    }
+
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+}
+
+@media (max-width: 1023px) {
+}
+
+@media (max-width: 640px) {
+}
+
+/* 📂 Category Settings Visibility Buttons */
+.cat-vis-btn {
+  color: #a9b0bd !important;
+  /* text-slate-400 */
+  border: 2px solid transparent !important;
+  border-radius: 0.75rem !important;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  background: transparent;
+}
+
+.cat-vis-btn:hover {
+  background: rgba(37, 99, 235, 0.05) !important;
+  color: #2563eb !important;
+}
+
+.cat-vis-btn.active {
+  background: white !important;
+  color: #2563eb !important;
+  /* brand-600 */
+  box-shadow: 0 10px 15px -3px rgba(37, 99, 235, 0.1), 0 4px 6px -4px rgba(37, 99, 235, 0.1) !important;
+  border-color: #2563eb !important;
+  transform: translateY(-1px);
+}
+
+.dark .cat-vis-btn.active {
+  background: #2e333c !important;
+  /* surface-700 */
+  color: #8ab4ff !important;
+  /* brand-400 */
+  border-color: #2563eb !important;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3) !important;
+}
+
+/* Mobile Chat Input Visibility Fix */
+@media (max-width: 1023px) {
+}
+
+@keyframes pulse-green {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+  }
+
+  70% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+/* Collapsible Desktop Sidebar Styles */
+
+/* ═══════════════════════════════════════════════════
+   📱 MOBILE UI POLISH v2.0
+   ─ ปรับ UX มือถือให้สวยงามแบบ native app
+   ═══════════════════════════════════════════════════ */
+
+/* ─── Bottom Navigation Bar Redesign ─────────────── */
+
+/* Active: pill + scaled icon + dot indicator */
+
+/* Active dot indicator under icon */
+
+@keyframes dotPop {
+  from { transform: translateX(-50%) scale(0); opacity: 0; }
+  to   { transform: translateX(-50%) scale(1); opacity: 1; }
+}
+
+/* Smaller phones: hide labels */
+
+/* ─── Mobile Top Header Redesign ─────────────────── */
+@media (max-width: 1023px) {
+  .mobile-header {
+    height: 56px !important;
+    padding: 0 12px !important;
+    background: rgba(255, 255, 255, 0.96) !important;
+    backdrop-filter: saturate(200%) blur(24px) !important;
+    -webkit-backdrop-filter: saturate(200%) blur(24px) !important;
+    border-bottom: 0.5px solid rgba(0, 0, 0, 0.1) !important;
+    box-shadow: 0 2px 20px rgba(0, 0, 0, 0.04) !important;
+  }
+  .dark .mobile-header {
+    background: rgba(25, 28, 34, 0.96) !important;
+    border-bottom-color: rgba(255, 255, 255, 0.07) !important;
+    box-shadow: 0 2px 20px rgba(0, 0, 0, 0.2) !important;
+  }
+
+  /* Hamburger: rounded square */
+  #mobileMenuBtn {
+    width: 38px !important;
+    height: 38px !important;
+    border-radius: 12px !important;
+    background: rgba(0, 0, 0, 0.055) !important;
+    color: #1b1f27 !important;
+    padding: 0 !important;
+    margin-left: -2px !important;
+  }
+  .dark #mobileMenuBtn {
+    background: rgba(255, 255, 255, 0.09) !important;
+    color: #dfe2e8 !important;
+  }
+  #mobileMenuBtn:active {
+    background: rgba(0, 0, 0, 0.12) !important;
+    transform: scale(0.92);
+  }
+
+  /* Page title in center */
+  #mobileHeaderTitle {
+    font-size: 16px;
+    font-weight: 700;
+    color: #191c22;
+    letter-spacing: -0.3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 160px;
+    text-align: center;
+    transition: opacity 0.15s ease;
+  }
+  .dark #mobileHeaderTitle {
+    color: #eef0f4;
+  }
+
+  /* Right side notification bell */
+  #mobileNotifBtn {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.055);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    -webkit-tap-highlight-color: transparent;
+    transition: all 0.15s;
+    flex-shrink: 0;
+    cursor: pointer;
+    border: none;
+  }
+  .dark #mobileNotifBtn {
+    background: rgba(255, 255, 255, 0.09);
+  }
+  #mobileNotifBtn:active {
+    transform: scale(0.88);
+    background: rgba(0, 0, 0, 0.12) !important;
+  }
+}
+
+/* Section labels */
+#mobileMenuModal p.text-\[10px\] {
+  font-size: 10.5px !important;
+  font-weight: 800 !important;
+  color: #a9b0bd !important;
+  letter-spacing: 0.08em !important;
+  padding: 8px 6px 4px !important;
+}
+
+/* Menu item rows */
+
+/* Icon wrapper: colored rounded square */
+
+/* ─── Home Hero Mobile ────────────────────────────── */
+@media (max-width: 640px) {
+}
+
+/* ─── AI Chat Input Mobile ───────────────────────── */
+@media (max-width: 1023px) {
+  /* Message bubble max-width on mobile */
+  .message-bubble-container {
+    max-width: 88% !important;
+  }
+}
+
+/* ─── Cards & Widgets on Mobile ──────────────────── */
+@media (max-width: 640px) {
+}
+
+/* ─── Better Scroll Momentum & Pull-Down ─────────── */
+@media (max-width: 1023px) {
+  .view:not(.hidden) {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  /* Scroll shadows to indicate more content */
+  .view:not(.hidden)::before,
+  .view:not(.hidden)::after {
+    display: none !important;
+  }
+}
+
+/* ─── Global Touch Polish ────────────────────────── */
+@media (hover: none) {
+  /* Remove hover backgrounds on touch devices to feel native */
+  /* Ensure tap highlight is removed globally */
+  button, a, [role="button"] {
+    -webkit-tap-highlight-color: transparent !important;
+  }
+  /* Active feedback instead */
+  button:active {
+    opacity: 0.72;
+  }
+}
+
+@keyframes modalScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ─── Premium UX/UI Enhancements ─── */
+
+/* 1. Smooth View Transitions */
+@keyframes viewFadeInUp {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view:not(.hidden) {
+  animation: viewFadeInUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 2. Glassmorphism for Sidebar & Header (Dark Mode) */
+
+.dark header, .dark .mobile-header {
+  background: rgba(25, 28, 34, 0.75) !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* 3. Tactile active feedback for click buttons */
+button:active:not(:disabled) {
+  transform: scale(0.96);
+  transition: transform 0.08s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+/* 4. Sleek custom scrollbars across the app */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(134, 143, 159, 0.3);
+  border-radius: 10px;
+  transition: background 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(134, 143, 159, 0.5);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(134, 143, 159, 0.15);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(134, 143, 159, 0.3);
+}
+
+/* ═══════════════════════════════════════════════════
+   📱 MOBILE UX/UI FIX PASS (2026-07-23)
+   ═══════════════════════════════════════════════════ */
+
+/* ── 1. Calendar Grid Responsive ──────────────────── */
+@media (max-width: 640px) {
+}
+
+/* ── 2. Weather Card Grid on Mobile ───────────────── */
+@media (max-width: 640px) {
+}
+
+/* ── 3. AI Chat Toolbar Touch Targets ─────────────── */
+@media (min-width: 768px) and (max-width: 1023px) {
+}
+
+@media (max-width: 767px) {
+}
+
+/* ── 4. Calendar Header/Toolbar Compact Mobile ────── */
+@media (max-width: 640px) {
+}
+
+/* ── 5. Bottom Nav: Better Small Phone Fit ────────── */
+
+/* ── 6. Calendar Month Nav Buttons ────────────────── */
+@media (max-width: 640px) {
+}
+
+/* 🚀 Ultra-Smooth UI GPU Performance & Fluid Motion Systems */
+html, body {
+  scroll-behavior: smooth !important;
+  -webkit-tap-highlight-color: transparent;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Custom Ultra-Smooth & Sleek Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(134, 143, 159, 0.35);
+  border-radius: 9999px;
+  transition: background 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(37, 99, 235, 0.6);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(134, 143, 159, 0.2);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(37, 99, 235, 0.7);
+}
+
+/* Smooth GPU accelerated transitions for views & cards */
+.view {
+  will-change: opacity, transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition: opacity 0.32s cubic-bezier(0.16, 1, 0.3, 1), transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.view.hidden {
+  display: none !important;
+  opacity: 0;
+  transform: scale(0.985) translateY(6px);
+}
+
+.view:not(.hidden) {
+  animation: smoothViewEnter 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes smoothViewEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.985) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Hardware accelerated buttons & clickable spring micro-interactions */
+button, a, input, select, textarea, .btn-action, .chip-item {
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+  backface-visibility: hidden;
+}
+
+button:active:not(:disabled), .btn-action:active {
+  transform: scale(0.97) translateY(0.5px) !important;
+}
+
+/* Fluid Card Hover & Press Motion */
+.card, .modal-card, .drawer-panel, .glass-card, [class*="rounded-3xl"] {
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+}
+
+/* Dynamic Focus Glow for Inputs */
+.input-field, input[type="text"], input[type="password"], input[type="email"], select, textarea {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.input-field:focus, input:focus, select:focus, textarea:focus {
+  outline: none !important;
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18), 0 2px 10px rgba(37, 99, 235, 0.08) !important;
+  transform: translateY(-0.5px);
+}
+
+/* GPU Accelerated Smooth Scroll Containers */
+.overflow-y-auto, .overflow-x-auto, .chat-messages-container {
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+}
+
+/* Smooth Glassmorphism & Backdrop Blur acceleration */
+.backdrop-blur-sm, .backdrop-blur-md, .backdrop-blur-lg, .backdrop-blur-xl {
+  transform: translateZ(0);
+  will-change: backdrop-filter;
+}
+
+/* Chat Bubble Entrance Fluid Animation */
+.msg-bubble, .chat-message {
+  animation: chatMsgEnter 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes chatMsgEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Modal Spring Entrance Animation */
+[id$="Modal"]:not(.hidden) > div, [id$="Overlay"]:not(.hidden) > div {
+  animation: modalSpringUp 0.32s cubic-bezier(0.16, 1.3, 0.3, 1) forwards;
+}
+
+@keyframes modalSpringUp {
+  0% {
+    opacity: 0;
+    transform: scale(0.93) translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* 📱 Hide Floating Help Button (#helpFab) on Mobile Screens to avoid blocking UI */
+@media (max-width: 768px) {
+  #helpFab {
+    display: none !important;
+  }
+}
+
+@keyframes voicePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 12px rgba(239, 68, 68, 0);
+    transform: scale(1.08);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+    transform: scale(1);
+  }
+}
+
+@keyframes voiceWave {
+  0% { transform: scaleY(0.3); }
+  100% { transform: scaleY(1); }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   🖨️ Dynamic Enterprise Digital Watermark & DLP Screen Guard
+   ═══════════════════════════════════════════════════════════════ */
+#enterpriseWatermarkOverlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 9998;
+  opacity: 0.45;
+  mix-blend-mode: multiply;
+  overflow: hidden;
+  user-select: none;
+  transition: opacity 0.3s ease;
+}
+
+.dark #enterpriseWatermarkOverlay {
+  opacity: 0.25;
+  mix-blend-mode: screen;
+}
+
+.watermark-pattern {
+  position: absolute;
+  inset: -100px;
+  width: calc(100vw + 200px);
+  height: calc(100vh + 200px);
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 120px 100px;
+  transform: rotate(-18deg);
+  pointer-events: none;
+  user-select: none;
+}
+
+.watermark-item {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: rgba(88, 96, 113, 0.4);
+  line-height: 1.3;
+  text-transform: uppercase;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dark .watermark-item {
+  color: rgba(203, 213, 225, 0.35);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   📱 MOBILE CHAT INPUT BAR RESPONSIVE HARDENING
+   ═══════════════════════════════════════════════════════════════════ */
+@media (max-width: 767px) {
+}
+
+@media (min-width: 768px) {
+}

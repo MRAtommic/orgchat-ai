@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ไม่มีอินเทอร์เน็ต · OrgChat</title>
+  <!-- หน้านี้เปิดตอนไม่มีเน็ต จึงไม่โหลดไฟล์อื่น -->
+  <script>
+    const theme = localStorage.getItem('theme');
+    if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark');
+    addEventListener('online', () => location.reload());
+  </script>
+  <style>
+    :root { --page: #f5f6f8; --text: #1b1f27; --muted: #586071; color-scheme: light; }
+    .dark { --page: #101216; --text: #f1f3f6; --muted: #a9b0bd; color-scheme: dark; }
+    body { display: grid; place-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; background: var(--page); color: var(--text); font: 16px/1.6 'Prompt', 'Anuphan', system-ui, sans-serif; text-align: center; }
+    h1 { margin: 0 0 4px; font-size: 24px; font-weight: 600; }
+    p { margin: 0 0 24px; color: var(--muted); }
+    button { justify-self: center; min-height: 50px; padding: 0 32px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <h1>ไม่มีอินเทอร์เน็ต</h1>
+  <p>เมื่อต่อได้แล้วหน้านี้จะเปิดให้เอง</p>
+  <button type="button" onclick="location.reload()">ลองอีกครั้ง</button>
+</body>
+</html>

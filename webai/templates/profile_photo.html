@@ -1,0 +1,124 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import error, icon %}
+{# ขั้นใส่รูปโปรไฟล์ต่อจากหน้าสมัคร (profile_photo_page ใน routes/auth.py) ข้ามได้ #}
+{% block title %}รูปโปรไฟล์{% endblock %}
+
+{% block page %}
+<div class="px-card px-photo">
+  <form id="photoForm" novalidate>
+    <div class="px-avatar-art">
+      <label id="avatarDrop" class="px-avatar{{ ' has-photo' if avatar_url }}" for="avatarFile" title="เลือกรูป">
+        <img id="avatarImg" alt="รูปโปรไฟล์" {% if avatar_url %}src="{{ avatar_url }}"{% else %}hidden{% endif %}>
+        <span id="avatarInitial" aria-hidden="true"{% if avatar_url %} hidden{% endif %}>{{ initial }}</span>
+        <i class="px-avatar-cam">{{ icon('camera') }}</i>
+      </label>
+      <input id="avatarFile" class="px-sr" type="file" accept="image/*" aria-label="เลือกรูปโปรไฟล์">
+    </div>
+    <h1 id="photoTitle">{{ 'นี่คือรูปโปรไฟล์ของคุณ' if avatar_url else 'ใส่รูปโปรไฟล์' }}</h1>
+    <p class="px-muted">เพื่อนร่วมงานจะจำคุณได้ง่ายขึ้นในแชทและปฏิทิน</p>
+    {{ error() }}
+    <button id="mainBtn" class="px-btn px-main">{{ 'ใช้รูปนี้' if avatar_url else 'เลือกรูป' }}</button>
+    <button id="otherBtn" type="button" class="px-btn"{% if not avatar_url %} hidden{% endif %}>เปลี่ยนรูป</button>
+    <a id="skipLink" class="px-skip" href="{{ next_url }}"{% if avatar_url %} hidden{% endif %}>ข้ามไปก่อน</a>
+  </form>
+</div>
+<p class="px-after">เปลี่ยนรูปภายหลังได้ที่หน้าโปรไฟล์</p>
+{% endblock %}
+
+{% block script %}
+<script>
+  const next = {{ next_url | tojson }}, form = $('photoForm'), main = $('mainBtn'), other = $('otherBtn');
+  const hasPhoto = {{ (avatar_url and true or false) | tojson }};
+  let photo = null; // รูปที่เลือกแล้วแต่ยังไม่บันทึก
+
+  function showError(message) {
+    const box = form.querySelector('.px-error');
+    box.lastElementChild.textContent = message || '';
+    box.hidden = !message;
+  }
+
+  function render() {
+    main.textContent = photo ? 'บันทึกรูปนี้' : hasPhoto ? 'ใช้รูปนี้' : 'เลือกรูป';
+    other.hidden = !photo && !hasPhoto;
+    other.textContent = photo ? 'เลือกรูปอื่น' : 'เปลี่ยนรูป';
+    $('skipLink').hidden = hasPhoto && !photo;
+    $('photoTitle').textContent = photo ? 'รูปนี้ใช่ไหม' : hasPhoto ? 'นี่คือรูปโปรไฟล์ของคุณ' : 'ใส่รูปโปรไฟล์';
+  }
+
+  // ตัดกลางรูปเป็นสี่เหลี่ยมจัตุรัส ย่อเหลือไม่เกิน 512px แล้วเป็น JPEG เพื่อให้อัปโหลดเร็ว
+  async function squareJpeg(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h), size = Math.min(512, side);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; // PNG พื้นใสจะได้ไม่กลายเป็นสีดำ
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size);
+      return await new Promise((ok, no) => canvas.toBlob(b => (b ? ok(b) : no()), 'image/jpeg', 0.9));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function pick(file) {
+    showError('');
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return showError('เลือกไฟล์รูปภาพ เช่น .jpg หรือ .png');
+    if (file.size > 20 * 1024 * 1024) return showError('รูปใหญ่เกิน 20 MB เลือกรูปอื่น');
+    try {
+      photo = await squareJpeg(file);
+    } catch {
+      photo = null;
+      return showError('เปิดรูปนี้ไม่ได้ ลองเลือกรูปอื่น');
+    }
+    $('avatarImg').src = URL.createObjectURL(photo);
+    $('avatarImg').hidden = false;
+    $('avatarInitial').hidden = true;
+    $('avatarDrop').classList.add('has-photo');
+    render();
+    main.focus();
+  }
+
+  $('avatarFile').addEventListener('change', e => { pick(e.target.files[0]); e.target.value = ''; });
+  other.addEventListener('click', () => $('avatarFile').click());
+
+  // ลากรูปมาวางที่วงกลมได้บนคอมพิวเตอร์
+  const drop = $('avatarDrop');
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); pick(e.dataTransfer.files[0]); });
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (main.disabled) return;
+    if (!photo) {
+      if (hasPhoto) location.href = next;
+      else $('avatarFile').click();
+      return;
+    }
+    showError('');
+    main.disabled = true;
+    main.textContent = 'กำลังบันทึก...';
+    try {
+      const { csrf_token } = await (await fetch('/api/csrf-token')).json();
+      const body = new FormData();
+      body.append('avatar', photo, 'avatar.jpg');
+      const res = await fetch('/api/profile/update', { method: 'POST', headers: { 'X-CSRF-Token': csrf_token }, body });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 429) throw new Error('ลองบ่อยเกินไป รอ 1 นาทีแล้วลองใหม่');
+      if (!res.ok || !data.ok) throw new Error(data.error || 'บันทึกรูปไม่สำเร็จ ลองใหม่อีกครั้ง');
+      main.textContent = 'บันทึกแล้ว';
+      location.href = next;
+    } catch (err) {
+      showError(err instanceof TypeError ? 'เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่' : err.message);
+      main.disabled = false;
+      render();
+    }
+  });
+</script>
+{% endblock %}

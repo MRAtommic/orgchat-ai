@@ -1,0 +1,235 @@
+/* ============================================================
+   หน้า LINE (#view-line-groups): กลุ่ม ประกาศ การ์ดในกลุ่ม บอทและ AI
+   ตัวอย่างใน LINE ใช้สีของ LINE จริง จึงเป็นสีขาวทั้งสองธีม
+   ============================================================ */
+
+/* สีของหน้า: เขียว LINE แทนสีเทาของกลุ่มผู้ดูแล
+   ปุ่มที่มีตัวหนังสือใช้เขียวเข้มขึ้น (#02803a) เพราะเขียว LINE แท้กับตัวหนังสือขาวอ่านยาก (2.3:1) */
+.g-line { --band: #dff6e8; --ink: #05612f !important; --pic: #06c755; --accent: #02803a; --accent-hover: #026b31; --line-green: #06c755; }
+.dark .g-line { --band: #12301f; --ink: #9be8b9 !important; --pic: #3ddc84; --accent: #02803a; --accent-hover: #039341; }
+.g-line input[type=radio], .g-line input[type=checkbox] { accent-color: #02803a; }
+.ln-logo { flex: none; width: 44px; height: 44px; border-radius: 11px; }
+.ln-logo.big { width: 64px; height: 64px; border-radius: 16px; box-shadow: 0 2px 8px rgba(6, 199, 85, .3); }
+.ln-logo.mid { width: 56px; height: 56px; border-radius: 14px; }
+.ln-title { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.ln-title > div > * { display: block; }
+.ui .ln-title small { color: var(--ink); opacity: .85; }
+.ui .ui-btn.ln-friend { display: inline-flex; align-items: center; gap: 6px; background: #02803a; color: #fff; }
+.ui .ui-btn.ln-friend:hover { background: #026b31; }
+.ln-friend svg { width: 16px; height: 16px; }
+
+#view-line-groups :is(fieldset) { min-width: 0; margin: 0; padding: 0; border: 0; }
+#view-line-groups legend { margin-bottom: 8px; padding: 0; font-weight: 500; }
+/* การ์ดในกลุ่ม: หัวกลุ่มช่อง (ข้อความ สี) เป็นหัวข้อย่อยสีจาง แยกจากชื่อช่องที่อยู่ข้างใน */
+#lineCard .ln-set > legend { --fs: 0.875rem; color: var(--muted); font-weight: 600; }
+
+/* ฟอร์มซ้าย ตัวอย่างขวา */
+.ln-split { display: grid; gap: 24px 32px; align-items: start; }
+/* การ์ดฟอร์ม: ซ้ายกรอก ขวาเป็นแผงสีเขียวอ่อนเต็มความสูงที่มีห้องแชทจำลองอยู่กลาง */
+.ui .ui-card.ln-split { gap: 0; padding: 0; overflow: hidden; }
+.ln-split > .ui-form { padding: 20px 24px 24px; }
+.ln-split > .ui-actions { margin: 0 24px; padding: 16px 0 20px; border-top: 1px solid var(--line); }
+.ln-split > .ln-chat {
+  align-self: stretch; align-content: center; padding: 24px;
+  background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--pic) 18%, transparent) 0 120px, transparent 121px),
+    radial-gradient(circle at 0 100%, color-mix(in srgb, var(--pic) 12%, transparent) 0 90px, transparent 91px),
+    var(--band);
+}
+.ln-split > .ln-chat > .ln-phone { width: 100%; max-width: 340px; justify-self: center; }
+.ui .ln-split > .ln-chat > figcaption { color: var(--ink); }
+@media (min-width: 960px) {
+  .ln-split { grid-template-columns: minmax(0, 1fr) 400px; }
+  .ln-split > .ln-chat { grid-column: 2; grid-row: 1 / span 2; border-left: 1px solid var(--line); }
+  .ln-split > .ui-actions { grid-column: 1; }
+}
+
+/* หัวหน้า: ตัวเลขสรุปเป็นแถบเดียวแบ่งช่องด้วยเส้น บนแถบสีเรียบ */
+.ln-stats { display: flex; overflow: hidden; border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--card) 55%, transparent); }
+.ln-stats.hidden { display: none; }
+.ln-stats > * { display: flex; flex-direction: column; justify-content: center; min-width: 96px; min-height: 56px; padding: 6px 18px; color: var(--ink); line-height: 1.25; white-space: nowrap; }
+.ln-stats > * + * { border-left: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); }
+.ui .ln-stats b { --fs: 1.375rem; font-family: var(--num); font-weight: 600; }
+.ui .ln-stats small { --fs: 0.8125rem; color: var(--ink); font-weight: 400; opacity: .85; }
+.ln-stats > a { flex-direction: row; align-items: center; gap: 10px; text-decoration: none; }
+.ln-stats > a:hover { background: color-mix(in srgb, var(--card) 70%, transparent); }
+.ln-stats > a > svg { width: 20px; height: 20px; color: var(--pic); }
+.dark .ln-stats > a > svg { color: var(--ink); }
+.ln-stats > a > span { display: grid; font-weight: 600; }
+@media (max-width: 639.98px) { .ln-stats { width: 100%; } .ln-stats > * { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 4px 12px; } }
+
+.ui .ln-note { display: flex; align-items: flex-start; gap: 8px; color: var(--muted); }
+.ln-note > svg { flex: none; width: 16px; height: 16px; margin-top: 4px; }
+.ui .ln-note span { --fs: 0.875rem; }
+
+/* ปุ่มเลือกแบบแท็บเล็ก: ส่งเลย/ตั้งเวลา และ การ์ดประกาศ/การ์ดโพสต์ */
+.ln-seg { display: inline-flex; justify-self: start; gap: 2px; padding: 3px; border-radius: 10px; background: var(--fill); }
+.ui .ln-seg > label { position: relative; display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; border-radius: 8px; color: var(--muted); font-weight: 500; cursor: pointer; }
+.ln-seg input { position: absolute; opacity: 0; pointer-events: none; }
+.ln-seg > label:hover { color: var(--text); }
+.ln-seg > label:has(input:checked) { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.ln-seg > label:has(input:focus-visible) { outline: 2px solid var(--link); outline-offset: 1px; }
+.ln-when { display: grid; gap: 12px; }
+
+/* ตัวอย่างใน LINE: ห้องแชทจำลอง แถบชื่อห้อง รูปบอท ฟองข้อความพร้อมเวลา และช่องพิมพ์ */
+.ln-chat { display: grid; gap: 8px; margin: 0; }
+.ui .ln-chat > figcaption { --fs: 0.8125rem; color: var(--muted); font-weight: 500; text-align: center; }
+.ln-phone { --room: #8babd8; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--room); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+.dark .ln-phone { --room: #34435c; }
+.ln-bar, .ln-inputbar { display: flex; align-items: center; gap: 12px; padding: 0 14px; background: #fff; color: #111827; }
+.dark .ln-bar, .dark .ln-inputbar { background: #1c2027; color: #e5e7eb; }
+.ln-bar { height: 46px; border-bottom: 1px solid rgba(0, 0, 0, .06); }
+.ui .ln-bar b { --fs: 0.9375rem; flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ln-bar svg, .ln-inputbar svg { flex: none; width: 20px; height: 20px; }
+.ln-room { display: grid; align-content: start; gap: 10px; min-height: 240px; padding: 12px 12px 18px; }
+.ui .ln-day { --fs: 0.8125rem; justify-self: center; padding: 1px 12px; border-radius: 999px; background: rgba(0, 0, 0, .18); color: #fff; }
+.ln-msgrow { display: flex; align-items: flex-start; gap: 8px; }
+.ln-av { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #06c755; color: #fff; }
+.ln-av svg { width: 18px; height: 18px; }
+.ln-msgbody { flex: 1; min-width: 0; }
+.ui .ln-from { --fs: 0.8125rem; display: block; margin: 0 0 4px 2px; color: rgba(0, 0, 0, .66); }
+.dark .ui .ln-from, .dark .ln-from { color: rgba(255, 255, 255, .75); }
+.ln-bub { display: flex; align-items: flex-end; gap: 6px; }
+.ln-bub > :first-child { flex: 0 1 auto; min-width: 0; }
+.ui .ln-bub > time { --fs: 0.8125rem; flex: none; color: rgba(0, 0, 0, .55); }
+.dark .ln-bub > time { color: rgba(255, 255, 255, .65); }
+.ln-inputbar { height: 50px; color: #6b7280; }
+.dark .ln-inputbar { color: #9ca3af; }
+.ui .ln-inputbar > span { --fs: 0.875rem; flex: 1; min-width: 0; padding: 6px 14px; border-radius: 999px; background: #f1f3f6; color: #9ca3af; }
+.dark .ln-inputbar > span { background: #2a2f38; }
+.ln-news { display: grid; gap: 8px; padding: 14px 16px; border-radius: 4px 18px 18px 18px; background: #fff; color: #334155; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.ui .ln-news b { --fs: 0.875rem; color: #2563eb; }
+.ui .ln-news p { white-space: pre-line; overflow-wrap: anywhere; }
+.ui .ln-news p.ln-ph { color: #94a3b8; }
+.ui .ln-news small { --fs: 0.8125rem; padding-top: 4px; color: #94a3b8; text-align: center; }
+
+#lineCardPreview { width: 100%; max-width: 280px; overflow: hidden; border-radius: 16px; background: #fff; color: #1b1f27; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+#lineCardPreview > .top { display: flex; align-items: center; gap: 10px; padding: 12px 16px; color: #fff; }
+#lineCardPreview > div:not(.top) { display: grid; justify-items: start; gap: 8px; padding: 16px; }
+#lineCardPreview :is(small, p) { display: block; color: inherit; }
+#lineCardPreview em { --fs: 0.8125rem; padding: 2px 10px; border-radius: 6px; font-style: normal; font-weight: 500; }
+#lineCardPreview .btn { width: 100%; padding: 8px; border-radius: 8px; background: #eef0f4; text-align: center; }
+
+/* การ์ดในกลุ่ม: ชุดสีเป็นปุ่มกลม สีเป็นช่องสีเล็กพร้อมรหัส */
+.ln-set { display: grid; }
+.ln-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.ln-presets > button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); font-family: inherit; cursor: pointer; }
+.ln-presets > button:hover { border-color: var(--field-line); }
+.ln-presets i { width: 22px; height: 22px; border-radius: 50%; background: linear-gradient(135deg, var(--a) 50%, var(--b) 50%); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1); }
+.ln-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; }
+.ui label.ln-color { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 400; cursor: pointer; }
+.ln-color > span > small { display: block; color: var(--muted); font-family: var(--num); }
+.ln-color input { flex: none; width: 44px; height: 44px; padding: 3px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--card); cursor: pointer; }
+.ln-color input:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.ln-color input::-webkit-color-swatch-wrapper { padding: 0; }
+.ln-color input::-webkit-color-swatch { border: 0; border-radius: 5px; }
+.ln-color input::-moz-color-swatch { border: 0; border-radius: 5px; }
+
+/* กลุ่ม */
+.ln-group small { display: flex !important; align-items: center; gap: 6px; }
+.ln-group small > svg { flex: none; width: 14px; height: 14px; }
+.ln-group > svg:last-child { width: 18px; height: 18px; }
+.ln-state { --fs: 0.8125rem; display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; background: var(--fill); color: var(--muted); font-weight: 500; white-space: nowrap; }
+.ln-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ln-state.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.ln-state.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.ln-state.bad { background: var(--error-bg); color: var(--error-text); }
+
+/* ยังไม่มีกลุ่ม: ซ้ายโลโก้ หัวข้อ สามข้อดี แล้วปุ่มเดียว ขวาเป็นกลุ่ม LINE ตัวอย่างบนแผงสีเขียว
+   การ์ดยืดเต็มจอ ไม่ทิ้งที่ว่างใต้การ์ด */
+.ui-card:has(> .ui-list > .ln-intro) { padding: 0; overflow: hidden; }
+.ln-intro { display: grid; }
+.ln-intro-text { display: grid; align-content: center; justify-items: start; gap: 12px; padding: 32px 40px; }
+.ui .ln-intro h2 { --fs: 1.5rem; margin-top: 8px; line-height: 1.35; }
+.ui .ln-intro-text > p { color: var(--muted); }
+.ln-intro ul { display: grid; gap: 18px; margin: 12px 0 16px; padding: 0; list-style: none; }
+.ln-intro li { display: flex; align-items: flex-start; gap: 14px; }
+.ln-intro li > svg { box-sizing: content-box; flex: none; width: 20px; height: 20px; padding: 10px; border-radius: 12px; background: var(--band); color: var(--pic); }
+.dark .ln-intro li > svg { color: var(--ink); }
+.ln-intro li b { display: block; font-weight: 600; }
+.ln-intro li small { display: block; margin-top: 2px; }
+.ln-intro > .ln-chat { align-content: center; padding: 16px 24px; background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--pic) 18%, transparent) 0 140px, transparent 141px),
+    radial-gradient(circle at 0 100%, color-mix(in srgb, var(--pic) 12%, transparent) 0 100px, transparent 101px),
+    var(--band); }
+.ln-intro > .ln-chat > .ln-phone { width: 100%; max-width: 360px; justify-self: center; }
+.ln-intro .ln-room { gap: 6px; padding-bottom: 12px; }
+.ui .ln-intro > .ln-chat > figcaption { color: var(--ink); }
+@media (min-width: 960px) {
+  .ln-intro { grid-template-columns: minmax(0, 1fr) minmax(360px, 44%); }
+  .ln-intro-text { padding: 40px 48px; }
+}
+@media (min-width: 1024px) and (min-height: 600px) {
+  #view-line-groups > .ui-wrap { min-height: 100%; }
+  #lineGroups:has(.ln-intro) { flex: 1 0 auto; }
+  #lineGroups:has(.ln-intro) > .ui-card { display: flex; flex: 1; flex-direction: column; }
+  #lineGroupList:has(> .ln-intro) { display: flex; flex: 1; }
+  #lineGroupList > .ln-intro { flex: 1; }
+}
+
+/* ข้อความในห้องแชทจำลอง: ฟองขาวแบบ LINE และไฟล์ */
+.ln-av.p { background: #f59e0b; font-size: 14px; font-weight: 600; }
+.ui .ln-text { --fs: 0.875rem; padding: 8px 12px; border-radius: 4px 16px 16px 16px; background: #fff; color: #111827; line-height: 1.5; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); overflow-wrap: anywhere; }
+.ln-file { display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 10px; border-radius: 4px 16px 16px 16px; background: #fff; color: #111827; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.ln-file > svg { box-sizing: content-box; flex: none; width: 20px; height: 20px; padding: 8px; border-radius: 8px; background: #fde8e8; color: #c81e1e; }
+.ln-file b { --fs: 0.875rem; display: block; font-weight: 500; }
+.ui .ln-file small { --fs: 0.8125rem; display: block; color: #6b7280; }
+
+/* ประกาศที่ส่งแล้ว */
+.ln-ic { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--fill); color: var(--muted); }
+.ln-ic svg { width: 18px; height: 18px; }
+.ln-ic.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.ln-ic.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.ln-ic.bad { background: var(--error-bg); color: var(--error-text); }
+.ln-msg { display: -webkit-box !important; overflow: hidden; white-space: pre-line; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+/* บุคลิก: เลือกได้ทีละอัน อันที่ใช้อยู่มีป้าย */
+.ui .ln-persona > label { display: flex; align-items: center; gap: 12px; min-height: 48px; font-weight: 400; cursor: pointer; }
+.ln-persona input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.ui .ln-persona .ln-pt { flex: 1; min-width: 0; }
+.ln-pt > * { display: block; }
+.ln-pt b { font-weight: 500; }
+.ui .ln-persona > .grow > em { --fs: 0.8125rem; display: none; flex: none; padding: 2px 10px; border-radius: 999px; background: var(--band); color: var(--ink); font-style: normal; font-weight: 500; }
+.ui .ln-persona:has(input:checked) > .grow > em { display: inline-block; }
+.ui .ln-persona > .grow > .ui-avatar { display: grid; }
+.ln-default svg { width: 20px; height: 20px; color: var(--pic); }
+.dark .ln-default svg { color: var(--ink); }
+
+/* หน้าต่างบุคลิก: รูปโปรไฟล์ */
+.ln-pic { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 4px 14px; }
+.ln-pic > .ui-avatar { grid-row: span 2; width: 64px; height: 64px; }
+.ln-pic > .ui-avatar svg { width: 26px; height: 26px; }
+.ln-pic > .grow > * { display: block; }
+.ln-pic b { font-weight: 500; }
+.ln-pic-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.ui .ln-pic-acts > label.ui-btn { display: inline-flex; min-height: 36px; cursor: pointer; }
+.ln-pic-acts > label:has(input:focus-visible) { outline: 2px solid var(--link); outline-offset: 2px; }
+
+/* บอท LINE: บนเป็นแผงสีเขียวบอกบอทที่ใช้อยู่ พร้อม QR ให้สแกนเพิ่มเพื่อน ล่างเป็นบอทขององค์กร */
+.ui-card.ln-botcard { padding: 0; overflow: hidden; }
+.ln-botnow { display: flex; align-items: center; gap: 16px; padding: 20px; color: var(--ink); background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--pic) 18%, transparent) 0 110px, transparent 111px),
+    var(--band); }
+.ln-botnow > .grow { display: grid; flex: 1; justify-items: start; gap: 2px; min-width: 0; }
+.ui .ln-botnow h2 { --fs: 0.875rem; color: var(--ink); font-weight: 500; opacity: .85; }
+.ui .ln-botnow b { --fs: 1.0625rem; font-weight: 600; }
+.ui .ln-botnow small { color: var(--ink); font-family: var(--num); }
+.ui .ln-botnow .ln-friend { margin-top: 8px; }
+.ln-qr { flex: none; width: 104px; height: 104px; padding: 6px; border-radius: 12px; background: #fff; }
+.ln-qr.hidden { display: none; }
+.ln-botcard > .ln-keys { padding: 0 20px 4px; }
+.ln-keys { border-top: 1px solid var(--line); }
+.ln-botcard > .ln-keys { border-top: 0; }
+@media (max-width: 639.98px) { .ln-botnow > .ln-logo { display: none; } .ln-qr { width: 96px; height: 96px; } }
+.ui .ln-keys > summary { min-height: 60px; padding-block: 8px; }
+.ln-keys > summary > span > * { display: block; }
+.ln-keys > summary b { font-weight: 500; }
+.ln-keys > form { padding: 4px 0 8px; }
+.ln-hook { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border-radius: 8px; background: var(--fill); }
+.ln-hook > .grow { flex: 1; min-width: 0; }
+.ln-hook code { display: block; color: var(--muted); font-family: var(--num); overflow-wrap: anywhere; }
+
+@media (max-width: 639.98px) {
+  .ln-seg { display: flex; justify-self: stretch; }
+  .ui .ln-seg > label { flex: 1; justify-content: center; padding: 0 8px; }
+}

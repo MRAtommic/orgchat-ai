@@ -1,0 +1,155 @@
+/* ── หน้าชำระเงิน (ในหน้าแพ็กเกจ #view-plan.co-on) ──────────────────────
+   แบ่งจอสองซีก: ซ้ายเลือกวิธีจ่าย  ขวาแผงสีของแพ็กเกจ ราคาใหญ่ และใบสรุปยอดพร้อมปุ่มชำระเงิน
+   เนื้อหาทั้งสองซีกชิดเส้นกลาง จอกว้างแค่ไหนก็ไม่เหลือที่โล่งข้างเดียว */
+#view-plan.co-on .ui-wrap { min-height: 100%; padding-bottom: 0; }
+#view-plan.co-on .ui-wrap > .ui-head { display: none; }
+#view-plan.co-on #planContent { display: grid; flex: 1 0 auto; margin: 0; }
+
+.co { display: grid; grid-template-columns: minmax(0, 1fr) minmax(420px, 1fr); min-height: 100%; }
+.co-main { padding: 28px 56px 48px 40px; }
+.co-main > .co-in { max-width: 580px; margin-left: auto; }
+.co-side {
+  position: relative;
+  padding: 28px 40px 48px 56px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--pic) 16%, transparent) 0 180px, transparent 181px),
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--pic) 9%, transparent) 0 300px, transparent 301px),
+    var(--band);
+  color: var(--ink);
+}
+.co-side > .co-in { position: relative; max-width: 440px; }
+
+/* ── ซ้าย ── */
+.co-head { display: flex; align-items: center; gap: 8px; margin: 0 0 20px -10px; }
+.ui .co-head h1 { --fs: 1.75rem; margin: 0; font-weight: 600; line-height: 1.35; }
+#coTitle:focus { outline: none; }
+.co-head .ui-icon svg { width: 22px; height: 22px; }
+
+.ui .co-test { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 24px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, var(--card)); line-height: 1.6; }
+.co-test svg { flex: none; width: 18px; height: 18px; margin-top: 3px; color: var(--warn); }
+.co-test code { font-family: var(--num); font-weight: 600; white-space: nowrap; }
+
+.co-pay fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.ui .co-pay legend, .ui .co-how h2 { --fs: 1.0625rem; margin: 0 0 12px; padding: 0; font-weight: 600; }
+
+.ui label.co-way {
+  display: grid;
+  grid-template-columns: 20px 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 80px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s, box-shadow .15s;
+}
+.co-way + .co-way { margin-top: 12px; }
+.co-way:hover { border-color: var(--field-line); }
+.co-way:has(:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.dark .co-way:has(:checked) { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
+.co-way:has(:focus-visible) { outline: 2px solid var(--link); outline-offset: 3px; }
+.co-way > input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.co-way > input:focus-visible { outline: none; }
+.co-way-ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--fill); color: var(--muted); transition: background-color .15s, color .15s; }
+.co-way-ic svg { width: 22px; height: 22px; }
+.co-way:has(:checked) .co-way-ic { background: var(--band); color: var(--pic); }
+.dark .co-way:has(:checked) .co-way-ic { color: var(--ink); }
+.co-way .grow { min-width: 0; font-weight: 400; }
+.co-way b { font-weight: 600; }
+.co-way-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.co-way small { display: block; color: var(--muted); line-height: 1.5; }
+.co-tags { display: inline-flex; gap: 6px; }
+.ui .co-tags > i { --fs: 0.8125rem; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--muted); font-style: normal; font-weight: 600; letter-spacing: .02em; line-height: 1.5; }
+
+/* ขั้นตอน: วงกลมตัวเลขต่อกันด้วยเส้น */
+.co-how { margin-top: 32px; }
+.co-how ol { margin: 0; padding: 0; list-style: none; counter-reset: co; }
+.co-how li { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; padding-bottom: 14px; line-height: 1.6; counter-increment: co; }
+.co-how li:last-child { padding-bottom: 0; }
+.co-how li::before { content: counter(co); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--band); color: var(--ink); font-family: var(--num); font-weight: 600; line-height: 1; }
+.co-how li:not(:last-child)::after { content: ""; position: absolute; top: 32px; bottom: 4px; left: 13.5px; width: 1px; background: var(--line); }
+.co-how li > span { padding-top: 1px; }
+.co-how b { font-weight: 600; }
+
+.ui .co-safe { display: flex; align-items: flex-start; gap: 10px; margin: 28px 0 0; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); line-height: 1.6; }
+.co-safe svg { flex: none; width: 20px; height: 20px; margin-top: 2px; color: var(--ok); }
+
+/* ── ขวา: แผงสีของแพ็กเกจ ── */
+.co-plan { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 20px; }
+.co-plan-ic { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--card); color: var(--pic); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
+.dark .co-plan-ic { color: var(--ink); }
+.co-plan-ic svg { width: 22px; height: 22px; }
+.ui .co-plan > span:nth-child(2) { --fs: 1.0625rem; font-weight: 500; }
+.co-plan b { font-weight: 600; }
+.ui .co-for { --fs: 0.8125rem; margin-left: auto; padding: 3px 12px; border-radius: 999px; background: var(--card); color: var(--ink); font-weight: 500; white-space: nowrap; }
+
+.ui .co-price { display: flex; align-items: baseline; gap: 10px; margin: 0 0 24px; }
+.ui .co-price > b { --fs: 3rem; font-family: var(--num); font-weight: 600; line-height: 1.1; letter-spacing: -.01em; }
+.co-price > span { opacity: .85; }
+
+.ui .co-side h2 { --fs: 0.9375rem; margin: 0 0 6px; font-weight: 600; }
+.co-gain { margin: 0 0 24px; padding: 0; list-style: none; }
+.co-gain li { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; }
+.co-gain svg { flex: none; align-self: center; width: 18px; height: 18px; color: var(--pic); stroke-width: 2.5; }
+.dark .co-gain svg { color: var(--ink); }
+.co-gain li > span { min-width: 0; }
+.co-gain b { font-weight: 600; }
+.ui .co-gain s { --fs: 0.8125rem; margin-left: auto; padding-left: 12px; opacity: .7; white-space: nowrap; }
+
+/* ใบสรุปยอด: การ์ดขาวบนแผงสี */
+.ui-card.co-bill { padding: 8px 20px 4px; border-color: transparent; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); color: var(--text); }
+.co-bill dl { margin: 0; }
+.co-bill dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.co-bill dt { color: var(--muted); }
+.co-bill dd { margin: 0; font-family: var(--num); white-space: nowrap; }
+.co-bill .co-total { border-top: 1px dashed var(--line); padding-top: 12px; }
+.co-total dt { color: var(--text); font-weight: 600; }
+.ui .co-total dd { --fs: 1.375rem; font-weight: 600; line-height: 1.3; }
+.co-err { margin: 8px 0 0; padding: 10px 14px; border-radius: 8px; background: var(--error-bg); color: var(--error-text); line-height: 1.5; }
+.ui .ui-btn.co-go { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; margin-top: 12px; font-weight: 600; }
+.co-go svg { width: 18px; height: 18px; }
+.co-go:disabled { cursor: progress; opacity: .75; }
+.ui .co-next { --fs: 0.8125rem; margin: 0; padding: 10px 0 12px; color: var(--muted); text-align: center; line-height: 1.6; }
+.ui .co-fine { --fs: 0.8125rem; margin: 16px 0 0; line-height: 1.7; opacity: .85; }
+.co-fine a { white-space: nowrap; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+
+/* จอกลาง: ลดช่องว่าง */
+@media (max-width: 1199.98px) {
+  .co-main { padding-inline: 32px 40px; }
+  .co-side { padding-inline: 40px 32px; }
+}
+/* จอเตี้ย (เช่น 1366 x 640): สิ่งที่ได้เพิ่มเป็นสองคอลัมน์ ปุ่มชำระเงินอยู่ในจอโดยไม่ต้องเลื่อน */
+@media (max-height: 760px) and (min-width: 900px) {
+  .co-main, .co-side { padding-block: 20px 32px; }
+  .co-head, .co-plan { margin-bottom: 12px; }
+  .ui .co-price { margin-bottom: 14px; }
+  .ui .co-price > b { --fs: 2.5rem; }
+  .co-gain { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin-bottom: 16px; }
+  .co-gain li { padding: 2px 0; }
+  .ui .co-gain s { display: none; }
+  .ui .co-test { margin-bottom: 16px; }
+  .co-how { margin-top: 24px; }
+}
+/* จอแคบ: แถวเดียว วิธีจ่าย → แผงสรุปและปุ่ม → ขั้นตอน */
+@media (max-width: 899.98px) {
+  .co { display: flex; flex-direction: column; }
+  .co-main, .co-main > .co-in, .co-pay { display: contents; }
+  .co-head { order: 1; margin: 20px 16px 12px 6px; }
+  .ui .co-test { order: 2; margin: 0 16px 16px; }
+  .co-pay fieldset { order: 3; margin: 0 16px 20px; }
+  .co-side { order: 4; padding: 24px 16px; }
+  .co-side > .co-in { max-width: none; }
+  .co-how { order: 5; margin: 24px 16px 0; }
+  .ui .co-safe { order: 6; margin: 24px 16px 32px; }
+  .ui .co-side .ui-card.co-bill { margin-inline: 0; border-radius: 14px; }
+}
+@media (max-width: 639.98px) {
+  .ui .co-head h1 { --fs: 1.375rem; }
+  .ui label.co-way { gap: 12px; padding: 14px; grid-template-columns: 20px 40px minmax(0, 1fr); }
+  .co-way-ic { width: 40px; height: 40px; }
+  .ui .co-price > b { --fs: 2.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { .co-way, .co-way-ic { transition: none; } }

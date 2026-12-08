@@ -1,0 +1,65 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import error, face, icon, password %}
+{# เปิดจากลิงก์ที่บอท LINE ส่งให้ (/line/link_magic) #}
+{% block title %}เชื่อม LINE{% endblock %}
+
+{% block page %}
+<div class="px-card" id="formCard">
+  <h1>เชื่อม LINE กับบัญชีของคุณ</h1>
+  <p class="px-muted">เข้าสู่ระบบครั้งเดียว แล้วส่งเอกสารผ่าน LINE ได้เลย</p>
+  <form method="POST" action="/line/link_magic?token={{ token | urlencode }}">
+    <div class="px-error" role="alert" id="linkError"{{ '' if error_text else ' hidden' }}>{{ icon('alert') }}<span>{{ error_text }}</span></div>
+    <div class="px-field">
+      <label for="username">ชื่อผู้ใช้</label>
+      <input id="username" name="username" class="px-input" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </div>
+    {{ password('password', 'รหัสผ่าน', 'current-password', 'password') }}
+    <button class="px-btn px-main">เชื่อม LINE</button>
+  </form>
+  {% if google_client_id or line_login %}
+  <p class="px-or">หรือ</p>
+  {% if google_client_id %}<div class="px-google" id="gBtnWrap"></div>{% endif %}
+  {% if line_login %}<a class="px-btn px-line-login" href="/login/line?link_token={{ token | urlencode }}">เข้าสู่ระบบด้วย LINE</a>{% endif %}
+  {% endif %}
+</div>
+<div class="px-card" id="doneCard" hidden>
+  {{ face('ok') }}
+  <h1>เชื่อม LINE แล้ว</h1>
+  <p class="px-muted">กลับไปที่แชท LINE แล้วส่งสลิปหรือไฟล์ได้เลย</p>
+</div>
+<p class="px-after">ยังไม่มีบัญชี? <a href="/signup?line_token={{ token | urlencode }}">สมัครใช้งาน</a></p>
+{% endblock %}
+
+{% block script %}
+{% if google_client_id %}
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+  async function linkWithGoogle(credential, move = false) {
+    const box = $('linkError'), text = box.lastElementChild;
+    box.hidden = true;
+    const res = await fetch('/line/link_magic/google', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: {{ token | tojson }}, credential, confirm_move: move }),
+    }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (data?.ok) {
+      $('formCard').hidden = document.querySelector('.px-after').hidden = true;
+      $('doneCard').hidden = false;
+      return;
+    }
+    text.textContent = data?.error || 'เชื่อมไม่สำเร็จ ลองใหม่อีกครั้ง';
+    if (data?.needs_confirm) {
+      const btn = Object.assign(document.createElement('button'), { type: 'button', className: 'px-btn', textContent: 'ย้ายมาบัญชีนี้', onclick: () => linkWithGoogle(credential, true) });
+      text.append(` ถ้าย้าย บัญชี ${data.owner} จะใช้ LINE นี้ไม่ได้อีก`, btn);
+    }
+    box.hidden = false;
+    box.scrollIntoView({ block: 'nearest' });
+  }
+  addEventListener('load', () => {
+    if (!window.google?.accounts) return;
+    google.accounts.id.initialize({ client_id: {{ google_client_id | tojson }}, callback: r => linkWithGoogle(r.credential) });
+    google.accounts.id.renderButton($('gBtnWrap'), { theme: 'outline', size: 'large', text: 'continue_with', width: 300, locale: 'th' });
+  });
+</script>
+{% endif %}
+{% endblock %}

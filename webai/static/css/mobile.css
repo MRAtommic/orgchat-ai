@@ -1,0 +1,102 @@
+/* ==========================================================================
+   OrgChat AI - Mobile Responsive Enhancements (Screen width <= 640px)
+   Matches specifications in MOBILE_UI_FIX_PLAN_FOR_ANTIGRAVITY.md
+   ========================================================================== */
+
+@media (max-width: 639.98px) {
+  /* --------------------------------------------------------------------------
+     M-2: Touch Targets (Minimum Height/Width for interactive controls)
+     -------------------------------------------------------------------------- */
+  button:not(.btn-no-expand):not(.inline-icon-btn),
+  a[role="button"],
+  select {
+    min-height: 38px;
+  }
+
+  /* Org tabs horizontal bar: clear touch area and readable font */
+  [id^="orgTab-"] {
+    min-height: 40px !important;
+    padding-left: 0.875rem !important;
+    padding-right: 0.875rem !important;
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+    font-size: 0.8125rem !important; /* 13px */
+  }
+
+  /* --------------------------------------------------------------------------
+     M-3: Minimum Font Size (Elevate < 10.5px to at least 11px)
+     -------------------------------------------------------------------------- */
+  .text-\[8px\],
+  .text-\[9px\],
+  .text-\[10px\] {
+    font-size: 0.75rem !important; /* 11.25px ที่ root 15px */
+    line-height: 1.35 !important;
+  }
+
+  /* --------------------------------------------------------------------------
+     M-4: Organization Management & Tables on mobile
+     -------------------------------------------------------------------------- */
+  /* Scrollable tabs bar with smooth native touch momentum */
+  #view-org .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+    scroll-behavior: smooth;
+  }
+
+  /* Horizontal table wrapper with scroll hint */
+  .table-responsive-wrapper {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 0.75rem;
+  }
+
+  /* Sticky first column (member name) in 11-col table */
+  .sticky-col-first {
+    position: sticky !important;
+    left: 0 !important;
+    z-index: 5 !important;
+    background-color: inherit !important;
+  }
+
+  /* --------------------------------------------------------------------------
+     M-6: Prevent iOS Safari Auto-Zoom on inputs (Font size >= 16px)
+     -------------------------------------------------------------------------- */
+  input[type="text"],
+  input[type="password"],
+  input[type="email"],
+  input[type="number"],
+  input[type="search"],
+  input[type="tel"],
+  input[type="url"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* --------------------------------------------------------------------------
+     M-8: Connection Lost banner (Slim, non-intrusive)
+     -------------------------------------------------------------------------- */
+  #_connBanner {
+    height: 26px !important;
+    padding: 2px 8px !important;
+    font-size: 0.75rem !important;
+    line-height: 1 !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25) !important;
+  }
+
+  /* --------------------------------------------------------------------------
+     M-9: Safe-Area Padding for iOS Bottom Bar & Mobile Bottom Nav
+     -------------------------------------------------------------------------- */
+
+  /* Ensure scrollable page content has bottom padding so it never hides behind mobileBottomNav,
+     BUT do NOT put padding on main.flex-1 because it shrinks full-height flex views like #view-chat */
+  main.flex-1 {
+    padding-bottom: 0 !important;
+  }
+
+  .view-container,
+  .view:not(#view-chat) {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
+  }
+}
+

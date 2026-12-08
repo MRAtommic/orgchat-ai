@@ -1,0 +1,146 @@
+/* ============================================================
+   OrgChat: สิ่งที่ลอยเหนือทุกหน้า
+   หน้าต่างโทร เลือกตำแหน่งบนแผนที่ ดูรูป และทัวร์แนะนำ
+   ใช้สีจากคลาส ui ใน page.css
+   ============================================================ */
+
+/* ── โทร ────────────────────────────────────────────────── */
+.call-in { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: 16px; background: rgba(10, 12, 16, .5); }
+.call-in > div { width: 100%; max-width: 340px; padding: 32px 24px 28px; border-radius: 12px; background: var(--card); text-align: center; }
+.ui .call-face { --fs: 2.25rem; width: 96px; height: 96px; margin: 0 auto 16px; }
+.ui :is(#callerName, #activeCallName) { --fs: 1.375rem; overflow-wrap: anywhere; }
+.call-keys { display: flex; justify-content: center; gap: 12px; }
+.call-in .call-keys { gap: 48px; margin-top: 32px; }
+.ui .call-key { --fs: .8125rem; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 60px; padding: 0; border: 0; background: none; color: inherit; }
+.call-key svg { box-sizing: content-box; width: 24px; height: 24px; padding: 16px; border-radius: 50%; background: var(--fill); }
+.call-key:hover svg { filter: brightness(1.12); }
+.call-key[aria-pressed="true"] svg { background: #fff; color: #1b1f27; }
+.call-key.end svg { background: #c62828; color: #fff; }
+.call-key.accept svg { background: #047857; color: #fff; }
+
+/* ระหว่างสายพื้นมืดเสมอ เพื่อให้เห็นภาพชัด */
+.ui.call { --card: #22262e; --text: #f1f3f6; --muted: #b4bbc7; --line: #3a404b; --field-line: #6c7585; --fill: #333945; --active: #22304d; --link: #8ab4ff; position: fixed; inset: 0; z-index: 8500; display: flex; flex-direction: column; justify-content: flex-end; background: #101216; color-scheme: dark; }
+#remoteVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.call-who { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+.call-who p, #callTopInfo span { color: var(--muted); font-family: var(--num); font-variant-numeric: tabular-nums; }
+#localVideoContainer { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: 16px; z-index: 1; width: 112px; height: 156px; overflow: hidden; border-radius: 12px; background: #000; }
+#localVideo { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+/* ชื่อกับเวลาอยู่ใต้รูป เมื่อเห็นภาพอีกฝั่งแล้วจึงย้ายมามุมจอ */
+#callTopInfo { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 16px; display: none; gap: 10px; padding: 6px 12px; border-radius: 8px; background: rgba(10, 12, 16, .7); }
+#remoteVideo:not(.hidden) ~ #callTopInfo { display: flex; }
+.call-bar { position: relative; width: 100%; max-width: 420px; margin: 0 auto; padding: 16px 16px calc(28px + env(safe-area-inset-bottom)); }
+#callVolumePanel { display: grid; gap: 14px; margin-bottom: 20px; padding: 16px; border-radius: 12px; background: var(--card); }
+#callVolumePanel input[type="range"] { width: 100%; margin-top: 8px; accent-color: var(--link); }
+#callGainLabel { float: right; color: var(--muted); font-weight: 400; }
+
+/* ── แผนที่ ─────────────────────────────────────────────── */
+#googleMapPickerModal { z-index: 1600; }
+#googleMapPickerModal > div { height: min(760px, 100%); }
+.map-find { position: relative; z-index: 2; display: flex; flex: none; gap: 8px; padding: 4px 24px 12px; }
+#mapSearchResults { position: absolute; top: 100%; left: 24px; right: 24px; max-height: 260px; padding: 4px 12px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+.map-area { position: relative; z-index: 1; flex: 1; min-height: 200px; }
+#googleMapCanvas { position: absolute; inset: 0; z-index: 0; }
+.map-tools { position: absolute; right: 12px; bottom: 24px; z-index: 1; display: grid; gap: 8px; }
+.map-area .map-tools :is(.ui-icon, .ui-btn), .map-area > .ui-btn { background: var(--card); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .3); }
+.map-area > .ui-btn { position: absolute; top: 12px; right: 12px; z-index: 1; }
+.map-place { flex: none; padding: 14px 24px; }
+.map-place small { display: -webkit-box; margin-top: 6px; overflow: hidden; color: var(--muted); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+/* ── ดูรูป: พื้นมืดเสมอ ──────────────────────────────────── */
+#imageLightbox { --text: #f1f3f6; --muted: #d5dae2; --fill: rgba(255, 255, 255, .14); --link: #8ab4ff; z-index: 999999; display: flex; flex-direction: column; gap: 0; padding: 0; background: #0d0f13; user-select: none; }
+#imageLightbox.hidden { display: none; }
+#imageLightbox > * { flex-direction: row; max-width: none; border-radius: 0; background: none; }
+#imageLightbox > header { display: flex; flex: none; align-items: center; gap: 4px; height: 60px; padding: 0 12px 0 20px; }
+#imageLightbox > header > b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lightboxZoomLevel { --fs: .875rem; width: 56px; font-family: var(--num); font-variant-numeric: tabular-nums; }
+#imageLightbox > div { flex: 1; align-items: center; justify-content: center; min-height: 0; padding: 0 12px calc(12px + env(safe-area-inset-bottom)); }
+#lightboxImage { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; touch-action: none; }
+
+/* ── คุยกับ AI ด้วยเสียง: วงกลมเปลี่ยนสีและจังหวะตามสิ่งที่ AI ทำ ─────── */
+.ui.call.voice { --a: #3b82f6; --b: #1d4ed8; align-items: center; justify-content: space-between; padding: calc(24px + env(safe-area-inset-top)) 24px calc(32px + env(safe-area-inset-bottom)); overflow: hidden; background: #0b1020; text-align: center; }
+.voice::before { content: ""; position: absolute; inset: -20%; background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--a) 34%, transparent), transparent 52%); transition: opacity .4s; }
+.voice > * { position: relative; }
+.ui.voice[data-state="thinking"] { --a: #a78bfa; --b: #6d28d9; }
+.ui.voice[data-state="speaking"] { --a: #2dd4bf; --b: #0f766e; }
+.ui.voice[data-state="off"] { --a: #64748b; --b: #334155; }
+#callDurationTimer { color: var(--muted); font-family: var(--num); font-variant-numeric: tabular-nums; }
+#voiceOrb { display: flex; align-items: center; justify-content: center; gap: 10px; width: 190px; height: 190px; margin: auto 0 72px; border: 0; border-radius: 50%; background: linear-gradient(160deg, var(--a), var(--b)); }
+#voiceOrb::before, #voiceOrb::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--a); border-radius: 50%; opacity: 0; }
+#voiceOrb i { width: 10px; height: 14px; border-radius: 5px; background: #fff; }
+.voice[data-state="listening"] #voiceOrb::before { animation: vo-in 2.4s ease-in infinite; }
+.voice[data-state="listening"] #voiceOrb::after { animation: vo-in 2.4s -1.2s ease-in infinite; }
+.voice[data-state="thinking"] #voiceOrb i { animation: vo-think 1.2s ease-in-out infinite; }
+.voice[data-state="speaking"] #voiceOrb i { animation: vo-talk .9s ease-in-out infinite alternate; }
+#voiceOrb i:nth-child(2) { animation-delay: -.7s !important; }
+#voiceOrb i:nth-child(3) { animation-delay: -.25s !important; }
+#voiceOrb i:nth-child(4) { animation-delay: -.95s !important; }
+#voiceOrb i:nth-child(5) { animation-delay: -.45s !important; }
+@keyframes vo-in { 0% { transform: scale(1.7); opacity: 0; } 60% { opacity: .7; } 100% { transform: scale(1); opacity: 0; } }
+@keyframes vo-think { 50% { transform: translateY(-16px); } }
+@keyframes vo-talk { from { height: 14px; } to { height: 78px; } }
+.ui #voiceCallStatusText { color: var(--muted); }
+.ui #voiceTranscriptText { --fs: 1.375rem; width: 100%; max-width: 620px; height: 6.2em; margin: 12px 0 auto; overflow-y: auto; line-height: 1.5; overflow-wrap: anywhere; }
+.voice .call-keys { gap: 32px; margin-top: 20px; }
+
+/* ── ชวนอัปเกรด ─────────────────────────────────────────── */
+.up-steps { display: flex; align-items: flex-end; gap: 8px; height: 190px; padding: 0 28px; overflow: hidden; background: linear-gradient(180deg, #dbe8ff, #f3f7ff); }
+.dark .up-steps { background: linear-gradient(180deg, #1b2a4d, #16203a); }
+.up-steps span { display: flex; flex: 1; flex-direction: column; justify-content: space-between; height: 72px; padding: 10px 8px; border-radius: 10px 10px 0 0; background: #b9cff8; color: #1e3a78; text-align: center; animation: up-rise .5s cubic-bezier(.2, .8, .3, 1) backwards; }
+.up-steps span:nth-child(2) { height: 112px; animation-delay: .08s; }
+.up-steps span:nth-child(3) { height: 156px; animation-delay: .16s; }
+.dark .up-steps span { background: #2d4272; color: #cfdcf7; }
+.up-steps .next, .dark .up-steps .next { background: #2563eb; color: #fff; }
+.up-steps em { --fs: .8125rem; font-style: normal; }
+.up-steps b { --fs: 1.0625rem; font-weight: 600; }
+@keyframes up-rise { from { transform: translateY(100%); } }
+
+/* ── ชวนเปิดแจ้งเตือน และแถบเน็ตหลุด ─────────────────────── */
+#pushBanner { position: fixed; right: 24px; bottom: 24px; z-index: 70; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: min(460px, calc(100vw - 24px)); padding: 12px 8px 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+#pushBanner > svg { width: 24px; height: 24px; color: var(--link); transform-origin: 50% 10%; animation: ring 1s .6s ease-in-out 2; }
+#pushBanner > div { flex: 1 1 180px; }
+#pushBanner small { display: block; }
+@keyframes ring { 20%, 60% { transform: rotate(14deg); } 40%, 80% { transform: rotate(-14deg); } }
+#_connBanner { position: fixed; inset: 0 0 auto; z-index: 99999; padding: 6px 16px; background: #b42318; color: #fff; font: 500 14px/1.5 'Prompt', system-ui, sans-serif; text-align: center; }
+
+/* ── เลือกชื่อหลังพิมพ์ @ ─────────────────────────────────── */
+.ui.ui-menu.mentions { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 200; max-height: 280px; padding: 6px; }
+.mentions[hidden] { display: none; }
+.ui.mentions .ui-row { gap: 10px; padding: 6px 8px; border-radius: 8px; }
+.mentions .ui-row[aria-selected="true"] { background: var(--active); }
+.mentions .ui-avatar { width: 32px; height: 32px; }
+
+/* ── การ์ดตำแหน่ง ───────────────────────────────────────── */
+.place { width: 320px; max-width: 100%; margin: 8px 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); text-align: left; }
+.place.wide { width: 100%; }
+.place-map { position: relative; display: block; height: 150px; overflow: hidden; background: var(--fill); }
+.place.wide .place-map { height: 210px; }
+.place-map span { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.dark .place-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
+.place-info { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; }
+.place-info > a:first-child { flex: 1; min-width: 0; color: inherit; }
+.place-info > a:first-child:hover b { color: var(--link); }
+.place-info a > :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  #voiceOrb *, #voiceOrb::before, #voiceOrb::after, .up-steps span, #pushBanner > svg { animation: none !important; }
+}
+
+/* ── ทัวร์แนะนำ ─────────────────────────────────────────── */
+#tourSpot { position: fixed; z-index: 9001; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(10, 12, 16, .5), 0 0 0 2px #2563eb; pointer-events: none; transition: all .2s; }
+#tourCard { position: fixed; z-index: 9002; width: min(340px, calc(100vw - 32px)); padding: 20px 24px; border-radius: 12px; background: var(--card); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+#tourCard[hidden], #tourCard [hidden] { display: none !important; }
+#tourCard h2 { --fs: 1.125rem; }
+#tourCard p { margin-top: 6px; }
+#tourCard footer { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+#tourCard footer small { flex: 1; color: var(--muted); }
+
+@media (max-width: 639px) {
+  #googleMapPickerModal > div { height: 100%; }
+  .map-find, .map-place { padding-inline: 16px; }
+  #mapSearchResults { left: 16px; right: 16px; }
+  #pushBanner { right: 12px; bottom: 84px; }
+}
+
+/* แผนที่ */
+body .leaflet-container { font-family: inherit; }
+.dark .leaflet-container .leaflet-control-attribution a { color: #1d5ad8; }

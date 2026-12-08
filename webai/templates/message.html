@@ -1,0 +1,20 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import face %}
+{# หน้าบอกผลหน้าเดียว · mood: ok lost busy no · facts: [(ชื่อ, ค่า)] · links: [(ข้อความ, ที่อยู่)] · go: ไปต่อเองใน 3 วินาที #}
+{% block title %}{{ title }}{% endblock %}
+
+{% block page %}
+<div class="px-card">
+  {{ face(mood | default('ok')) }}
+  <h1>{{ title }}</h1>
+  {% if text %}<p class="px-muted">{{ text }}</p>{% endif %}
+  {% if facts %}
+  <dl class="px-facts">{% for name, value in facts if value %}<div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+  {% endif %}
+  {% for label, url in links | default([('กลับหน้าหลัก', '/')]) %}
+  <a class="px-btn{{ ' px-main' if loop.first }}" href="{{ url }}">{{ label }}</a>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block script %}{% if go %}<script>setTimeout(() => { location.href = {{ go | tojson }}; }, 3000);</script>{% endif %}{% endblock %}

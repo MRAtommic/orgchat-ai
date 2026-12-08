@@ -1,0 +1,777 @@
+// กระดานงาน, วิกิ, Google Drive, ช่วยตอบแชทลูกค้า, วิเคราะห์ข้อมูล
+
+/* ── ชิ้นส่วนกลาง ─────────────────────────────────────────── */
+
+async function apiSend(url, method, body) {
+  const res = await apiFetch(url, { method, body: body && JSON.stringify(body) });
+  if (res.ok === false) throw new Error(res.error || 'ทำรายการไม่สำเร็จ');
+  return res;
+}
+
+// หน้าต่างฟอร์ม: save และ remove คืน promise สำเร็จแล้วหน้าต่างปิดเอง คืน false เพื่อเปิดค้างไว้
+// options เป็น null ได้ (เช่น id && {...} ตอนสร้างใหม่) จึงไม่แตกค่าใน parameter ตรงๆ
+function openFormModal(title, html, save, options) {
+  const { ok = 'บันทึก', remove, removeText = 'ลบ', wide } = options || {};
+  const modal = document.createElement('div');
+  modal.className = `ui ui-modal${wide ? ' wide' : ''}`;
+  modal.innerHTML = `
+    <form role="dialog" aria-modal="true" aria-label="${escHtml(title)}">
+      <header><h2>${escHtml(title)}</h2><button type="button" class="ui-icon" data-close title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button></header>
+      <div class="body ui-form">${html}</div>
+      <footer>${remove ? `<button type="button" class="ui-btn danger">${removeText}</button>` : ''}<button class="ui-btn main">${ok}</button></footer>
+    </form>`;
+  const form = modal.firstElementChild;
+  const run = async (btn, fn) => {
+    btn.disabled = true;
+    try {
+      if (await fn(form) !== false) modal.remove();
+    } catch (e) {
+      if (e.message !== '__billing_handled__') toast(e.message, 'error');
+    }
+    btn.disabled = false;
+  };
+  form.onsubmit = e => { e.preventDefault(); run(form.querySelector('footer .main'), save); };
+  form.querySelector('[data-close]').onclick = () => modal.remove();
+  if (remove) form.querySelector('footer .danger').onclick = e => run(e.currentTarget, remove);
+  document.body.appendChild(modal);
+  initIcons();
+  form.querySelector('.body :is(input, textarea, select)')?.focus();
+  return form;
+}
+
+// ถามข้อความช่องเดียว แทน prompt() ของเบราว์เซอร์
+function openNameModal(title, label, value, save, options) {
+  return openFormModal(title, `<label>${label}<input class="ui-input" name="text" required autocomplete="off" value="${escHtml(value)}"></label>`,
+    f => save(f.elements.text.value.trim()), options);
+}
+
+// เมนูใต้ปุ่ม: items = [[ไอคอน, ข้อความ, ฟังก์ชัน], ...]
+function openMenu(btn, items) {
+  let menu = $('ctxMenu');
+  if (!menu) {
+    menu = Object.assign(document.createElement('div'), { id: 'ctxMenu', className: 'ui ui-menu', popover: 'auto' });
+    menu.onclick = () => menu.hidePopover();
+    document.body.appendChild(menu);
+  }
+  menu.replaceChildren(...items.map(([icon, text, run]) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'ui-row', onclick: run });
+    b.innerHTML = `<i data-lucide="${icon}"></i><span class="grow">${text}</span>`;
+    return b;
+  }));
+  initIcons();
+  menu.showPopover();
+  const r = btn.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8))}px`;
+}
+
+let _teamUsers = [];
+async function loadTeamUsers() {
+  if (!_teamUsers.length) _teamUsers = (await apiFetch('/api/users/list')).users || [];
+  return _teamUsers;
+}
+const userName = u => _teamUsers.find(x => x.username === u)?.display_name || u || '';
+const shortDate = d => new Date(`${d}T00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
+
+// ถาม AI แล้วแสดงคำตอบทีละส่วนใน el
+async function streamAi(message, el) {
+  el.textContent = 'AI กำลังคิด';
+  const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, history: [] }) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'AI ตอบไม่ได้ในตอนนี้ ลองใหม่อีกครั้ง');
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let buffer = '', text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      let data;
+      try { data = JSON.parse(line.slice(6)); } catch { continue; }
+      if (data.error) throw new Error(data.error);
+      if (data.content) el.innerHTML = markdownToHtml(text += data.content);
+    }
+  }
+  if (!text.trim()) throw new Error('AI ไม่ได้ส่งคำตอบกลับมา ลองใหม่อีกครั้ง');
+}
+
+/* ── กระดานงาน ────────────────────────────────────────────── */
+
+let _board = [];
+let _boardMeta = {
+  permissions: { edit_mode: 'all', allowed_users: [], allow_member_create: true },
+  can_manage_permissions: false,
+  can_create_card: true,
+  can_manage_columns: true,
+};
+const isDoneColumn = col => /done|เสร็จ|สำเร็จ/i.test(col?.title || '');
+const findCard = id => _board.flatMap(c => c.cards || []).find(c => c.id == id);
+
+async function loadKanbanBoard() {
+  try {
+    await loadTeamUsers().catch(() => {});
+    const data = await apiFetch('/api/kanban/board');
+    _board = data.columns || [];
+    _boardMeta = {
+      permissions: data.permissions || { edit_mode: 'all', allowed_users: [], allow_member_create: true },
+      can_manage_permissions: !!data.can_manage_permissions,
+      can_create_card: data.can_create_card !== false,
+      can_manage_columns: data.can_manage_columns !== false,
+    };
+    renderKanbanBoard();
+  } catch (e) {
+    $('kanbanBoard').innerHTML = `<p class="ui-empty">เปิดกระดานงานไม่ได้: ${escHtml(e.message)}</p>`;
+  }
+}
+
+function kanbanCardHtml(c) {
+  const locked = c.can_edit === false;
+  const late = c.due_date && !c.is_done && c.due_date < localDateStr();
+  const people = (c.assignee || '').split(',').map(a => a.trim()).filter(Boolean)
+    .map(u => _teamUsers.find(x => x.username === u) || { display_name: u });
+  const names = people.map(p => p.display_name).join(', ');
+  const chips = [
+    c.priority === 'high' && !c.is_done && '<span class="kc-chip bad"><i data-lucide="flag"></i>สำคัญมาก</span>',
+    c.due_date && `<span class="kc-chip ${late ? 'bad' : ''}"><i data-lucide="calendar"></i>${late ? 'เลยกำหนด ' : ''}${shortDate(c.due_date)}</span>`,
+    c.labels && `<span class="kc-chip">${escHtml(c.labels)}</span>`,
+  ].filter(Boolean).join('');
+  const faces = people.length ? `<span class="kc-faces" title="${escHtml(names)}" aria-label="ผู้รับผิดชอบ ${escHtml(names)}">${people.slice(0, 3).map(p => `<span class="ui-avatar">${faceHtml(p.avatar_url, p.display_name)}</span>`).join('')}${people.length > 3 ? `<i>+${people.length - 3}</i>` : ''}</span>` : '';
+  return `
+    <div class="kanban-card ${c.is_done ? 'is-done' : ''}${locked ? ' kanban-locked' : ''}" role="button" tabindex="0" data-card-id="${c.id}" onclick="openKanbanCard(${c.id})" onkeydown="if (event.key === 'Enter') openKanbanCard(${c.id})">
+      <b class="${c.is_done ? 'done' : ''}">${escHtml(c.title)}</b>
+      ${locked ? '<span class="kc-lock" title="ดูอย่างเดียว — ไม่มีสิทธิ์แก้ไขหรือย้ายงานนี้" aria-label="ดูอย่างเดียว"><i data-lucide="lock"></i></span>' : ''}
+      ${c.description ? `<small class="two-lines">${escHtml(c.description)}</small>` : ''}
+      ${chips || faces ? `<div class="kc-foot">${chips}${faces}</div>` : ''}
+    </div>`;
+}
+
+// ขั้นของคอลัมน์ ใช้เป็นสีจุดหน้าชื่อ: คอลัมน์แรก = ยังไม่เริ่ม, คอลัมน์เสร็จ = เขียว, ที่เหลือ = กำลังทำ
+const kanbanStage = (col, i) => isDoneColumn(col) ? 'st-done' : i === 0 ? 'st-todo' : 'st-doing';
+
+function renderKanbanBoard() {
+  const canCreate = _boardMeta.can_create_card;
+  const canManageCols = _boardMeta.can_manage_columns;
+  const permsBtn = $('kanbanPermsBtn');
+  if (permsBtn) permsBtn.classList.toggle('hidden', !_boardMeta.can_manage_permissions);
+  const addBtn = $('addKanbanCardBtn');
+  if (addBtn) {
+    addBtn.classList.toggle('hidden', !canCreate);
+    addBtn.disabled = !_board.length;
+  }
+  const canDragAny = _board.some(c => (c.cards || []).some(card => card.can_edit !== false));
+  $('kanbanBoard').innerHTML = _board.map((col, i) => {
+    const canManageThisCol = col.can_manage ?? canManageCols;
+    return `
+    <section class="kanban-col ${kanbanStage(col, i)}">
+      <header>
+        <h2><i class="kc-dot" aria-hidden="true"></i>${escHtml(col.title)}<span class="kc-count">${(col.cards || []).length}</span></h2>
+        ${canManageThisCol ? `<button type="button" class="ui-icon" onclick="kanbanColumnMenu(this, ${col.id})" title="จัดการคอลัมน์" aria-label="จัดการคอลัมน์ ${escHtml(col.title)}"><i data-lucide="ellipsis"></i></button>` : ''}
+      </header>
+      <div class="kanban-cards-list" data-col-id="${col.id}" data-empty="${i === 0 ? (canCreate ? 'ยังไม่มีงาน กดเพิ่มงานด้านล่าง' : 'ยังไม่มีงาน') : (canDragAny ? 'ลากงานมาวางตรงนี้' : 'ยังไม่มีงาน')}">${(col.cards || []).map(kanbanCardHtml).join('')}</div>
+      ${canCreate ? `<button type="button" class="ui-act" onclick="openKanbanCard(null, ${col.id})"><i data-lucide="plus"></i>เพิ่มงาน</button>` : ''}
+    </section>`;
+  }).join('') || (canManageCols
+    ? '<p class="ui-empty">ยังไม่มีคอลัมน์<button type="button" class="ui-btn" onclick="openKanbanColumn()"><i data-lucide="plus"></i>เพิ่มคอลัมน์</button></p>'
+    : '<p class="ui-empty">ยังไม่มีคอลัมน์</p>');
+  initIcons();
+  if (typeof Sortable === 'undefined') return;
+  document.querySelectorAll('.kanban-cards-list').forEach(list => new Sortable(list, {
+    group: 'kanban',
+    animation: 150,
+    delay: 200,
+    delayOnTouchOnly: true,
+    emptyInsertThreshold: 40,
+    filter: '.kanban-locked',
+    preventOnFilter: false,
+    onMove: evt => !evt.dragged?.classList.contains('kanban-locked'),
+    onEnd: dropKanbanCard,
+  }));
+}
+
+// เมนูของคอลัมน์: งานที่ทำครั้งคราวอยู่ที่นี่ หน้ากระดานเหลือแค่งาน
+function kanbanColumnMenu(btn, id) {
+  const i = _board.findIndex(c => c.id === id), col = _board[i];
+  if (!col || (col.can_manage ?? _boardMeta.can_manage_columns) === false) return;
+  openMenu(btn, [
+    ...(_boardMeta.can_create_card ? [['plus', 'เพิ่มงานในคอลัมน์นี้', () => openKanbanCard(null, id)]] : []),
+    ['pencil', 'เปลี่ยนชื่อ', () => openKanbanColumn(id)],
+    ['columns-3', 'เพิ่มคอลัมน์ทางขวา', () => openKanbanColumn(null, id)],
+    ...(i > 0 ? [['arrow-left', 'ย้ายไปทางซ้าย', () => moveKanbanColumn(i, i - 1)]] : []),
+    ...(i < _board.length - 1 ? [['arrow-right', 'ย้ายไปทางขวา', () => moveKanbanColumn(i, i + 1)]] : []),
+    ['trash-2', 'ลบคอลัมน์', () => deleteKanbanColumn(col)],
+  ]);
+}
+
+async function saveKanbanOrder(ids) {
+  await apiSend('/api/kanban/columns/reorder', 'POST', { order: ids.map((id, position) => ({ id, position })) });
+}
+
+async function moveKanbanColumn(from, to) {
+  const ids = _board.map(c => c.id);
+  ids.splice(to, 0, ids.splice(from, 1)[0]);
+  try { await saveKanbanOrder(ids); } catch (e) { toast(e.message, 'error'); }
+  loadKanbanBoard();
+}
+
+async function deleteKanbanColumn(col) {
+  const n = (col.cards || []).length;
+  if (!await askFirst(`ลบคอลัมน์ "${col.title}"${n ? ` และงานทั้งหมด ${n} งาน` : ''}?`)) return false;
+  try { await apiSend(`/api/kanban/columns/${col.id}`, 'DELETE'); } catch (e) { toast(e.message, 'error'); return false; }
+  loadKanbanBoard();
+}
+
+async function dropKanbanCard({ item, from, to, newIndex, oldIndex }) {
+  if (item.classList.contains('kanban-locked')) { loadKanbanBoard(); return; }
+  if (from === to && newIndex === oldIndex) return;
+  await moveKanbanCard(item.dataset.cardId, to.dataset.colId, newIndex, from !== to).catch(e => toast(`ย้ายงานไม่สำเร็จ: ${e.message}`, 'error'));
+  loadKanbanBoard();
+}
+
+function moveKanbanCard(id, colId, position, changedColumn) {
+  const body = { column_id: colId, position };
+  if (changedColumn) body.is_done = isDoneColumn(_board.find(c => c.id == colId)) ? 1 : 0;
+  return apiSend(`/api/kanban/cards/${id}/move`, 'POST', body);
+}
+
+// id = เปลี่ยนชื่อคอลัมน์นั้น, ไม่มี id = เพิ่มคอลัมน์ใหม่ (afterId = วางทางขวาของคอลัมน์นั้น ไม่ระบุ = ท้ายสุด)
+function openKanbanColumn(id, afterId) {
+  const col = _board.find(c => c.id === id);
+  openNameModal(col ? 'เปลี่ยนชื่อคอลัมน์' : 'เพิ่มคอลัมน์', 'ชื่อคอลัมน์', col?.title || '', async title => {
+    if (col) await apiSend(`/api/kanban/columns/${id}`, 'PUT', { title });
+    else {
+      const { id: newId } = await apiSend('/api/kanban/columns', 'POST', { title });
+      const at = _board.findIndex(c => c.id === afterId);
+      if (newId && at > -1 && at < _board.length - 1) {
+        const ids = _board.map(c => c.id);
+        ids.splice(at + 1, 0, newId);
+        await saveKanbanOrder(ids);
+      }
+    }
+    loadKanbanBoard();
+  }, col && { removeText: 'ลบคอลัมน์', remove: () => deleteKanbanColumn(col) });
+}
+
+async function openKanbanCard(id, colId = _board[0]?.id) {
+  if (!id && !_boardMeta.can_create_card) {
+    toast('คุณไม่มีสิทธิ์เพิ่มงานในกระดานนี้', 'error');
+    return;
+  }
+  const users = await loadTeamUsers().catch(() => []);
+  const c = id ? findCard(id) : { column_id: colId, priority: 'medium' };
+  if (!c) return;
+  const col = _board.find(x => x.id == c.column_id), index = (col?.cards || []).indexOf(c);
+  if (id && c.can_edit === false) {
+    const prioText = { high: 'สำคัญมาก', medium: 'ปกติ', low: 'น้อย' }[c.priority] || 'ปกติ';
+    const people = (c.assignee || '').split(',').map(a => a.trim()).filter(Boolean)
+      .map(u => users.find(x => x.username === u) || { display_name: u });
+    openInfoModal(c.title || 'รายละเอียดงาน', [
+      `<div class="kc-info-meta">
+        <span><b>สถานะ:</b> ${escHtml(col?.title || '-')}${c.is_done ? ' · เสร็จแล้ว' : ''}</span>
+        <span><b>ความสำคัญ:</b> ${escHtml(prioText)}</span>
+        ${c.due_date ? `<span><b>กำหนดส่ง:</b> ${escHtml(shortDate(c.due_date))}</span>` : ''}
+        ${c.labels ? `<span><b>ป้ายกำกับ:</b> ${escHtml(c.labels)}</span>` : ''}
+      </div>`,
+      c.description ? `<p class="doc-text">${escHtml(c.description)}</p>` : '',
+      people.length ? `<div class="kc-info-people"><b>ผู้รับผิดชอบ</b><div class="kc-foot">${people.map(p => `<span class="kc-chip"><span class="ui-avatar">${faceHtml(p.avatar_url, p.display_name)}</span>${escHtml(p.display_name || p.username)}</span>`).join('')}</div></div>` : '',
+      `<p class="kc-readonly-note"><i data-lucide="lock"></i>ดูอย่างเดียว — ผู้ดูแลตั้งค่าสิทธิ์ไม่ให้คุณแก้ไขหรือย้ายงานนี้</p>`,
+    ].filter(Boolean).join(''));
+    return;
+  }
+  const chosen = (c.assignee || '').split(',').map(a => a.trim());
+  const opt = (v, t, now) => `<option value="${v}" ${v == now ? 'selected' : ''}>${escHtml(t)}</option>`;
+  openFormModal(id ? 'แก้ไขงาน' : 'เพิ่มงาน', `
+    <label>ชื่องาน<input class="ui-input" name="title" required value="${escHtml(c.title)}"></label>
+    <label>รายละเอียด<textarea class="ui-input" name="description">${escHtml(c.description)}</textarea></label>
+    <div class="ui-form half">
+      <label>คอลัมน์<select class="ui-input" name="column_id">${_board.map(x => opt(x.id, x.title, c.column_id)).join('')}</select></label>
+      ${id ? `<label>ลำดับในคอลัมน์<select class="ui-input" name="position">${col.cards.map((_, i) => opt(i, String(i + 1), index)).join('')}</select></label>` : ''}
+      <label>กำหนดส่ง<input class="ui-input" type="date" name="due_date" value="${escHtml(c.due_date)}"></label>
+      <label>ความสำคัญ<select class="ui-input" name="priority">${opt('low', 'น้อย', c.priority)}${opt('medium', 'ปกติ', c.priority)}${opt('high', 'สำคัญมาก', c.priority)}</select></label>
+    </div>
+    <label>ป้ายกำกับ<input class="ui-input" name="labels" value="${escHtml(c.labels)}" placeholder="เช่น รออนุมัติ, ลูกค้าใหม่"></label>
+    <div>
+      <label for="kanbanPeople">ผู้รับผิดชอบ</label>
+      <input class="ui-input" id="kanbanPeople" placeholder="พิมพ์เพื่อค้นหาชื่อ" oninput="filterChecks(this)">
+      <div class="ui-checks">${users.map(u => `
+        <label class="ui-check"><input type="checkbox" name="assignee" value="${escHtml(u.username)}" ${chosen.includes(u.username) ? 'checked' : ''}>${escHtml(u.display_name || u.username)}</label>`).join('')}
+      </div>
+    </div>
+    <label class="ui-check"><input type="checkbox" name="is_done" ${c.is_done ? 'checked' : ''}>งานนี้เสร็จแล้ว</label>`,
+  async f => {
+    const { column_id, position, ...data } = Object.fromEntries(new FormData(f));
+    data.assignee = new FormData(f).getAll('assignee').join(',');
+    data.is_done = f.elements.is_done.checked ? 1 : 0;
+    if (!id) await apiSend('/api/kanban/cards', 'POST', { ...data, column_id });
+    else {
+      await apiSend(`/api/kanban/cards/${id}`, 'PUT', data);
+      const moved = column_id != c.column_id;
+      if (moved || position != index) await moveKanbanCard(id, column_id, moved ? 0 : position, moved);
+    }
+    loadKanbanBoard();
+  }, (id && c.can_delete !== false) ? {
+    removeText: 'ลบงาน',
+    remove: async () => {
+      if (!await askFirst(`ลบงาน "${c.title}"?`)) return false;
+      await apiSend(`/api/kanban/cards/${id}`, 'DELETE');
+      loadKanbanBoard();
+    },
+  } : undefined);
+}
+
+function syncKanbanPermForm(form) {
+  const mode = form?.querySelector('input[name="edit_mode"]:checked')?.value || 'all';
+  const createWrap = $('kanbanPermCreateWrap');
+  const usersWrap = $('kanbanPermUsersWrap');
+  if (createWrap) createWrap.classList.toggle('hidden', mode !== 'all' && mode !== 'assignee');
+  if (usersWrap) usersWrap.classList.toggle('hidden', mode !== 'selected');
+}
+
+async function openKanbanPermissionsModal() {
+  const [res, users] = await Promise.all([
+    apiFetch('/api/kanban/permissions').catch(() => _boardMeta),
+    loadTeamUsers().catch(() => []),
+  ]);
+  const p = res.permissions || _boardMeta.permissions || { edit_mode: 'all', allowed_users: [], allow_member_create: true };
+  const mode = p.edit_mode || 'all';
+  const chosen = new Set((p.allowed_users || []).map(u => String(u).trim().toLowerCase()));
+  const modes = [
+    ['all', 'ทุกคนในองค์กร', 'สมาชิกทุกคนแก้ไขและลากการ์ดได้'],
+    ['assignee', 'ผู้สร้างและผู้รับผิดชอบงาน', 'แก้ไขและลากได้เฉพาะการ์ดที่สร้างหรือรับผิดชอบ (ผู้ดูแลแก้ได้ทั้งหมด)'],
+    ['selected', 'เฉพาะสมาชิกที่เลือก', 'เฉพาะผู้ดูแลและรายชื่อที่กำหนดด้านล่าง (คนอื่นดูได้อย่างเดียว)'],
+    ['admin', 'เฉพาะผู้ดูแลองค์กรเท่านั้น', 'สมาชิกทั่วไปดูได้อย่างเดียว แก้ไขหรือลากการ์ดไม่ได้'],
+  ];
+  openFormModal('ตั้งค่าสิทธิ์กระดานงาน', `
+    <div class="kanban-perm-modes" id="kanbanPermModes">
+      <label class="kanban-perm-label">ใครสามารถแก้ไขและลากการ์ดได้</label>
+      ${modes.map(([v, title, desc]) => `
+        <label class="ui-check perm-opt">
+          <input type="radio" name="edit_mode" value="${v}" ${mode === v ? 'checked' : ''} onchange="syncKanbanPermForm(this.form)">
+          <span><b>${title}</b><small>${desc}</small></span>
+        </label>`).join('')}
+    </div>
+    <div id="kanbanPermCreateWrap" class="${mode === 'all' || mode === 'assignee' ? '' : 'hidden'}">
+      <label class="ui-check"><input type="checkbox" name="allow_member_create" ${p.allow_member_create !== false ? 'checked' : ''}>ให้สมาชิกทั่วไปเพิ่มงานใหม่ได้</label>
+    </div>
+    <div id="kanbanPermUsersWrap" class="${mode === 'selected' ? '' : 'hidden'}">
+      <label for="kanbanPermUserSearch">สมาชิกที่มีสิทธิ์แก้ไขและลากการ์ด</label>
+      <input class="ui-input" id="kanbanPermUserSearch" placeholder="พิมพ์เพื่อค้นหาชื่อ" oninput="filterChecks(this)">
+      <div class="ui-checks">${users.length ? users.map(u => {
+        const uname = u.username || '';
+        const role = u.org_role || u.role || '';
+        const isAdm = role === 'admin' || role === 'superadmin';
+        return `<label class="ui-check"><input type="checkbox" name="allowed_users" value="${escHtml(uname)}" ${chosen.has(uname.toLowerCase()) ? 'checked' : ''}>${escHtml(u.display_name || uname)}${isAdm ? ' <small>(ผู้ดูแล)</small>' : ''}</label>`;
+      }).join('') : '<p class="ui-empty">ไม่พบรายชื่อสมาชิก</p>'}</div>
+    </div>`,
+  async f => {
+    const fd = new FormData(f);
+    const edit_mode = fd.get('edit_mode') || 'all';
+    const allowed_users = fd.getAll('allowed_users');
+    const allow_member_create = !!f.elements.allow_member_create?.checked;
+    await apiSend('/api/kanban/permissions', 'PUT', { edit_mode, allowed_users, allow_member_create });
+    toast('บันทึกสิทธิ์กระดานงานแล้ว', 'success');
+    loadKanbanBoard();
+  });
+}
+
+// ช่องค้นหาเหนือรายการติ๊กเลือก
+function filterChecks(input) {
+  const q = input.value.trim().toLowerCase();
+  input.parentElement.querySelectorAll('.ui-checks .ui-check').forEach(l =>
+    l.classList.toggle('hidden', !`${l.textContent} ${l.firstElementChild.value}`.toLowerCase().includes(q)));
+}
+
+/* ── วิกิ ─────────────────────────────────────────────────── */
+
+let _wikiPage = null;
+
+function showWikiPart(part) {
+  ['wikiHome', 'wikiArticle', 'wikiEditor'].forEach(id => $(id).classList.toggle('hidden', id !== part));
+  $('view-wiki').scrollTop = 0;
+}
+
+async function loadWikiPages() {
+  showWikiPart('wikiHome');
+  const q = $('wikiSearch').value.trim();
+  try {
+    await loadTeamUsers().catch(() => {});
+    const { pages = [] } = await apiFetch(`/api/wiki/pages${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    $('wikiPagesList').innerHTML = pages.map(p => `
+      <button type="button" class="ui-row" onclick="openWikiPage(${p.id})">
+        <i data-lucide="file-text"></i>
+        <span class="grow"><b>${escHtml(p.title)}</b><small>${escHtml(userName(p.author))} · ${formatRelativeTime(p.updated_at)}</small></span>
+      </button>`).join('') || `<p class="ui-empty">${q ? 'ไม่พบบทความที่ตรงกับคำค้น' : 'ยังไม่มีบทความ เขียนเรื่องแรกให้ทีมอ่านได้เลย'}</p>`;
+    initIcons();
+  } catch (e) {
+    $('wikiPagesList').innerHTML = `<p class="ui-empty">เปิดรายการบทความไม่ได้: ${escHtml(e.message)}</p>`;
+  }
+}
+
+async function openWikiPage(id) {
+  try {
+    _wikiPage = (await apiSend(`/api/wiki/pages/${id}`)).page;
+  } catch (e) {
+    return toast(`เปิดบทความไม่ได้: ${e.message}`, 'error');
+  }
+  $('wikiTitle').textContent = _wikiPage.title;
+  $('wikiMeta').textContent = `${userName(_wikiPage.author)} · แก้ไข ${formatRelativeTime(_wikiPage.updated_at)}`;
+  $('wikiContent').innerHTML = markdownToHtml(_wikiPage.content || '');
+  if (typeof Prism !== 'undefined') Prism.highlightAllUnder($('wikiContent'));
+  showWikiPart('wikiArticle');
+}
+
+function editWikiPage(isNew) {
+  if (isNew) _wikiPage = null;
+  const f = $('wikiEditor').elements;
+  f.title.value = _wikiPage?.title || '';
+  f.content.value = _wikiPage?.content || '';
+  showWikiPart('wikiEditor');
+  f.title.focus();
+}
+
+async function saveWikiPage() {
+  const f = $('wikiEditor').elements, body = { title: f.title.value.trim(), content: f.content.value };
+  f.save.disabled = true;
+  try {
+    const res = await apiSend(`/api/wiki/pages${_wikiPage ? `/${_wikiPage.id}` : ''}`, _wikiPage ? 'PUT' : 'POST', body);
+    toast('บันทึกบทความแล้ว', 'success');
+    await openWikiPage(_wikiPage?.id || res.id);
+  } catch (e) {
+    toast(`บันทึกไม่สำเร็จ: ${e.message}`, 'error');
+  }
+  f.save.disabled = false;
+}
+
+async function deleteWikiPage() {
+  if (!await askFirst(`ลบบทความ "${_wikiPage.title}"?`)) return;
+  try {
+    await apiSend(`/api/wiki/pages/${_wikiPage.id}`, 'DELETE');
+    toast('ลบบทความแล้ว', 'success');
+    loadWikiPages();
+  } catch (e) {
+    toast(`ลบไม่สำเร็จ: ${e.message}`, 'error');
+  }
+}
+
+async function wikiPdf() {
+  const paper = document.createElement('div');
+  paper.className = 'paper article';
+  paper.innerHTML = `<h1>${escHtml(_wikiPage.title)}</h1>${markdownToHtml(_wikiPage.content || '')}`;
+  await document.fonts.ready;
+  return html2pdf().set({ margin: 0, filename: `${_wikiPage.title}.pdf`, image: { type: 'jpeg', quality: .95 }, html2canvas: { scale: 2 }, jsPDF: { unit: 'mm', format: 'a4' }, pagebreak: { mode: ['css', 'legacy', 'avoid-all'] } }).from(paper).save();
+}
+
+function wikiMenu(btn) {
+  openMenu(btn, [
+    ['file-down', 'ดาวน์โหลด PDF', () => wikiPdf().catch(() => toast('สร้าง PDF ไม่สำเร็จ ลองใหม่อีกครั้ง', 'error'))],
+    ['file-text', 'ดาวน์โหลดข้อความ', () => window.open(`/api/wiki/pages/${_wikiPage.id}/export?format=txt`, '_blank')],
+    ['trash-2', 'ลบบทความ', deleteWikiPage],
+  ]);
+}
+
+/* ── Google Drive ─────────────────────────────────────────── */
+
+async function loadDriveContents(folderId = 'root') {
+  if (state.drive.isLoading) return;
+  state.drive.isLoading = true;
+  const list = $('driveGrid');
+  list.innerHTML = '<p class="ui-empty">กำลังเปิดโฟลเดอร์</p>';
+  try {
+    const data = await apiSend(`/api/drive/contents?folder_id=${encodeURIComponent(folderId)}`);
+    const path = folderId === 'root' ? [] : state.drive.history, at = path.findIndex(h => h.id === folderId);
+    state.drive.history = at < 0 ? [...path, { id: folderId, name: folderId === 'root' ? 'ไดรฟ์ขององค์กร' : data.folder_name }] : path.slice(0, at + 1);
+    state.drive.currentFolderId = folderId;
+    renderDriveContents(data.items || []);
+  } catch (e) {
+    list.innerHTML = `
+      <div class="ui-notice">
+        ${$('face-no').innerHTML}
+        <h2>เปิด Google Drive ไม่ได้</h2>
+        <p>${escHtml(e.message)}</p>
+        <button type="button" class="ui-btn main" onclick="showView('settings')">ไปที่การตั้งค่า</button>
+      </div>`;
+  }
+  state.drive.isLoading = false;
+}
+
+const DRIVE_ICONS = [[/folder/, 'folder'], [/image/, 'image'], [/spreadsheet|excel|csv/, 'table-2'], [/presentation|powerpoint/, 'presentation'], [/video/, 'film'], [/audio/, 'music'], [/./, 'file-text']];
+
+function renderDriveContents(items) {
+  const path = state.drive.history;
+  $('driveBreadcrumbs').innerHTML = path.length < 2 ? '' : path.map((h, i) => i === path.length - 1
+    ? `<b>${escHtml(h.name)}</b>` : `<button type="button" class="ui-link" onclick="loadDriveContents('${_jsq(h.id)}')">${escHtml(h.name)}</button><span class="ui-muted">/</span>`).join('');
+  $('driveGrid').innerHTML = items.map(f => {
+    const type = f.mimeType || '', folder = type.endsWith('.folder');
+    const icon = `<i data-lucide="${DRIVE_ICONS.find(([re]) => re.test(type))?.[1] || 'file-text'}"></i>`;
+    const name = `<b>${escHtml(f.name)}</b>${f.modifiedTime ? `<small>แก้ไข ${formatRelativeTime(f.modifiedTime)}</small>` : ''}`;
+    return `
+      <div class="ui-row">
+        ${f.thumbnailLink && type.startsWith('image/') ? `<img class="thumb" src="${_safeUrl(f.thumbnailLink)}" alt="">` : icon}
+        ${folder ? `<button type="button" class="grow" onclick="loadDriveContents('${_jsq(f.id)}')">${name}</button>` : `<a class="grow" href="${_safeUrl(f.webViewLink)}" target="_blank" rel="noopener">${name}</a>`}
+        ${state.isAdmin ? `<button type="button" class="ui-icon" onclick="driveMenu(this, '${_jsq(f.id)}', '${_jsq(f.name)}')" title="จัดการไฟล์" aria-label="จัดการ ${escHtml(f.name)}"><i data-lucide="ellipsis"></i></button>` : ''}
+      </div>`;
+  }).join('') || '<p class="ui-empty">โฟลเดอร์นี้ยังไม่มีไฟล์</p>';
+  initIcons();
+}
+
+function driveMenu(btn, id, name) {
+  const reload = () => loadDriveContents(state.drive.currentFolderId);
+  openMenu(btn, [
+    ['pencil', 'เปลี่ยนชื่อ', () => openNameModal('เปลี่ยนชื่อไฟล์', 'ชื่อไฟล์', name, new_name => apiSend('/api/drive/rename', 'POST', { file_id: id, new_name }).then(reload))],
+    ['trash-2', 'ย้ายไปถังขยะ', async () => await askFirst(`ย้าย "${name}" ไปถังขยะของ Google Drive ใช่ไหม`, 'ย้าย')
+      && apiSend('/api/drive/delete', 'POST', { file_id: id }).then(reload, e => toast(`ลบไม่สำเร็จ: ${e.message}`, 'error'))],
+  ]);
+}
+
+/* ── ช่วยตอบแชทลูกค้า ─────────────────────────────────────── */
+
+async function initReplyAssistantView() {
+  const { files = [] } = await apiFetch('/api/files').catch(() => ({}));
+  const select = $('raForm').elements.file_id, now = select.value;
+  select.innerHTML = '<option value="">ทุกไฟล์ในคลังความรู้</option>' + files.map(f => `<option value="${escHtml(f.file_id)}">${escHtml(f.name)}</option>`).join('');
+  select.value = files.some(f => f.file_id === now) ? now : '';
+}
+
+async function generateAIDraft() {
+  const btn = $('raSubmitBtn');
+  btn.disabled = true;
+  btn.textContent = 'AI กำลังร่างคำตอบ';
+  try {
+    const res = await apiSend('/api/reply-assistant/generate', 'POST', Object.fromEntries(new FormData($('raForm'))));
+    $('raDraft').value = res.draft || '';
+    $('raTips').textContent = res.tips || '';
+    $('raTips').classList.toggle('hidden', !res.tips);
+    $('raEmpty').classList.add('hidden');
+    $('raResult').classList.remove('hidden');
+    document.querySelector('#view-reply-assistant .ra-copy').classList.remove('hidden');
+    $('raResult').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } catch (e) {
+    if (e.message !== '__billing_handled__') toast(`ร่างคำตอบไม่สำเร็จ: ${e.message}`, 'error');
+  }
+  btn.disabled = false;
+  btn.innerHTML = `<i data-lucide="sparkles"></i>${$('raResult').classList.contains('hidden') ? 'ร่างคำตอบ' : 'ร่างใหม่'}`;
+  initIcons();
+}
+
+function copyText(text) {
+  navigator.clipboard.writeText(text).then(() => toast('คัดลอกแล้ว', 'success'), () => toast('คัดลอกไม่ได้ เลือกข้อความแล้วคัดลอกเอง', 'error'));
+}
+
+/* ── วิเคราะห์ข้อมูล: กราฟและตารางจากไฟล์ CSV ในคลังความรู้ ─── */
+
+const dv = { headers: [], rows: [], view: [], hidden: new Set(), filters: [], sort: null, asc: true, page: 1, type: 'bar', tab: 'chart', chart: null };
+const DV_OPS = { contains: 'มีคำว่า', equals: 'เท่ากับ', gt: 'มากกว่า', lt: 'น้อยกว่า' };
+const DV_PAGE = 50;
+const dvNum = v => parseFloat(String(v ?? '').replace(/,/g, ''));
+const dvOptions = now => dv.headers.map(h => `<option ${h === now ? 'selected' : ''}>${escHtml(h)}</option>`).join('');
+
+async function initViz() {
+  const select = $('dvFile'), now = select.value;
+  try {
+    const files = ((await apiFetch('/api/files')).files || []).filter(f => f.type === 'csv');
+    select.innerHTML = '<option value="">เลือกไฟล์ข้อมูล</option>' + files.map(f => `<option value="${escHtml(f.file_id)}">${escHtml(f.name)}</option>`).join('');
+    select.value = files.some(f => f.file_id === now) ? now : '';
+    $('dvNone').classList.toggle('hidden', files.length > 0);
+    select.parentElement.classList.toggle('hidden', !files.length);
+    if (!select.value && files.length === 1) select.value = files[0].file_id;
+    if (select.value !== now || !dv.rows.length) await loadDvFile();
+    else renderDv();
+  } catch (e) {
+    select.parentElement.classList.add('hidden');
+    $('dvNone').classList.remove('hidden');
+    toast(e.message, 'error');
+  }
+}
+
+async function loadDvFile() {
+  const id = $('dvFile').value;
+  Object.assign(dv, { headers: [], rows: [], hidden: new Set(), filters: [], sort: null, page: 1 });
+  $('dvSearch').value = '';
+  $('dvAi').textContent = '';
+  if (id) {
+    try {
+      const res = await apiSend(`/api/csv/${id}`);
+      dv.headers = res.headers;
+      dv.rows = res.data;
+    } catch (e) {
+      toast(`เปิดไฟล์ไม่ได้: ${e.message}`, 'error');
+    }
+  }
+  const numeric = dv.headers.filter(h => dv.rows.slice(0, 20).some(r => !isNaN(dvNum(r[h]))) && dv.rows.slice(0, 20).every(r => !r[h] || /^[-\d.,\s]+$/.test(r[h])));
+  $('dvX').innerHTML = dvOptions(dv.headers.find(h => !numeric.includes(h)));
+  $('dvY').innerHTML = dvOptions(numeric[0] || dv.headers[1]);
+  $('dvBody').classList.toggle('hidden', !dv.headers.length);
+  renderDvFilters();
+  renderDv();
+}
+
+function showDvTab(tab) {
+  dv.tab = tab;
+  document.querySelectorAll('#dvTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $('dvChartPart').classList.toggle('hidden', tab !== 'chart');
+  $('dvTablePart').classList.toggle('hidden', tab !== 'table');
+  renderDv();
+}
+
+function renderDvFilters() {
+  $('dvFilters').innerHTML = dv.filters.map((f, i) => `
+    <div class="dv-filter">
+      <select class="ui-input" aria-label="คอลัมน์" onchange="setDvFilter(${i}, 'col', this.value)">${dvOptions(f.col)}</select>
+      <select class="ui-input" aria-label="เงื่อนไข" onchange="setDvFilter(${i}, 'op', this.value)">${Object.entries(DV_OPS).map(([k, t]) => `<option value="${k}" ${k === f.op ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <input class="ui-input" aria-label="ค่าที่ต้องการ" placeholder="ค่าที่ต้องการ" value="${escHtml(f.val)}" oninput="setDvFilter(${i}, 'val', this.value)">
+      <button type="button" class="ui-icon" onclick="dv.filters.splice(${i}, 1); renderDvFilters(); renderDv()" title="ลบเงื่อนไข" aria-label="ลบเงื่อนไข"><i data-lucide="x"></i></button>
+    </div>`).join('');
+  initIcons();
+}
+
+function setDvFilter(i, key, value) {
+  dv.filters[i][key] = value;
+  dv.page = 1;
+  renderDv();
+}
+
+function addDvFilter() {
+  dv.filters.push({ col: dv.headers[0], op: 'contains', val: '' });
+  renderDvFilters();
+}
+
+function renderDv() {
+  if (!dv.headers.length) return;
+  const q = $('dvSearch').value.trim().toLowerCase(), low = v => String(v ?? '').toLowerCase();
+  const tests = {
+    contains: (a, b) => low(a).includes(low(b)),
+    equals: (a, b) => low(a) === low(b),
+    gt: (a, b) => dvNum(a) > dvNum(b),
+    lt: (a, b) => dvNum(a) < dvNum(b),
+  };
+  dv.view = dv.rows.filter(r => dv.filters.every(f => f.val === '' || tests[f.op](r[f.col], f.val)) && (!q || dv.headers.some(h => low(r[h]).includes(q))));
+  if (dv.sort) {
+    dv.view.sort((a, b) => {
+      const x = a[dv.sort], y = b[dv.sort], n = dvNum(x) - dvNum(y);
+      return (isNaN(n) ? String(x ?? '').localeCompare(String(y ?? ''), 'th') : n) * (dv.asc ? 1 : -1);
+    });
+  }
+  const all = dv.rows.length.toLocaleString(), found = dv.view.length.toLocaleString();
+  $('dvCount').textContent = found === all ? `${all} แถว` : `พบ ${found} จาก ${all} แถว`;
+  if (dv.tab === 'chart') renderDvChart();
+  else renderDvTable();
+}
+
+function renderDvTable() {
+  const cols = dv.headers.filter(h => !dv.hidden.has(h)), pages = Math.max(1, Math.ceil(dv.view.length / DV_PAGE));
+  dv.page = Math.min(Math.max(dv.page, 1), pages);
+  $('dvColumns').innerHTML = dv.headers.map((h, i) => `<label class="ui-check"><input type="checkbox" ${dv.hidden.has(h) ? '' : 'checked'} onchange="dv.hidden[this.checked ? 'delete' : 'add'](dv.headers[${i}]); renderDvTable()">${escHtml(h)}</label>`).join('');
+  const num = new Set(cols.filter(h => dv.rows.some(r => r[h]) && dv.rows.every(r => /^-?[\d,]*\.?\d*$/.test(String(r[h] ?? '').trim()))));
+  $('dvTable').innerHTML = `
+    <thead><tr>${cols.map(h => `<th class="${num.has(h) ? 'n' : ''}" aria-sort="${dv.sort === h ? (dv.asc ? 'ascending' : 'descending') : 'none'}"><button type="button" class="ui-link" onclick="sortDv(${dv.headers.indexOf(h)})" title="เรียงตาม ${escHtml(h)}">${escHtml(h)}${dv.sort === h ? (dv.asc ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead>
+    <tbody>${dv.view.slice((dv.page - 1) * DV_PAGE, dv.page * DV_PAGE).map(r => `<tr>${cols.map(h => `<td class="${num.has(h) ? 'n' : ''}">${escHtml(String(r[h] ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  $('dvPage').parentElement.classList.toggle('one', pages === 1);
+  $('dvPage').textContent = `หน้า ${dv.page} จาก ${pages}`;
+  $('dvPrev').disabled = dv.page === 1;
+  $('dvNext').disabled = dv.page === pages;
+}
+
+function sortDv(i) {
+  const h = dv.headers[i];
+  dv.asc = dv.sort === h ? !dv.asc : true;
+  dv.sort = h;
+  renderDv();
+}
+
+function exportDv() {
+  const cols = dv.headers.filter(h => !dv.hidden.has(h)), cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  saveBlob(new Blob(['﻿' + [cols, ...dv.view.map(r => cols.map(h => r[h]))].map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'data.csv');
+}
+
+function saveBlob(blob, name) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// จำนวนแท่งมากเกินจะอ่านออก: วงกลมรวมส่วนเล็กเป็น "อื่นๆ" แท่งและเส้นเฉลี่ยเป็นช่วง
+function dvPoints(points) {
+  if (dv.type === 'pie' && points.length > 7) {
+    points.sort((a, b) => b[1] - a[1]);
+    points = [...points.slice(0, 6), [`อื่นๆ (${points.length - 6} รายการ)`, points.slice(6).reduce((s, p) => s + p[1], 0)]];
+  } else if (points.length > 50) {
+    const size = Math.ceil(points.length / 50), out = [];
+    for (let i = 0; i < points.length; i += size) {
+      const part = points.slice(i, i + size);
+      out.push([part.length > 1 ? `${part[0][0]} ถึง ${part.at(-1)[0]}` : part[0][0], part.reduce((s, p) => s + p[1], 0) / part.length]);
+    }
+    points = out;
+  }
+  return points;
+}
+
+function renderDvChart() {
+  // รวมยอดของหัวข้อที่ซ้ำกัน
+  const x = $('dvX').value, y = $('dvY').value, sums = new Map();
+  dv.view.forEach(r => { const k = String(r[x] ?? ''), v = dvNum(r[y]); if (!isNaN(v)) sums.set(k, (sums.get(k) || 0) + v); });
+  const all = [...sums.values()];
+  const fmt = v => v.toLocaleString('th-TH', { maximumFractionDigits: 2 });
+  const sum = all.reduce((a, b) => a + b, 0);
+  $('dvNums').innerHTML = [['รวม', sum], ['เฉลี่ย', sum / all.length], ['มากที่สุด', all.reduce((a, b) => Math.max(a, b), -Infinity)], ['น้อยที่สุด', all.reduce((a, b) => Math.min(a, b), Infinity)]]
+    .map(([t, v]) => `<div><small>${t}</small><b>${all.length ? fmt(v) : '-'}</b></div>`).join('');
+  dv.chart?.destroy();
+  dv.chart = null;
+  $('dvCanvas').parentElement.classList.toggle('hidden', !all.length);
+  $('dvNoNumbers').classList.toggle('hidden', all.length > 0);
+  if (!all.length || typeof Chart === 'undefined') return;
+  const css = getComputedStyle($('view-viz')), ink = n => css.getPropertyValue(n).trim();
+  const dark = document.documentElement.classList.contains('dark'), pie = dv.type === 'pie', points = dvPoints([...sums]);
+  const blue = dark ? '#338ced' : '#257de0';
+  const slices = dark ? ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#6c7585'] : ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#868f9f'];
+  const font = { family: getComputedStyle(document.body).fontFamily, size: 13 };
+  dv.chart = new Chart($('dvCanvas'), {
+    type: dv.type,
+    data: {
+      labels: points.map(p => p[0]),
+      datasets: [{
+        label: y, data: points.map(p => p[1]),
+        backgroundColor: pie ? slices : blue, borderColor: pie ? ink('--card') : blue,
+        borderWidth: pie || dv.type === 'line' ? 2 : 0, borderRadius: pie ? 0 : 4, maxBarThickness: 48, pointRadius: points.length > 30 ? 0 : 4, pointHitRadius: 16,
+      }],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: pie ? {} : { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: pie, position: innerWidth < 640 ? 'bottom' : 'right', labels: { color: ink('--text'), font, boxWidth: 12 } },
+        tooltip: { titleFont: font, bodyFont: font, callbacks: { label: c => ` ${y}: ${fmt(c.raw)}` } },
+      },
+      scales: pie ? {} : {
+        x: { grid: { display: false }, ticks: { color: ink('--muted'), font, maxRotation: 40, autoSkip: true, maxTicksLimit: innerWidth < 640 ? 5 : 14, callback(v) { const t = this.getLabelForValue(v); return t.length > 18 ? `${t.slice(0, 17)}…` : t; } } },
+        y: { beginAtZero: true, border: { display: false }, grid: { color: ink('--line') }, ticks: { color: ink('--muted'), font, callback: fmt } },
+      },
+    },
+  });
+}
+
+function setDvType(type) {
+  dv.type = type;
+  document.querySelectorAll('#dvTypes button').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+  renderDvChart();
+}
+
+function saveDvChart() {
+  const c = $('dvCanvas'), out = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }), g = out.getContext('2d');
+  g.fillStyle = getComputedStyle($('view-viz')).getPropertyValue('--card');
+  g.fillRect(0, 0, out.width, out.height);
+  g.drawImage(c, 0, 0);
+  out.toBlob(b => saveBlob(b, 'chart.png'));
+}
+
+async function explainDv(btn) {
+  btn.disabled = true;
+  try {
+    await streamAi(`สรุปประเด็นสำคัญ 3 ถึง 5 ข้อจากข้อมูลนี้เป็นภาษาไทยที่อ่านง่าย\n${dv.view.slice(0, 30).map(r => JSON.stringify(r)).join('\n')}`, $('dvAi'));
+  } catch (e) {
+    $('dvAi').textContent = e.message;
+  }
+  btn.disabled = false;
+}
+
+new MutationObserver(() => { if (dv.chart && state.currentView === 'viz') renderDvChart(); }).observe(document.documentElement, { attributeFilter: ['class'] });

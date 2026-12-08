@@ -1,0 +1,200 @@
+/* ============================================================
+   หน้าจัดการองค์กร (#view-org): เมนูข้างพร้อมไอคอน และรายชื่อสมาชิก
+   ============================================================ */
+
+/* เมนูข้าง: หัวกลุ่มเป็นตัวเล็กสีจาง แต่ละเมนูมีไอคอน */
+.side-cols > nav > button > svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.ui.ui .side-cols > nav > button.active > svg { color: var(--ink); }
+@media (min-width: 1000px) {
+  .side-cols > nav { gap: 1px !important; }
+  .ui .side-cols > nav > small { --fs: 0.8125rem; padding: 10px 12px 2px; color: var(--muted); font-weight: 600; }
+  .ui .side-cols > nav > small:first-child { padding-top: 0; }
+  .side-cols > nav > button { display: flex; align-items: center; gap: 10px; min-height: 33px; padding: 0 12px; }
+}
+@media (max-width: 999.98px) { .side-cols > nav > button > svg { display: none; } }
+
+/* สมาชิก: หัวการ์ดมีจำนวนคนและที่นั่งที่ใช้ */
+.ui .om-count { margin-left: 8px; color: var(--muted); font-weight: 400; }
+.om-seats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); }
+.om-seats.hidden { display: none; }
+.ui .om-seats > span:first-child { --fs: 0.875rem; }
+.om-seats b { color: var(--text); font-family: var(--num); font-weight: 600; }
+.om-meter { width: 120px; height: 6px; overflow: hidden; border-radius: 999px; background: var(--fill); }
+.om-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--pic); }
+.om-seats.full .om-meter > i { background: var(--warn); }
+.om-seats.full b { color: var(--warn); }
+
+/* แถวสมาชิก */
+.om-who { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.om-who > span:last-child { min-width: 0; }
+.om-who b, .om-who small, .om-job > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.om-who b { font-weight: 500; }
+.om-who:hover b { text-decoration: underline; }
+.ui .om-who em { --fs: 0.8125rem; display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 999px; background: var(--fill); color: var(--muted); font-style: normal; font-weight: 500; vertical-align: 1px; }
+.ui :is(.om-who, .om-job) small, .ui .om-date { color: var(--muted); }
+.om-job b { font-weight: 400; }
+.ui .om-role { --fs: 0.8125rem; display: inline-flex; flex: none; align-items: center; justify-self: start; gap: 6px; padding: 2px 10px; border-radius: 999px; background: var(--fill); color: var(--muted); font-weight: 500; white-space: nowrap; }
+.om-role > svg { width: 14px; height: 14px; }
+.om-role.own { background: var(--band); color: var(--ink); }
+.om-role.adm { box-shadow: inset 0 0 0 1px var(--line); background: none; color: var(--text); }
+.om-role.bad { background: var(--error-bg); color: var(--error-text); }
+.om-cols { display: none; }
+
+/* จอกว้าง: เป็นคอลัมน์ มีหัวคอลัมน์ */
+@media (min-width: 1100px) {
+  .om-cols, .ui-row.om-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) 110px 120px 40px; gap: 16px; align-items: center; }
+  .ui .om-cols { --fs: 0.8125rem; margin-top: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 500; }
+}
+@media (max-width: 1099.98px) { .om-job, .om-date { display: none !important; } }
+
+/* มีแค่คนเดียว: วงกลมเส้นประแทนเพื่อนร่วมทีมที่ยังไม่มา */
+.om-alone { display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 16px 20px; border: 1px dashed var(--line); border-radius: 12px; }
+.om-alone b { display: block; font-weight: 500; }
+.ui .om-alone small { display: block; color: var(--muted); }
+.om-ghosts { display: flex; flex: none; padding-left: 10px; }
+.om-ghosts > i { width: 36px; height: 36px; margin-left: -10px; border: 2px dashed var(--field-line); border-radius: 50%; background: var(--card); }
+.om-ghosts > i:nth-child(2) { opacity: .7; }
+.om-ghosts > i:nth-child(3) { opacity: .45; }
+
+@media (max-width: 639.98px) {
+  .om-card > header > h2 { white-space: nowrap; }
+  .om-seats { flex-basis: 100%; }
+  .om-meter { flex: 1; }
+}
+
+/* ── ส่วนที่ใช้ร่วมกันใน 15 หน้า ───────────────────────────── */
+/* ป้ายสถานะเป็นเม็ดยามีพื้น อ่านง่ายกว่าตัวหนังสือสีเปล่า */
+#view-org .ui-tag { --fs: 0.8125rem; display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; background: var(--fill); color: var(--muted); font-style: normal; }
+#view-org .ui-tag.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+#view-org .ui-tag.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+#view-org .ui-tag.bad { background: var(--error-bg); color: var(--error-text); }
+#view-org .ui-tag.now { background: var(--active); color: var(--link); }
+#view-org .ui-card > header small { display: block; color: var(--muted); }
+#view-org .ui-nums .ok { color: var(--ok); }
+#view-org .ui-nums .warn { color: var(--warn); }
+/* ช่องไอคอนหน้ารายการ */
+.om-ic { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--fill); color: var(--muted); }
+.om-ic > svg { width: 20px; height: 20px; }
+.om-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.ui .om-chips em { --fs: 0.8125rem; display: inline-flex; align-items: center; gap: 6px; padding: 1px 10px; border-radius: 999px; background: var(--fill); color: var(--text); font-style: normal; }
+.ui .om-chips em.all { color: var(--muted); }
+.om-chips em > b { color: var(--muted); font-family: var(--num); font-weight: 500; }
+.om-stack { display: flex; flex: none; padding-left: 8px; }
+.om-stack > .ui-avatar { width: 30px; height: 30px; margin-left: -8px; box-shadow: 0 0 0 2px var(--card); font-size: 13px; }
+.om-stack > i { display: grid; place-items: center; width: 30px; height: 30px; margin-left: -8px; border-radius: 50%; background: var(--fill); box-shadow: 0 0 0 2px var(--card); color: var(--muted); font-size: 13px; font-style: normal; font-weight: 500; }
+.om-empty { display: grid; gap: 10px; padding: 12px 0 4px; color: var(--muted); }
+.om-chips.add > button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px 0 10px; border: 1px dashed var(--field-line); border-radius: 999px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.om-chips.add > button:hover { border-style: solid; background: var(--fill); }
+.om-chips.add svg { width: 16px; height: 16px; color: var(--muted); }
+
+/* แผนก */
+.om-tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: color-mix(in srgb, var(--c) 16%, var(--card)); color: var(--c); font-weight: 600; }
+.dark .om-tile { background: color-mix(in srgb, var(--c) 28%, var(--card)); color: color-mix(in srgb, var(--c) 45%, #fff); }
+.ui .om-n { flex: none; min-width: 44px; color: var(--muted); text-align: right; }
+
+/* ผังองค์กร: จำนวนลูกทีม */
+.ui .om-team { --fs: 0.8125rem; display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; background: var(--fill); color: var(--muted); }
+.om-team > svg { width: 14px; height: 14px; }
+
+/* การลา */
+.ui .om-wait { --fs: 0.8125rem; margin-left: 10px; padding: 2px 10px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-weight: 500; vertical-align: 2px; }
+.om-wait:empty { display: none; }
+.om-cbx { flex: none; width: 18px; }
+.om-leave > .grow > * { display: block; }
+.ui .om-type { --fs: 0.8125rem; margin-left: 8px; padding: 0 8px; border-radius: 6px; background: var(--fill); color: var(--muted); font-style: normal; font-weight: 500; }
+
+/* คำขอเบิกเงิน */
+.ui .om-money { flex: none; font-family: var(--num); font-weight: 600; }
+
+/* ข้อมูลบริษัท: ฟอร์มซ้าย ตัวอย่างหัวเอกสารขวา */
+.ui-card.om-biz { display: grid; gap: 24px 32px; }
+.om-sec { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 16px 0 0; border: 0; border-top: 1px solid var(--line); }
+.ui .om-sec > legend { --fs: 0.875rem; float: left; width: 100%; margin-bottom: 4px; padding: 0; color: var(--muted); font-weight: 600; }
+.om-pics > .ui-row:first-of-type { border-top: 0; }
+.om-paper { display: none; margin: 0; }
+@media (min-width: 1280px) {
+  .ui-card.om-biz { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+  .om-paper { position: sticky; top: 0; display: grid; gap: 8px; }
+}
+.ui .om-paper > figcaption { --fs: 0.8125rem; color: var(--muted); font-weight: 500; }
+/* กระดาษจำลองเป็นสีขาวทั้งสองธีม เหมือนเอกสารจริง */
+.om-sheet { display: grid; gap: 8px; padding: 22px 20px 20px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #1b1f27; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
+.om-sheet-head { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 2px solid #1b1f27; }
+.om-logo { display: grid; flex: none; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: 8px; background: #eef2f7; color: #475467; font-weight: 600; }
+.om-logo img { width: 100%; height: 100%; object-fit: contain; }
+.om-sheet-head > span:last-child { min-width: 0; }
+.om-sheet-head b { display: block; font-weight: 600; line-height: 1.35; }
+.ui .om-sheet small, .ui .om-sheet p { --fs: 0.8125rem; display: block; color: #586071; overflow-wrap: anywhere; }
+.ui .om-sheet .ph { color: #a0a7b4; }
+.om-lines { display: grid; gap: 7px; margin: 10px 0 6px; }
+.om-lines > i { height: 7px; border-radius: 4px; background: #eef0f4; }
+.om-lines > i:nth-child(2) { width: 85%; }
+.om-lines > i:nth-child(4) { width: 60%; }
+.om-sign { display: grid; justify-items: end; gap: 2px; margin-top: 8px; }
+.om-sign > span { display: block; width: 120px; height: 40px; border-bottom: 1px solid #c4c9d2; }
+.om-sign img { width: 100%; height: 100%; object-fit: contain; }
+
+/* ประกาศ */
+.om-ann > .om-ic { background: var(--active); color: var(--link); }
+.om-ann > .om-ic.important { background: var(--error-bg); color: var(--error-text); }
+.om-ann b > .ui-tag { margin-left: 8px; vertical-align: 1px; }
+.om-ann > .grow > * { display: block; }
+
+/* หมวดรายจ่ายและกฎ */
+.om-rule { display: flex; align-items: center; gap: 10px; }
+.om-rule > svg { flex: none; width: 16px; height: 16px; color: var(--muted); }
+.ui .om-key { flex: none; padding: 2px 10px; border-radius: 6px; background: var(--fill); color: var(--text); font-family: var(--num); font-weight: 500; }
+.om-rule.demo { color: var(--text); }
+
+/* สิทธิ์เอกสาร */
+.om-folder > .om-ic { background: var(--active); color: var(--link); }
+.om-folder > .om-ic.lock { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+
+/* การเชื่อมต่อ */
+.om-connect .ln-logo, .om-logo-tile { width: 44px; height: 44px; border-radius: 11px; }
+.om-logo-tile { display: grid; flex: none; place-items: center; border: 1px solid var(--line); background: #fff; }
+.om-logo-tile.g svg { width: 26px; height: 26px; }
+.om-logo-tile.p { border: 0; background: #1d4ed8; color: #fff; font-size: 20px; font-weight: 700; }
+.ui .om-state { --fs: 0.8125rem; display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 1px 10px; border-radius: 999px; background: var(--fill); color: var(--muted); font-style: normal; font-weight: 500; vertical-align: 1px; }
+.om-state:empty { display: none; }
+.om-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ui .om-state.on { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+
+/* การใช้ AI */
+.ui .om-h3 { --fs: 0.875rem; margin-top: 16px; color: var(--muted); font-weight: 600; }
+.om-use > .grow { display: grid; gap: 6px; }
+.om-use-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ui .om-use-top > span { color: var(--muted); }
+.om-use-top > span > b { color: var(--text); font-family: var(--num); }
+.om-use .ui-meter { margin: 0; }
+.om-use .ui-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.om-top { display: grid; gap: 2px; }
+.ui .om-top > small { color: var(--muted); }
+.ui .om-thumbs { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.om-thumbs > svg { width: 14px; height: 14px; }
+.om-thumbs > svg + svg, .om-thumbs > svg:nth-of-type(2) { margin-left: 8px; }
+
+/* นโยบาย: ได้เป็นเครื่องหมายถูก ไม่ได้เป็นขีด */
+.om-yes { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.om-yes > svg { width: 14px; height: 14px; stroke-width: 3; }
+.om-no { display: inline-block; width: 24px; color: var(--muted); text-align: center; }
+.om-who-td { display: flex; align-items: center; gap: 10px; }
+.om-who-td > .ui-avatar { width: 32px; height: 32px; font-size: 13px; }
+.om-who-td small { display: block; color: var(--muted); }
+.om-toggles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ui .om-toggles > label.ui-check { min-height: 40px; margin: 0; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: 999px; }
+.om-toggles > label:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ui .om-use .om-use-top { display: flex; }
+#auditResult td, #orgSecMembers td { vertical-align: middle; }
+@media (max-width: 639.98px) { .om-leave > .side { display: flex; align-items: center; gap: 8px; } }
+
+/* รายการว่าง: ช่องไอคอนของหมวด หัวข้อ และคำอธิบายสั้น */
+#view-org .ui-empty.deco { display: grid; justify-items: center; gap: 4px; padding: 28px 16px 24px; color: var(--text); font-weight: 500; text-align: center; }
+#view-org .ui-empty.deco::before { display: none; }
+.om-empty-ic { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 8px; border-radius: 16px; background: var(--band); color: var(--ink); }
+.om-empty-ic > svg { width: 24px; height: 24px; }
+#view-org .ui-empty small { display: block; max-width: 420px; color: var(--muted); font-weight: 400; }
+/* คำแนะนำใต้รายการที่ยังมีน้อย */
+.om-hint { margin-top: 16px; }
+.om-hint > .om-ic { background: var(--band); color: var(--ink); }
+#orgDepartmentsGrid > .om-hint { grid-column: 1 / -1; }

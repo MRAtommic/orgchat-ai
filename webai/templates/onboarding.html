@@ -1,0 +1,96 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import error, face %}
+{# เปิดเมื่อยังไม่มีองค์กร หรือเมื่อกลับมาจากหน้าชำระเงิน (ดู onboarding_page ใน routes/auth.py) #}
+{% set waiting = has_org and active_plan == 'free' and not prompt_login %}
+{% block title %}เริ่มใช้งาน{% endblock %}
+
+{% block page %}
+<div class="px-card">
+  {% if prompt_login %}
+  {{ face('ok') }}
+  <h1>ชำระเงินแล้ว</h1>
+  <p class="px-muted">เข้าสู่ระบบอีกครั้งเพื่อใช้แพ็กเกจใหม่</p>
+  <a class="px-btn px-main" href="/">เข้าสู่ระบบ</a>
+
+  {% elif not has_org %}
+  <h1>สร้างองค์กรของคุณ</h1>
+  <p class="px-muted">ถ้าบริษัทใช้ OrgChat อยู่แล้ว ให้ขอลิงก์เชิญจากผู้ดูแล</p>
+  <form id="orgForm" novalidate>
+    <div class="px-field">
+      <label for="org_name">ชื่อร้านหรือบริษัท</label>
+      <input id="org_name" class="px-input" autocomplete="organization" maxlength="80" autofocus>
+    </div>
+    {{ error() }}
+    <button class="px-btn px-main">สร้างองค์กร</button>
+  </form>
+
+  {% elif waiting %}
+  <div id="waiting">
+    {{ face('busy') }}
+    <h1>กำลังยืนยันการชำระเงิน</h1>
+    <p class="px-muted">{{ 'ธนาคารใช้เวลา 1 ถึง 15 นาที เปิดหน้านี้ค้างไว้ได้เลย' if is_promptpay else 'ใช้เวลาไม่ถึงนาที' }}</p>
+    <div class="px-wait"><i></i></div>
+  </div>
+  <div id="late" hidden>
+    {{ face('busy') }}
+    <h1>ยังไม่ได้รับการยืนยัน</h1>
+    <p class="px-muted">ถ้าจ่ายแล้ว แพ็กเกจจะเปลี่ยนเองเมื่อธนาคารยืนยัน ไม่ต้องจ่ายซ้ำ</p>
+    <button type="button" class="px-btn px-main" onclick="location.reload()">ตรวจสอบอีกครั้ง</button>
+    <a class="px-btn" href="/billing">ดูแพ็กเกจของฉัน</a>
+  </div>
+
+  {% else %}
+  {{ face('ok') }}
+  <h1>เริ่มใช้แพ็กเกจ {{ plan_name }} ได้แล้ว</h1>
+  <p class="px-muted">ขอบคุณที่ใช้ OrgChat</p>
+  <a class="px-btn px-main" href="/">เปิด OrgChat</a>
+  {% if not has_line_group %}
+  <div class="px-line">
+    <h2>ใช้ผ่านกลุ่ม LINE</h2>
+    {% if line_bot_id %}
+    <img class="px-qr" src="https://qr-official.line.me/sid/L/{{ line_bot_id.lstrip('@') }}.png" alt="QR Code เพิ่มเพื่อน {{ line_bot_id }}">
+    {% endif %}
+    <ol class="px-steps">
+      <li>{% if line_bot_id %}<a href="https://line.me/R/ti/p/{{ line_bot_id }}" target="_blank" rel="noopener">เพิ่มเพื่อน {{ line_bot_id }}</a>{% else %}เพิ่มเพื่อน LINE ของ OrgChat{% endif %} แล้วเชิญเข้ากลุ่ม</li>
+      <li>พิมพ์ <code>/groupid</code> ในกลุ่ม</li>
+      <li>นำรหัสที่ได้ไปใส่ในหน้า LINE</li>
+    </ol>
+    <a class="px-btn" href="/?view=line-groups">เปิดหน้า LINE</a>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% if not has_org or waiting %}<p class="px-after"><a href="/">ไปหน้าหลัก</a></p>{% endif %}
+{% endblock %}
+
+{% block script %}
+<script>
+  // เพิ่งเข้าสู่ระบบจากลิงก์เชิญ
+  const invite = sessionStorage.getItem('joinInvite');
+  if (invite) { sessionStorage.removeItem('joinInvite'); location.replace(invite); }
+
+  onSubmit('orgForm', 'กำลังสร้าง...', async () => {
+    if (!val('org_name')) fail('ใส่ชื่อร้านหรือบริษัท', 'org_name');
+    await post('/api/org/create-for-user', { org_name: val('org_name') });
+    location.href = '/';
+    return true;
+  });
+
+  {% if waiting %}
+  // บัตรยืนยันในไม่กี่วินาที ส่วน PromptPay รอธนาคารได้ถึง 15 นาที
+  const [every, times] = {{ '[10000, 90]' if is_promptpay else '[3000, 10]' }};
+  const sid = new URLSearchParams(location.search).get('sid') || '';
+  let checks = 0;
+  const timer = setInterval(async () => {
+    if (++checks > times) {
+      clearInterval(timer);
+      $('waiting').hidden = true;
+      $('late').hidden = false;
+      return;
+    }
+    const d = await fetch(`/api/billing/status?sid=${encodeURIComponent(sid)}`).then(r => r.json()).catch(() => ({}));
+    if (d.is_paid) location.reload();
+  }, every);
+  {% endif %}
+</script>
+{% endblock %}

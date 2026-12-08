@@ -1,0 +1,333 @@
+// หน้าจัดการองค์กร (view-org): บริษัท การเชื่อมต่อ ความปลอดภัย (ส่วนของคนอยู่ใน org.js)
+
+/* ── คำขอเบิกเงิน และสิทธิ์เอกสาร ─────────────────────────── */
+
+const orgBaht = n => `฿${Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 })}`;
+async function loadOrgApprovals() {
+  const status = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
+  await ensureOrgMembers();
+  return fillBox(orgPane('approvals'), '/api/org/approvals', ({ requests = [] }) => {
+    const wait = requests.filter(r => r.status === 'pending');
+    return inCard(`
+    <header><div><h2>คำขอเบิกเงิน</h2><small>พนักงานขอเบิกได้โดยพิมพ์ใน LINE เช่น เบิก 500 ค่าเดินทาง</small></div></header>
+    ${requests.length ? numbers([['รออนุมัติ', `${wait.length} คำขอ`], ['ยอดที่รออนุมัติ', orgBaht(wait.reduce((t, r) => t + Number(r.amount || 0), 0))], ['อนุมัติแล้ว', `${requests.filter(r => r.status === 'approved').length} คำขอ`]]) : ''}
+    <div class="ui-list">${requests.map(r => `
+      <div class="ui-row wrap om-req">
+        ${personAvatar(orgPerson(r.requester))}
+        <span class="grow"><b>${escHtml(r.title)}</b><small>${escHtml([orgName(r.requester), r.created_at && shortTime(r.created_at), r.approver && `พิจารณาโดย ${orgName(r.approver)}`, r.sheet_logged && 'ลงชีตแล้ว'].filter(Boolean).join(' · '))}</small></span>
+        <b class="om-money">${orgBaht(r.amount)}</b>
+        ${r.status === 'pending' ? `<button type="button" class="ui-btn danger" onclick="decideApproval(${Number(r.id)}, 'reject')">ไม่อนุมัติ</button><button type="button" class="ui-btn" onclick="decideApproval(${Number(r.id)}, 'approve')">อนุมัติ</button>`
+    : `<span class="ui-tag ${(status[r.status] || [''])[0]}">${escHtml((status[r.status] || ['', r.status])[1])}</span>`}
+      </div>`).join('') || '<p class="ui-empty">ยังไม่มีคำขอเบิก<small>คำขอใหม่จะมารอให้อนุมัติที่นี่</small></p>'}</div>`);
+  });
+}
+async function decideApproval(id, decision) {
+  if (await doAction(`/api/org/approvals/${id}/decide`, 'POST', { decision }, 'บันทึกแล้ว')) loadOrgApprovals();
+}
+
+let _accessDepts = [], _accessCats = [];
+function loadOrgAccess() {
+  return fillBox(orgPane('access'), '/api/org/access/categories', ({ departments = [], categories = [] }) => {
+    [_accessDepts, _accessCats] = [departments, categories];
+    return inCard(`
+      <header><h2>สิทธิ์เอกสาร</h2></header>
+      <p class="ui-muted">เลือกว่าแผนกไหนถาม AI จากเอกสารแต่ละหมวดได้ ผู้ดูแลเห็นทุกหมวด</p>
+      <div class="ui-list">${categories.map(c => `
+        <button type="button" class="ui-row om-folder" onclick="openAccessModal(${Number(c.id)})"><span class="om-ic${c.departments.length ? ' lock' : ''}"><i data-lucide="${c.departments.length ? 'folder-lock' : 'folder-open'}"></i></span><span class="grow"><b>${escHtml(c.name)}</b><span class="om-chips">${c.departments.length ? c.departments.map(d => `<em>${escHtml(d)}</em>`).join('') : '<em class="all">ทุกแผนก</em>'}</span></span><i data-lucide="chevron-right"></i></button>`).join('')
+        || '<p class="ui-empty">ยังไม่มีหมวดในคลังความรู้<small>สร้างหมวดในคลังความรู้ก่อน แล้วกลับมาเลือกว่าแผนกไหนใช้ได้</small></p>'}</div>`);
+  });
+}
+function openAccessModal(id) {
+  const c = _accessCats.find(x => x.id === id);
+  if (!_accessDepts.length) { toast('เพิ่มแผนกก่อน', 'warning'); switchOrgTab('departments'); return; }
+  openFormModal(c.name, `<p>ไม่เลือกเลย คือทุกแผนกใช้ได้</p><div>${_accessDepts.map(d =>
+    `<label class="ui-check"><input type="checkbox" name="d" value="${escHtml(d)}"${c.departments.some(x => x.toLowerCase() === d.toLowerCase()) ? ' checked' : ''}>${escHtml(d)}</label>`).join('')}</div>`,
+  async f => {
+    await apiSend(`/api/org/access/categories/${id}/departments`, 'POST', { departments: new FormData(f).getAll('d') });
+    toast('บันทึกแล้ว', 'success');
+    loadOrgAccess();
+  });
+}
+
+/* ── ข้อมูลบริษัท ─────────────────────────────────────────── */
+
+async function loadOrgBusinessProfile() {
+  try {
+    const { profile } = await apiSend('/api/org/profile', 'GET');
+    if (!profile) return;
+    [...$('orgBusinessForm').elements].forEach(el => { if (el.name && !el.name.endsWith('_url') && profile[el.name]) el.value = profile[el.name]; });
+    setBizImage('logo_url', profile.logo_url);
+    setBizImage('signature_url', profile.signature_url);
+  } catch (e) { toast(`เปิดข้อมูลบริษัทไม่ได้: ${e.message}`, 'error'); }
+  drawBizPreview();
+}
+// ตัวอย่างหัวเอกสาร: เปลี่ยนตามที่พิมพ์ ช่องที่ยังว่างแสดงคำบอกเป็นสีจาง
+function drawBizPreview() {
+  const f = $('orgBusinessForm').elements, v = k => (f[k]?.value || '').trim();
+  const put = (id, text, hint) => { $(id).textContent = text || hint; $(id).classList.toggle('ph', !text); };
+  put('bizPrevName', v('business_name_th'), 'ชื่อบริษัท');
+  put('bizPrevEn', v('business_name_en'), '');
+  put('bizPrevAddr', [v('address_line1'), v('address_line2'), v('district'), v('province'), v('zipcode')].filter(Boolean).join(' '), 'ที่อยู่บริษัท');
+  const branch = { สำนักงานใหญ่: ' (สำนักงานใหญ่)', สาขา: ' (สาขา)' }[v('branch_type')] || '';
+  put('bizPrevTax', [v('tax_id') && `เลขผู้เสียภาษี ${v('tax_id')}${branch}`, v('phone') && `โทร ${v('phone')}`].filter(Boolean).join(' · '), 'เลขผู้เสียภาษี · เบอร์โทร');
+  const img = (id, url, alt) => { $(id).innerHTML = url ? `<img src="${_safeUrl(url)}" alt="${alt}">` : ''; };
+  img('bizPrevLogo', v('logo_url'), 'โลโก้');
+  if (!v('logo_url')) $('bizPrevLogo').textContent = (v('business_name_th').replace(/^(บริษัท|ห้างหุ้นส่วน(จำกัด)?|ร้าน)\s*/, '') || '?')[0];
+  img('bizPrevSign', v('signature_url'), 'ลายเซ็น');
+}
+function setBizImage(name, url) {
+  const input = $('orgBusinessForm').elements[name], img = input.previousElementSibling;
+  input.value = url || '';
+  if (url) img.src = _safeUrl(url);
+  img.classList.toggle('hidden', !url);
+  input.nextElementSibling.classList.toggle('hidden', !url);
+  drawBizPreview();
+}
+async function uploadBizImage(input, name, url) {
+  if (!input.files[0]) return;
+  const body = new FormData();
+  body.append('file', input.files[0]);
+  body.append('remove_bg', 'true');
+  input.value = '';
+  try {
+    const data = await (await fetch(url, { method: 'POST', body })).json();
+    if (!data.ok) throw new Error(data.error);
+    setBizImage(name, data.url);
+  } catch (e) { toast(e.message || 'อัปโหลดไม่สำเร็จ', 'error'); }
+}
+async function saveOrgBusinessProfile(e) {
+  e.preventDefault();
+  await doAction('/api/org/profile', 'POST', Object.fromEntries(new FormData(e.target)), 'บันทึกแล้ว');
+}
+
+/* ── ประกาศ ───────────────────────────────────────────────── */
+
+const ANN_PRIORITY = { important: 'สำคัญ', update: 'อัปเดต' };
+async function loadOrgAnnouncements() {
+  await loadTeamUsers().catch(() => {});
+  return fillBox($('orgAnnouncementList'), '/api/org/announcements', ({ announcements = [] }) => announcements.map(a => `
+    <div class="ui-row om-ann">
+      <span class="om-ic ${escHtml(a.priority || '')}"><i data-lucide="${{ important: 'triangle-alert', update: 'refresh-cw' }[a.priority] || 'megaphone'}"></i></span>
+      <span class="grow"><b>${escHtml(a.title)}${ANN_PRIORITY[a.priority] ? `<em class="ui-tag ${a.priority === 'important' ? 'bad' : 'now'}">${ANN_PRIORITY[a.priority]}</em>` : ''}</b><span class="doc-text">${escHtml(a.content)}</span><small>${escHtml(userName(a.created_by))} · ${shortTime(a.created_at)}</small></span>
+      <button type="button" class="ui-icon" onclick="deleteOrgAnnouncement(${Number(a.id)})" title="ลบ" aria-label="ลบประกาศ"><i data-lucide="trash-2"></i></button>
+    </div>`).join('') || '<p class="ui-empty">ยังไม่มีประกาศ<small>ประกาศที่เพิ่มจะขึ้นหน้าแรกของทุกคน</small></p>');
+}
+function openAnnouncementModal() {
+  openFormModal('เพิ่มประกาศ', `
+    <label>หัวข้อ<input name="title" class="ui-input" required></label>
+    <label>รายละเอียด<textarea name="content" class="ui-input" required></textarea></label>
+    <label>ความสำคัญ<select name="priority" class="ui-input"><option value="normal">ทั่วไป</option><option value="important">สำคัญ</option><option value="update">อัปเดตระบบหรือวิธีทำงาน</option></select></label>`,
+  async f => {
+    await apiSend('/api/org/announcements', 'POST', Object.fromEntries(new FormData(f)));
+    toast('ประกาศแล้ว', 'success');
+    loadOrgAnnouncements();
+  }, { ok: 'ประกาศ' });
+}
+async function deleteOrgAnnouncement(id) {
+  if (!await showConfirm('ลบประกาศ', 'ทุกคนจะไม่เห็นประกาศนี้อีก', { type: 'danger', confirmText: 'ลบ' })) return;
+  if (await doAction(`/api/org/announcements/${id}`, 'DELETE', null, 'ลบประกาศแล้ว')) loadOrgAnnouncements();
+}
+
+/* ── หมวดรายจ่าย ──────────────────────────────────────────── */
+
+let _expenseCats = [];
+const delButton = (url, what) => `<button type="button" class="ui-icon" onclick="deleteCategoryItem('${url}')" title="ลบ" aria-label="ลบ${what}"><i data-lucide="trash-2"></i></button>`;
+function loadCustomCategoriesAndRules() {
+  fillBox($('customCatList'), '/api/categories', ({ categories = [] }) => {
+    _expenseCats = categories;
+    return categories.map(c => `<div class="ui-row"><span class="om-ic"><i data-lucide="tag"></i></span><span class="grow"><b>${escHtml(c.category_name)}</b><small>${c.account_code ? `รหัสบัญชี ${escHtml(c.account_code)}` : 'ไม่มีรหัสบัญชี'}</small></span>${delButton(`/api/categories/${Number(c.id)}`, 'หมวด')}</div>`).join('')
+      || `<div class="om-empty"><p>ยังไม่มีหมวดของบริษัท เลือกหมวดที่ใช้บ่อยเพิ่มได้เลย</p><div class="om-chips add">${CAT_IDEAS.map(n => `<button type="button" onclick="addCategoryIdea(this, '${n}')"><i data-lucide="plus"></i>${n}</button>`).join('')}</div></div>`;
+  });
+  fillBox($('aiRuleList'), '/api/category-rules', ({ rules = [] }) =>
+    rules.map(r => `<div class="ui-row om-rule"><span class="om-key">${escHtml(r.keyword)}</span><i data-lucide="arrow-right"></i><span class="grow"><b>${escHtml(r.category_name)}</b></span>${delButton(`/api/category-rules/${Number(r.id)}`, 'กฎ')}</div>`).join('')
+      || '<div class="om-empty"><p>ยังไม่มีกฎ ตัวอย่าง: เจอคำว่า</p><div class="om-rule demo"><span class="om-key">PTT</span><i data-lucide="arrow-right"></i><b>ค่าน้ำมัน</b></div></div>');
+}
+const CAT_IDEAS = ['ค่าเดินทาง', 'ค่าน้ำมัน', 'ค่าอาหารและรับรอง', 'ค่าวัสดุสำนักงาน', 'ค่าโทรศัพท์และอินเทอร์เน็ต', 'ค่าไปรษณีย์และขนส่ง'];
+async function addCategoryIdea(btn, name) {
+  btn.disabled = true;
+  try {
+    await apiSend('/api/categories', 'POST', { category_name: name });
+    toast(`เพิ่มหมวด ${name} แล้ว`, 'success');
+    loadCustomCategoriesAndRules();
+  } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+}
+function openCategoryModal() {
+  openFormModal('เพิ่มหมวดรายจ่าย', `
+    <label>ชื่อหมวด<input name="category_name" class="ui-input" required placeholder="เช่น ค่าเดินทาง"></label>
+    <label>รหัสบัญชี (ถ้ามี)<input name="account_code" class="ui-input"></label>`,
+  async f => { await apiSend('/api/categories', 'POST', Object.fromEntries(new FormData(f))); loadCustomCategoriesAndRules(); });
+}
+function openCategoryRuleModal() {
+  openFormModal('เพิ่มกฎจัดหมวด', `
+    <label>ถ้าพบคำว่า<input name="keyword" class="ui-input" required placeholder="เช่น PTT"></label>
+    <label>ให้ลงหมวด<input name="category_name" class="ui-input" required list="catNames"><datalist id="catNames">${_expenseCats.map(c => `<option>${escHtml(c.category_name)}</option>`).join('')}</datalist></label>`,
+  async f => { await apiSend('/api/category-rules', 'POST', Object.fromEntries(new FormData(f))); loadCustomCategoriesAndRules(); });
+}
+async function deleteCategoryItem(url) {
+  if (!await showConfirm('ลบรายการนี้', '', { type: 'danger', confirmText: 'ลบ' })) return;
+  if (await doAction(url, 'DELETE', null, 'ลบแล้ว')) loadCustomCategoriesAndRules();
+}
+
+/* ── การเชื่อมต่อ ─────────────────────────────────────────── */
+
+async function loadOrgConnections() {
+  loadGoogleDriveStatus();
+  const peak = await apiFetch('/api/peak/settings').catch(() => ({}));
+  const peakOn = !!(peak.connect_id && peak.has_user_token);
+  $('peakSettingsStatus').textContent = peakOn ? `Connect ID ${peak.connect_id}` : 'ดึงใบแจ้งหนี้มากระทบยอด';
+  connState('peakState', peakOn);
+  const { menus = {} } = await apiFetch('/api/org/line/richmenus').catch(() => ({}));
+  const ready = Object.keys(menus).length;
+  $('richMenuStatus').textContent = ready ? 'สร้างแล้ว ผู้ใช้เห็นเมนูเมื่อทักบอทครั้งถัดไป' : 'เมนูแยกตามพนักงาน หัวหน้า และผู้ดูแล';
+  $('richMenuBtn').textContent = ready ? 'สร้างใหม่' : 'สร้างเมนู';
+  connState('richMenuState', ready, 'สร้างแล้ว', 'ยังไม่สร้าง');
+}
+const connState = (id, on, yes = 'เชื่อมแล้ว', no = 'ยังไม่เชื่อม') => { $(id).textContent = on ? yes : no; $(id).classList.toggle('on', !!on); };
+async function loadGoogleDriveStatus() {
+  const d = await apiFetch('/api/auth/google/status').catch(() => ({}));
+  const byOrg = d.effective_source === 'org';
+  $('orgGoogleStatus').textContent = d.connected ? [`เชื่อมกับ ${d.email || 'Google'}`, !byOrg && 'ใช้ได้เฉพาะคุณ', byOrg && d.org?.connected_by && `โดย ${d.org.connected_by}`].filter(Boolean).join(' · ')
+    : d.oauth2_available === false ? 'ระบบยังไม่ได้ตั้งค่า Google แจ้งผู้ดูแลระบบ' : 'เชื่อมครั้งเดียว ใช้ได้ทั้งบริษัท';
+  connState('orgGoogleState', d.connected, 'เชื่อมแล้ว', d.oauth2_available === false ? 'ยังไม่พร้อม' : 'ยังไม่เชื่อม');
+  $('orgGoogleOn').classList.toggle('hidden', !!d.connected || d.oauth2_available === false);
+  $('orgGoogleOff').classList.toggle('hidden', !d.connected);
+  [['orgGoogleSheet', d.spreadsheet_url], ['orgGoogleDrive', d.drive_folder_url]].forEach(([id, url]) => {
+    $(id).classList.toggle('hidden', !d.connected || !url);
+    if (url) $(id).href = _safeUrl(url);
+  });
+}
+async function disconnectOrgGoogle() {
+  if (!await showConfirm('เลิกเชื่อม Google', 'ข้อมูลในชีตเดิมยังอยู่ แต่ระบบจะไม่เขียนข้อมูลใหม่ลงไป', { type: 'danger', confirmText: 'เลิกเชื่อม' })) return;
+  if (await doAction('/api/auth/google/disconnect?scope=org', 'POST', null, 'เลิกเชื่อม Google แล้ว')) loadGoogleDriveStatus();
+}
+function openPeakModal() {
+  openFormModal('เชื่อมต่อ PEAK', `
+    <label>Connect ID<input name="connect_id" class="ui-input" required autocomplete="off"></label>
+    <label>รหัสผ่าน<input name="password" type="password" class="ui-input" autocomplete="new-password"></label>
+    <label>User Token<input name="user_token" class="ui-input" required autocomplete="off"><small>ดูได้ที่หน้า External Apps ใน PEAK</small></label>`,
+  async f => {
+    await apiSend('/api/peak/settings', 'POST', Object.fromEntries(new FormData(f)));
+    toast('บันทึกแล้ว', 'success');
+    loadOrgConnections();
+  });
+}
+async function setupRichMenus() {
+  if (!await showConfirm('สร้างเมนูใน LINE', 'เมนูใหม่จะแทนที่เมนูเดิมของ LINE OA นี้', { confirmText: 'สร้าง' })) return;
+  const btn = $('richMenuBtn');
+  btn.disabled = true;
+  await doAction('/api/org/line/richmenus/setup', 'POST', {}, 'สร้างเมนูแล้ว');
+  btn.disabled = false;
+  loadOrgConnections();
+}
+
+/* ── ความปลอดภัยและการใช้งาน ──────────────────────────────── */
+
+const LOGIN_METHODS = { password: 'รหัสผ่าน', google: 'Google', line: 'LINE', qr: 'QR' };
+const TFA_RULE = { off: 'ไม่บังคับ', admins: 'บังคับผู้ดูแล', all: 'บังคับทุกคน' };
+
+function loadOrgOverview() {
+  return fillBox(orgPane('overview'), '/api/org/overview', ({ members: m, two_fa: f, invites, policy: p, alerts = [] }) => `
+    ${inCard(numbers([['ใช้งานอยู่', `${m.active} / ${m.total}`], ['ผู้ดูแล', m.admins], ['เปิดยืนยันสองชั้น', `<span class="${f.percent < 50 ? 'warn' : 'ok'}">${f.percent}%</span>`], ['ลิงก์เชิญที่ใช้ได้', invites.active]]))}
+    ${inCard(`<header><h2>เข้าสู่ระบบผิดปกติใน 24 ชั่วโมง</h2></header><div class="ui-list">${alerts.map(a => `
+      <div class="ui-row">${personAvatar(orgPerson(a.username))}<span class="grow"><b>${escHtml(orgName(a.username))}</b><small>${escHtml(a.last_at)}</small></span><span class="ui-tag bad">ผิด ${a.failed} ครั้ง${a.distinct_ips > 1 ? ` จาก ${a.distinct_ips} IP` : ''}</span></div>`).join('') || '<p class="ui-empty">ไม่พบความผิดปกติ</p>'}</div>`)}
+    ${inCard(`<header><h2>นโยบายที่ใช้อยู่</h2><button type="button" class="ui-link" onclick="switchOrgTab('security')">แก้ไข</button></header>
+      <div class="ui-kv">ยืนยันตัวตนสองชั้น<b>${TFA_RULE[f.required] || escHtml(f.required)}</b></div>
+      <div class="ui-kv">ออกจากระบบเมื่อไม่ใช้งาน<b>${p.session_timeout_min} นาที</b></div>
+      <div class="ui-kv">รหัสผ่านอย่างน้อย<b>${p.min_password_length} ตัว</b></div>
+      <div class="ui-kv">เข้าสู่ระบบด้วย<b>${p.allowed_login_methods.map(x => LOGIN_METHODS[x] || escHtml(x)).join(', ')}</b></div>
+      ${m.without_email ? `<p class="warn">${m.without_email} คนยังไม่มีอีเมล จึงกู้รหัสผ่านเองไม่ได้</p>` : ''}`)}`);
+}
+
+let _usageDays = 30, _usageMinutes = 5;
+function loadOrgUsage() {
+  return fillBox(orgPane('usage'), `/api/org/usage-dashboard?days=${_usageDays}&minutes=${_usageMinutes}`, ({ totals: t, departments: ds, minutes_per_answer }) => {
+    const max = Math.max(1, ...ds.map(d => d.questions));
+    const top = (title, rows, key) => rows.length ? `<span class="om-top"><small>${title}</small><span class="om-chips">${rows.map(r => `<em>${escHtml(r[key])}<b>${r.count}</b></em>`).join('')}</span></span>` : '';
+    return inCard(`
+      <header><h2>การใช้ AI</h2><select class="ui-input auto" aria-label="ช่วงเวลา" onchange="_usageDays = +this.value; loadOrgUsage()">${[7, 30, 90, 365].map(d => `<option value="${d}"${d === _usageDays ? ' selected' : ''}>${d} วันล่าสุด</option>`).join('')}</select></header>
+      ${numbers([['คำถาม', t.questions], ['คนใช้งาน', t.active_users], ['ตอบพร้อมที่มา', t.questions ? `${Math.round(100 * t.answered_with_sources / t.questions)}%` : '0%'], ['ประหยัดเวลา', `${t.hours_saved} ชม.`]])}
+      <label class="ui-check">คิดว่าแต่ละคำตอบประหยัดได้<input type="number" min="1" max="120" class="ui-input mini" value="${minutes_per_answer}" onchange="_usageMinutes = Math.max(1, Math.min(120, +this.value || 5)); loadOrgUsage()">นาที</label>
+      <h3 class="om-h3">แยกตามแผนก</h3>
+      <div class="ui-list">${ds.map(d => `
+        <div class="ui-row om-use"><span class="grow">
+          <span class="om-use-top"><b>${escHtml(d.department)}</b><span><b>${d.questions}</b> คำถาม จาก ${d.active_users} คน</span></span>
+          <span class="ui-meter"><i style="width:${Math.round(100 * d.questions / max)}%"></i></span>
+          ${top('ถามบ่อย', d.top_questions, 'text')}${top('เอกสารที่ใช้ตอบ', d.top_sources, 'name')}
+          <small class="om-thumbs"><i data-lucide="thumbs-up"></i>${d.thumbs_up}<i data-lucide="thumbs-down"></i>${d.thumbs_down}${d.no_source_answers ? ` · ตอบโดยไม่มีที่มา ${d.no_source_answers}` : ''}</small>
+        </span></div>`).join('') || '<p class="ui-empty">ยังไม่มีการใช้งานในช่วงนี้<small>เมื่อทีมถาม AI ตัวเลขจะขึ้นแยกตามแผนก</small></p>'}</div>`);
+  });
+}
+
+let _orgPolicy = null;
+async function loadOrgSecurity() {
+  await fillBox(orgPane('security'), '/api/org/security/policy', ({ policy: p }) => {
+    _orgPolicy = p;
+    return `
+      <form class="ui-card ui-form" onsubmit="saveOrgSecurityPolicy(event)">
+        <h2>นโยบายความปลอดภัย</h2>
+        <div class="ui-form two">
+          <label>ยืนยันตัวตนสองชั้น<select name="require_2fa" class="ui-input">${Object.entries(TFA_RULE).map(([k, t]) => `<option value="${k}"${k === p.require_2fa ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label>ออกจากระบบเมื่อไม่ใช้งาน (นาที)<input name="session_timeout_min" type="number" min="15" max="1440" class="ui-input" required value="${p.session_timeout_min}"></label>
+          <label>รหัสผ่านอย่างน้อย (ตัว)<input name="min_password_length" type="number" min="8" max="64" class="ui-input" required value="${p.min_password_length}"></label>
+        </div>
+        <div><b>เข้าสู่ระบบด้วย</b><div class="om-toggles">${Object.entries(LOGIN_METHODS).map(([k, t]) => `<label class="ui-check"><input type="checkbox" name="m" value="${k}"${p.allowed_login_methods.includes(k) ? ' checked' : ''}>${t}</label>`).join('')}</div></div>
+        <div class="ui-actions"><button class="ui-btn main">บันทึก</button></div>
+      </form>
+      <div class="ui-card"><header><h2>สิทธิ์ของสมาชิก</h2></header><div class="ui-scroll" id="orgSecMembers"></div></div>`;
+  });
+  if (!$('orgSecMembers')) return;
+  const yes = v => v ? '<span class="om-yes" title="ได้"><i data-lucide="check"></i><span class="sr-only">ได้</span></span>' : '<span class="om-no" title="ไม่ได้">–<span class="sr-only">ไม่ได้</span></span>';
+  const perms = ['can_view_financial', 'can_manage_leave', 'can_view_kb', 'can_edit_kb', 'can_delete_kb', 'can_broadcast_line'];
+  fillBox($('orgSecMembers'), '/api/org/security/members', ({ members = [] }) => `<table class="ui-table">
+    <tr><th>ชื่อ</th><th>ยืนยันสองชั้น</th><th>LINE</th><th>ดูรายจ่าย</th><th>อนุมัติลา</th><th>ดูคลัง</th><th>แก้คลัง</th><th>ลบในคลัง</th><th>ประกาศ LINE</th></tr>
+    ${members.map(m => `<tr><td class="om-who-td">${personAvatar(m)}<span>${escHtml(m.display_name)}<small>${memberRole(m)}${m.is_active ? '' : ' · ระงับอยู่'}</small></span></td><td class="nw">${m.totp_enabled ? `<span class="ui-tag ok">${m.totp_type === 'email' ? 'อีเมล' : 'แอป'}</span>` : '<span class="ui-tag warn">ยังไม่เปิด</span>'}</td><td class="nw">${m.line_linked ? '<span class="ui-tag ok">เชื่อมแล้ว</span>' : '<span class="om-no">–</span>'}</td>${perms.map(k => `<td class="nw">${yes(m[k] || m.is_owner || m.role === 'admin')}</td>`).join('')}</tr>`).join('')}</table>`);
+}
+async function saveOrgSecurityPolicy(e) {
+  e.preventDefault();
+  const v = new FormData(e.target);
+  const body = { require_2fa: v.get('require_2fa'), session_timeout_min: +v.get('session_timeout_min'), min_password_length: +v.get('min_password_length'), allowed_login_methods: v.getAll('m') };
+  if (body.require_2fa !== 'off' && body.require_2fa !== _orgPolicy.require_2fa
+    && !await showConfirm('บังคับยืนยันตัวตนสองชั้น', 'คนที่ยังไม่เปิดต้องตั้งค่าก่อนจึงจะใช้งานต่อได้ รวมถึงคุณด้วย', { confirmText: 'บังคับใช้' })) return;
+  if (await doAction('/api/org/security/policy', 'POST', body, 'บันทึกแล้ว')) loadOrgSecurity();
+}
+
+const auditQuery = extra => new URLSearchParams([...[...new FormData($('auditForm'))].filter(([, v]) => v), ...Object.entries(extra)]);
+const auditDetail = l => (!l.details || l.details === l.action ? '' : /^Login successful/i.test(l.details) ? (/New IP: True/i.test(l.details) ? 'จาก IP ใหม่' : '') : l.details);
+async function loadOrgAudit() {
+  await ensureOrgMembers();
+  return fillBox($('auditResult'), `/api/org/audit?${auditQuery({ limit: 100 })}`, ({ logs, total }) => logs.length && `
+    <table class="ui-table"><tr><th>เวลา</th><th>ผู้ใช้</th><th>กิจกรรม</th><th>IP</th></tr>
+    ${logs.map(l => `<tr><td>${shortTime(l.time)}</td><td class="nw"><span class="om-who-td">${personAvatar(orgPerson(l.username))}${escHtml(orgName(l.username))}</span></td><td class="w">${escHtml(auditActionName(l.action))}${auditDetail(l) ? `<small>${escHtml(auditDetail(l))}</small>` : ''}</td><td class="nw">${escHtml(l.ip)}</td></tr>`).join('')}</table>
+    ${total > logs.length ? `<p class="ui-muted">แสดง ${logs.length} จาก ${total} รายการ ใส่คำค้นเพื่อหารายการเก่า</p>` : ''}`);
+}
+function exportOrgAudit() { location.href = `/api/org/audit/export?${auditQuery({})}`; }
+
+// องค์กรบังคับเปิดยืนยันตัวตนสองชั้น: เปิดหน้าตั้งค่าซ้ำจนกว่าจะเปิด
+let _forcing2FA = false;
+async function force2FASetup() {
+  if (_forcing2FA) return;
+  _forcing2FA = true;
+  toast('บริษัทกำหนดให้เปิดยืนยันตัวตนสองชั้นก่อนใช้งานต่อ', 'warning');
+  const form = await start2FASetup();
+  while (form?.isConnected) await new Promise(r => setTimeout(r, 1000));
+  const status = await fetch('/api/org/security/my-status').then(r => r.json()).catch(() => ({}));
+  setTimeout(() => {
+    _forcing2FA = false;
+    if (status.must_setup_2fa) force2FASetup();
+  }, 1500);
+}
+
+// เข้าสู่ระบบด้วย LINE ไม่ได้เพราะนโยบาย: เซิร์ฟเวอร์ส่งข้อความมากับ URL
+const _loginBlocked = new URLSearchParams(location.search).get('login_blocked');
+if (_loginBlocked) {
+  setTimeout(() => toast(_loginBlocked, 'error'), 800);
+  history.replaceState({}, '', '/');
+}
+
+Object.entries({
+  members: loadOrgMembers, departments: loadOrgDepartments, tree: openOrgTree, leave: refreshAdminLeaves,
+  attendance: () => { loadOrgAttendance(); loadAttendanceSummary(); loadAttendanceSettings(); },
+  approvals: loadOrgApprovals, business: loadOrgBusinessProfile, announcements: loadOrgAnnouncements,
+  categories: loadCustomCategoriesAndRules, access: loadOrgAccess, connect: loadOrgConnections,
+  overview: loadOrgOverview, usage: loadOrgUsage, security: loadOrgSecurity, logs: loadOrgAudit,
+}).forEach(([name, load]) => { paneLoaders[`orgTabContent-${name}`] = load; });

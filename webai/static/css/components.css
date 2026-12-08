@@ -1,0 +1,269 @@
+/* ─── Inline Style Block 1 ─── */
+    @keyframes shimmer {
+      0% { background-position: -200% 0; }
+      100% { background-position: 200% 0; }
+    }
+    .animate-shimmer {
+      background: linear-gradient(90deg, transparent 25%, rgba(255,255,255,0.1) 50%, transparent 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.5s infinite;
+    }
+    .dark .animate-shimmer {
+      background: linear-gradient(90deg, transparent 25%, rgba(255,255,255,0.05) 50%, transparent 75%);
+    }
+
+    /* ─── Sidebar Width Override (beats Tailwind CDN) ─── */
+    /* Desktop: sidebar always starts at 256px */
+    /* Mobile: sidebar is off-screen (fixed) — content takes full width */
+    /* Critical Global Utility Overrides */
+    .hidden {
+      display: none;
+    }
+    .hidden:not([class*='sm:']):not([class*='md:']):not([class*='lg:']):not([class*='xl:']) {
+      display: none !important;
+    }
+    @media (max-width: 639.98px) {
+      .hidden[class*="sm:"] {
+        display: none !important;
+      }
+    }
+    @media (max-width: 767.98px) {
+      .hidden[class*="md:"] {
+        display: none !important;
+      }
+    }
+    @media (max-width: 1023.98px) {
+      .hidden[class*="lg:"] {
+        display: none !important;
+      }
+    }
+    .view {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      flex: 1 1 auto !important;
+    }
+    .view.hidden {
+      display: none !important;
+    }
+
+/* ─── Inline Style Block 2 ─── */
+            /* Isolated Dashboard Styles */
+            body { font-family: var(--user-font-family, 'Prompt', 'Anuphan', 'IBM Plex Sans Thai', 'Inter', system-ui, -apple-system, sans-serif); }
+
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-thumb { background: #c5cad4; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a9b0bd; }
+
+        /* General Modal */
+        .modal-backdrop {
+            background: rgba(25, 28, 34,0.4);
+            backdrop-filter: blur(4px);
+        }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(16px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .btn-primary {
+            background: #2563eb; color: white;
+            border-radius: 8px; font-weight: 600;
+            transition: background 0.15s;
+        }
+        .btn-primary:hover { background: #1d4ed8; }
+
+        input[type="text"]:focus, input[type="date"]:focus, input[type="number"]:focus, select:focus { 
+            outline: none; 
+            box-shadow: 0 0 0 3px rgba(37,99,235,0.2); 
+            border-color: #2563eb; 
+        }
+            @keyframes plan-sk { to { background-position: -200% 0; } }
+
+/* ─── Inline Style Block 4 ─── */
+    .admin-stat-chip {
+      font-size: 11px;
+      font-weight: 600;
+      color: #2563eb;
+      background: rgba(37, 99, 235, .08);
+      border: 1px solid rgba(37, 99, 235, .15);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    @media (max-width: 640px) {
+    }
+
+    .admin-role-badge {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .02em;
+      padding: 2px 7px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .admin-role-badge.admin {
+      background: rgba(37, 99, 235, .1);
+      color: #2563eb;
+      border: 1px solid rgba(37, 99, 235, .2);
+    }
+
+    .dark .admin-role-badge.admin {
+      background: rgba(37, 99, 235, .15);
+      color: #8ab4ff;
+      border-color: rgba(96, 165, 250, .25);
+    }
+
+    .admin-role-badge.user {
+      background: rgba(88, 96, 113, .08);
+      color: #586071;
+      border: 1px solid rgba(88, 96, 113, .15);
+    }
+
+    .dark .admin-role-badge.user {
+      background: rgba(134, 143, 159, .1);
+      color: #a9b0bd;
+      border-color: rgba(134, 143, 159, .2);
+    }
+    @keyframes placeholderPulse {
+      0%, 100% { opacity: 0.6; transform: scale(0.99); }
+      50% { opacity: 1; transform: scale(1); }
+    }
+
+    .admin-status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      position: absolute;
+      bottom: -1px;
+      right: -1px;
+      border: 2px solid white;
+    }
+    .dark .admin-status-dot {
+      border-color: #242831;
+    }
+
+    @media (max-width: 768px) {
+    }
+
+    .chat-item-sender-icon {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      object-fit: cover;
+      margin-left: auto;
+    }
+
+    /* Glassmorphism & Modern UI */
+    .glass-chat {
+      background: rgba(255, 255, 255, 0.7);
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+    }
+
+    .dark .glass-chat {
+      background: rgba(25, 28, 34, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .chat-drop-zone {
+      border: 3px dashed rgba(37, 99, 235, 0.3);
+      background: rgba(37, 99, 235, 0.05);
+      animation: pulse-border 2s infinite;
+    }
+
+    @keyframes pulse-border {
+      0% {
+        border-color: rgba(37, 99, 235, 0.3);
+      }
+
+      50% {
+        border-color: rgba(37, 99, 235, 0.8);
+      }
+
+      100% {
+        border-color: rgba(37, 99, 235, 0.3);
+      }
+    }
+
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.1);
+      border-radius: 20px;
+    }
+
+    .dark .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    @media (max-width: 768px) {
+    }
+
+    /* Reply & Highlight Styles */
+    @keyframes highlight-glow {
+      0% { background-color: rgba(37, 99, 235, 0.2); }
+      100% { background-color: transparent; }
+    }
+
+/* ─── Segmented Sub-Tab Pills (KB & LINE OA Tabs) ─── */
+.line-main-tab {
+  outline: none !important;
+  -webkit-tap-highlight-color: transparent !important;
+  user-select: none !important;
+}
+.line-main-tab:focus, .line-main-tab:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+.line-main-tab.bg-white {
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important;
+}
+
+/* ─── ตัวเลือกโหมดสี: สว่าง / มืด / ตามระบบ ─── */
+.theme-switch { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(120, 130, 150, .14); }
+.theme-switch button { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: #586071; font-family: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.theme-switch button:hover { color: #1b1f27; }
+.theme-switch button[aria-pressed="true"] { background: #fff; color: #1b1f27; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .14); }
+.theme-switch button:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.dark .theme-switch button { color: #a9b0bd; }
+.dark .theme-switch button:hover { color: #f1f3f6; }
+.dark .theme-switch button[aria-pressed="true"] { background: rgba(255, 255, 255, .14); color: #f1f3f6; box-shadow: none; }
+.theme-switch svg { display: none; width: 18px; height: 18px; }
+.theme-switch.icons svg { display: block; }
+.theme-switch.icons span { display: none; }
+.theme-switch.icons button { flex: none; width: 40px; padding: 0; }
+
+/* ── ฟองแชทบอกอารมณ์ ─────────────── */
+.px-face { --tint: #d9f3e4; --body: #16a34a; position: relative; display: flex; justify-content: center; height: 176px; overflow: hidden; background: var(--tint); }
+.px-face.lost { --tint: #dbe7ff; --body: #2563eb; }
+.px-face.busy { --tint: #ffe9c7; --body: #d97706; }
+.px-face.no { --tint: #fde0e0; --body: #d64545; }
+.dark .px-face { --tint: #14342a; }
+.dark .px-face.lost { --tint: #1a2a4f; }
+.dark .px-face.busy { --tint: #3d2c12; }
+.dark .px-face.no { --tint: #40201f; }
+.px-face svg { align-self: flex-end; width: 204px; height: 179px; margin-bottom: -60px; fill: #fff; stroke: #fff; stroke-width: 6; stroke-linecap: round; animation: px-peek .6s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+.px-face path:not(.body) { fill: none; }
+.px-face .body { fill: var(--body); stroke: none; }
+.px-face .eyes { stroke: none; animation: px-look 5s 1s ease-in-out infinite; }
+.px-face i { position: absolute; left: calc(var(--x) * 1%); top: calc(var(--y) * 1%); width: 10px; height: 10px; border-radius: 3px; background: var(--c); transform: rotate(calc(var(--x) * 7deg)); animation: px-pop .7s .25s cubic-bezier(.2, .8, .3, 1) backwards; }
+.px-face i:nth-child(3n+1) { --c: #2563eb; }
+.px-face i:nth-child(3n+2) { --c: #f5a524; border-radius: 50%; }
+.px-face i:nth-child(3n) { --c: #16a34a; width: 16px; height: 6px; }
+.px-face i:nth-child(1) { --x: 10; --y: 24; } .px-face i:nth-child(2) { --x: 22; --y: 52; } .px-face i:nth-child(3) { --x: 8; --y: 72; }
+.px-face i:nth-child(4) { --x: 27; --y: 14; } .px-face i:nth-child(5) { --x: 72; --y: 12; } .px-face i:nth-child(6) { --x: 84; --y: 30; }
+.px-face i:nth-child(7) { --x: 78; --y: 56; } .px-face i:nth-child(8) { --x: 92; --y: 62; } .px-face i:nth-child(9) { --x: 18; --y: 34; }
+@keyframes px-peek { from { transform: translateY(100%); } }
+@keyframes px-look { 0%, 55%, 100% { transform: none; } 62%, 72% { transform: translateX(-9px); } 80%, 92% { transform: translateX(9px); } }
+@keyframes px-pop { from { left: 50%; top: 90%; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .px-face * { animation: none !important; } }

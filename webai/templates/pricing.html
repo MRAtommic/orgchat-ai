@@ -1,0 +1,51 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import icon %}
+{% set wide = true %}
+{% block title %}ราคา{% endblock %}
+
+{% macro count(n, unit) %}{{ 'ไม่จำกัด' if n < 0 else '{:,} {}'.format(n, unit) }}{% endmacro %}
+{% macro item(text) %}<li>{{ icon('check') }}<span>{{ text }}</span></li>{% endmacro %}
+
+{% block page %}
+<h1>ราคา</h1>
+<p class="px-muted">เริ่มใช้ฟรี ไม่ต้องใส่บัตร เปลี่ยนแพ็กเกจเมื่อไรก็ได้</p>
+
+{% set about = {'free': 'ลองใช้คนเดียว', 'pro': 'ร้านค้าและทีมเล็ก', 'business': 'ทีมที่ต้องทำบัญชีและส่งออกรายงาน'} %}
+{% set extras = [('google_sheets', 'บันทึกลง Google Sheets'), ('financial_dashboard', 'สรุปการเงิน'), ('line_bot', 'ใช้ผ่าน LINE'), ('export', 'ส่งออก Excel และ PDF'), ('priority_support', 'ทีมงานตอบก่อน')] %}
+<div class="px-plans">
+  {% for key in ['free', 'pro', 'business'] %}
+  {% set p = plans[key] %}
+  <section>
+    <h2>{{ p.name }}</h2>
+    <p class="px-price">฿{{ p.price_thb }} <small>ต่อเดือน</small></p>
+    <p class="px-muted">{{ about[key] }}</p>
+    <a class="px-btn {{ 'px-main' if key == 'pro' }}" href="/signup{{ '?plan=' ~ key if p.price_thb }}">{{ 'เลือก ' ~ p.name if p.price_thb else 'เริ่มใช้ฟรี' }}</a>
+    <ul>
+      {{ item('สมาชิก ' ~ count(p.limits.max_users, 'คน')) }}
+      {{ item('บันทึกรายจ่าย ' ~ count(p.limits.expenses_per_month, 'รายการต่อเดือน')) }}
+      {{ item('ถาม AI ' ~ count(p.limits.ai_queries_per_month, 'ครั้งต่อเดือน')) }}
+      {{ item('คลังความรู้ ' ~ count(p.limits.kb_files, 'ไฟล์')) }}
+      {% for feature, text in extras if p.features[feature] %}{{ item(text) }}{% endfor %}
+      {% if key == 'business' %}{{ item('ใบกำกับภาษีรายเดือน') }}{% endif %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+
+<div class="px-faq">
+  <h2>คำถามที่พบบ่อย</h2>
+  <details>
+    <summary>จ่ายเงินได้ทางไหนบ้าง {{ icon('chevron') }}</summary>
+    <p>บัตรเครดิตหรือเดบิต (Visa, Mastercard) และ PromptPay แพ็กเกจเปิดใช้ทันทีหลังยืนยันการชำระเงิน พร้อมใบเสร็จ</p>
+  </details>
+  <details>
+    <summary>เปลี่ยนแพ็กเกจแล้วข้อมูลหายไหม {{ icon('chevron') }}</summary>
+    <p>ไม่หาย ข้อมูลอยู่ครบ แต่บางฟีเจอร์จะปิดตามแพ็กเกจที่เลือก</p>
+  </details>
+  <details>
+    <summary>ยกเลิกได้เมื่อไร {{ icon('chevron') }}</summary>
+    <p>ยกเลิกได้ทุกเมื่อ ใช้แพ็กเกจเดิมต่อได้จนครบรอบที่จ่าย แล้วจะเปลี่ยนเป็น Free</p>
+  </details>
+  <p>องค์กรใหญ่หรือต้องการแพ็กเกจพิเศษ <a href="mailto:mxmm2547@gmail.com">ติดต่อทีมงาน</a></p>
+</div>
+{% endblock %}

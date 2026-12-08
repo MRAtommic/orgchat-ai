@@ -1,0 +1,34 @@
+{# โครงของหน้าที่เปิดได้โดยไม่ต้องเข้าสู่ระบบ · ตั้ง wide = true ในหน้าลูกเพื่อใช้แถบบนแทนการ์ดกลางจอ #}
+{% from '_parts.html' import icon, theme_switch %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · OrgChat</title>
+  <link rel="preload" href="/static/fonts/prompt-thai-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/prompt-latin-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/css/fonts.css?v=04d9ceab">
+  <link rel="stylesheet" href="/static/css/components.css?v=9bbc12cc">
+  <link rel="stylesheet" href="/static/css/public.css?v=e997a74a">
+  <script src="/static/js/public.js?v=1ee411d3"></script>
+</head>
+<body class="{{ 'px-wide' if wide else 'px-center' }}">
+  <header class="px-top">
+    {% if wide %}
+    <a href="/" class="px-logo"><span>{{ icon('building') }}</span> OrgChat</a>
+    <nav>{% block nav %}<a href="/">เข้าสู่ระบบ</a>{% endblock %}</nav>
+    {% endif %}
+    {{ theme_switch('icons') }}
+  </header>
+  <main>
+    {% if not wide %}<a href="/" class="px-logo"><span>{{ icon('building') }}</span> OrgChat</a>{% endif %}
+    {% block page %}{% endblock %}
+  </main>
+  <footer class="px-foot">
+    <a href="/privacy">นโยบายความเป็นส่วนตัว</a>
+    <a href="/terms">ข้อกำหนดการใช้งาน</a>
+  </footer>
+  {% block script %}{% endblock %}
+</body>
+</html>

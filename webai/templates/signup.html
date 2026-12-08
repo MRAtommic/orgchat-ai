@@ -1,0 +1,79 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import password, error %}
+{% set q = request.args %}
+{% set invited = q.get('invite') and q.get('email') and q.get('org_id') %}
+{# ราคาต้องตรงกับ PLANS ใน billing.py #}
+{% set plan = {'pro': 'Pro ฿299 ต่อเดือน', 'business': 'Ultra ฿599 ต่อเดือน'}.get(q.get('plan')) if not invited %}
+{% block title %}สมัครใช้งาน{% endblock %}
+
+{% block page %}
+<div class="px-card">
+  <h1 id="title">{{ 'เข้าร่วมองค์กร' if invited else 'สมัครใช้งาน' }}</h1>
+  {% if invited %}
+  <p class="px-muted">คำเชิญส่งถึง {{ q.get('email') }}</p>
+  {% elif plan %}
+  <p class="px-muted">แพ็กเกจ {{ plan }} <a href="/pricing">เปลี่ยน</a></p>
+  {% endif %}
+  {% if q.get('line_token') %}
+  <p class="px-muted">บัญชีนี้จะเชื่อมกับ LINE ของคุณให้ทันที</p>
+  {% endif %}
+
+  <form id="signupForm" novalidate>
+    {% if not invited %}
+    <div class="px-field">
+      <label for="org_name">ชื่อร้านหรือบริษัท</label>
+      <input id="org_name" class="px-input" autocomplete="organization">
+    </div>
+    {% endif %}
+    <div class="px-field">
+      <label for="display_name">ชื่อของคุณ</label>
+      <input id="display_name" class="px-input" autocomplete="name">
+    </div>
+    <div class="px-field">
+      <label for="username">ชื่อผู้ใช้</label>
+      <input id="username" class="px-input" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30" aria-describedby="usernameHint">
+      <p id="usernameHint" class="px-hint">ใช้เข้าสู่ระบบ เป็นภาษาอังกฤษ ตัวเลข หรือ _</p>
+    </div>
+    {{ password('password', 'รหัสผ่าน (8 ตัวขึ้นไป)') }}
+    {{ password('confirm_password', 'ยืนยันรหัสผ่าน') }}
+    {{ error() }}
+    <button class="px-btn px-main">{{ 'เข้าร่วม' if invited else 'สมัครและชำระเงิน' if plan else 'สมัคร' }}</button>
+    <p class="px-hint">การสมัครถือว่ายอมรับ<a href="/terms">ข้อกำหนดการใช้งาน</a>และ<a href="/privacy">นโยบายความเป็นส่วนตัว</a></p>
+  </form>
+</div>
+<p class="px-after">มีบัญชีแล้ว? <a href="/login">เข้าสู่ระบบ</a></p>
+{% endblock %}
+
+{% block script %}
+<script>
+  const q = new URLSearchParams(location.search), invited = {{ (invited and true or false) | tojson }};
+
+  if (invited) fetch(`/api/org/public-info?org_id=${encodeURIComponent(q.get('org_id'))}`).then(r => r.json())
+    .then(d => { if (d.ok && d.name) $('title').textContent = `เข้าร่วม ${d.name}`; }).catch(() => {});
+
+  $('username').addEventListener('input', e => { e.target.value = e.target.value.toLowerCase(); });
+
+  onSubmit('signupForm', invited ? 'กำลังเข้าร่วม...' : 'กำลังสมัคร...', async () => {
+    if (!invited && !val('org_name')) fail('ใส่ชื่อร้านหรือบริษัท', 'org_name');
+    if (!/^[a-z0-9_]{3,30}$/.test(val('username'))) fail('ชื่อผู้ใช้ต้องมี 3 ตัวขึ้นไป ใช้ได้เฉพาะ a-z ตัวเลข และ _', 'username');
+    if ($('password').value.length < 8) fail('รหัสผ่านต้องมี 8 ตัวขึ้นไป', 'password');
+    if ($('password').value !== $('confirm_password').value) fail('รหัสผ่านสองช่องไม่ตรงกัน', 'confirm_password');
+
+    const account = {
+      username: val('username'), display_name: val('display_name'),
+      password: $('password').value, confirm_password: $('confirm_password').value, line_token: q.get('line_token') || '',
+    };
+    if (invited) {
+      await post('/api/org/join-via-invite', { ...account, token: q.get('invite'), email: q.get('email'), org_id: q.get('org_id') });
+      location.href = '/welcome/photo';
+      return true;
+    }
+    await post('/api/org/signup', { ...account, org_name: val('org_name') });
+    // ไปต่อได้เฉพาะหน้าในเว็บนี้ โดยแวะใส่รูปโปรไฟล์ก่อน
+    const next = new URL(q.get('redirect') || '/onboarding', location.origin);
+    const after = {{ (plan and true or false) | tojson }} ? `/?view=plan&buy=${q.get('plan')}` : next.origin === location.origin ? next.pathname + next.search + next.hash : '/';
+    location.href = `/welcome/photo?next=${encodeURIComponent(after)}`;
+    return true;
+  });
+</script>
+{% endblock %}

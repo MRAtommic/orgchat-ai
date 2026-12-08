@@ -1,0 +1,31 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import error, face %}
+{% block title %}อนุมัติเข้าสู่ระบบ{% endblock %}
+
+{% block page %}
+<div class="px-card" id="formCard">
+  <h1>เข้าสู่ระบบบนคอมพิวเตอร์ใช่ไหม</h1>
+  <p class="px-muted">ถ้าคุณไม่ได้สแกน QR เอง อย่ากดอนุมัติ</p>
+  <dl class="px-facts"><div><dt>บัญชี</dt><dd>{{ user }}</dd></div></dl>
+  <form id="approveForm">
+    {{ error() }}
+    <button class="px-btn px-main">อนุมัติ</button>
+    <a class="px-btn" href="/">ไม่อนุมัติ</a>
+  </form>
+</div>
+<div class="px-card" id="doneCard" hidden>
+  {{ face('ok') }}
+  <h1>อนุมัติแล้ว</h1>
+  <p class="px-muted">คอมพิวเตอร์กำลังเข้าสู่ระบบ ปิดหน้านี้ได้เลย</p>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+  onSubmit('approveForm', 'กำลังอนุมัติ...', async () => {
+    await post('/api/qr/approve/' + {{ token | tojson }}, {});
+    $('formCard').hidden = true;
+    $('doneCard').hidden = false;
+  });
+</script>
+{% endblock %}

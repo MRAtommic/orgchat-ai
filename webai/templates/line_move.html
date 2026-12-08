@@ -1,0 +1,29 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import error %}
+{% block title %}ย้าย LINE{% endblock %}
+
+{% block page %}
+<div class="px-card">
+  <h1>LINE นี้ผูกกับบัญชีอื่นอยู่</h1>
+  <p class="px-muted">ถ้าย้าย บัญชี {{ from_user }} จะเข้าสู่ระบบด้วย LINE นี้ไม่ได้อีก</p>
+  <dl class="px-facts">
+    <div><dt>ผูกอยู่กับ</dt><dd>{{ from_user }}</dd></div>
+    <div><dt>ย้ายมาที่</dt><dd>{{ to_user }}</dd></div>
+  </dl>
+  <form id="moveForm">
+    {{ error() }}
+    <button class="px-btn px-main">ย้ายมาบัญชีนี้</button>
+    <a class="px-btn" href="/">ไม่ย้าย</a>
+  </form>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+  onSubmit('moveForm', 'กำลังย้าย...', async () => {
+    await post('/api/line/confirm-move', { token: {{ token | tojson }} });
+    location.href = '/';
+    return true;
+  });
+</script>
+{% endblock %}

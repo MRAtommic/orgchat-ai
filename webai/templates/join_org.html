@@ -1,0 +1,75 @@
+{% extends 'public_base.html' %}
+{% from '_parts.html' import error, face %}
+{% block title %}เข้าร่วมองค์กร{% endblock %}
+
+{% block page %}
+<div class="px-card">
+  {% if not valid %}
+  {{ face('lost') }}
+  <h1>คำเชิญนี้ใช้ไม่ได้</h1>
+  <p class="px-muted">ลิงก์อาจหมดอายุหรือถูกยกเลิก ขอลิงก์ใหม่จากผู้ดูแลองค์กรของคุณ</p>
+  <a class="px-btn px-main" href="/">ไปหน้าแรก</a>
+
+  {% else %}
+  <h1>{{ 'คุณอยู่ใน ' ~ invite.org_name ~ ' แล้ว' if is_member else 'เข้าร่วม ' ~ invite.org_name }}</h1>
+  <dl class="px-facts">
+    <div><dt>เชิญโดย</dt><dd>{{ inviter_display or invite.created_by }}</dd></div>
+    <div><dt>สิทธิ์</dt><dd>{{ 'ผู้ดูแล' if invite.role == 'admin' else 'สมาชิก' }}</dd></div>
+    {% if invite.department %}<div><dt>แผนก</dt><dd>{{ invite.department }}</dd></div>{% endif %}
+    <div><dt>ใช้ได้ถึง</dt><dd><time datetime="{{ invite.expires_at }}">{{ invite.expires_at }}</time></dd></div>
+  </dl>
+
+  {% if is_member %}
+  <a class="px-btn px-main" href="/">เปิด OrgChat</a>
+  {% elif current_user %}
+  <form id="joinForm">
+    {{ error() }}
+    <button class="px-btn px-main">เข้าร่วม</button>
+  </form>
+  {% else %}
+  <a class="px-btn px-main" href="/login">เข้าสู่ระบบเพื่อเข้าร่วม</a>
+  <a class="px-btn" href="/signup?redirect={{ ('/join-org?code=' ~ invite.token) | urlencode }}">สมัครใช้งาน</a>
+  {% if google_client_id %}
+  <div class="px-or">หรือ</div>
+  <div class="px-google" id="google"></div>
+  <form id="googleForm">{{ error() }}<button class="px-main" hidden></button></form>
+  {% endif %}
+  {% endif %}
+  {% endif %}
+</div>
+{% if valid and current_user and not is_member %}<p class="px-after">เข้าสู่ระบบในชื่อ {{ current_user }}</p>{% endif %}
+{% endblock %}
+
+{% block script %}
+{% if valid %}
+<script>
+  document.querySelectorAll('time').forEach(t => {
+    t.textContent = new Date(t.dateTime.replace(' ', 'T')).toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric' });
+  });
+  // เข้าสู่ระบบเสร็จแล้วแอปจะพากลับมาหน้านี้ (ดู joinInvite ใน index.html และ onboarding.html)
+  {% if current_user %}sessionStorage.removeItem('joinInvite');{% else %}sessionStorage.setItem('joinInvite', location.pathname + location.search);{% endif %}
+
+  onSubmit('joinForm', 'กำลังเข้าร่วม...', async () => {
+    await post('/api/org/join-by-token', { code: {{ invite.token | tojson }} });
+    location.href = '/';
+    return true;
+  });
+  {% if google_client_id and not current_user %}
+  let googleCredential;
+  onSubmit('googleForm', '', async () => {
+    await post('/api/login/google', { credential: googleCredential });
+    location.reload();
+    return true;
+  });
+  function googleReady() {
+    google.accounts.id.initialize({
+      client_id: {{ google_client_id | tojson }},
+      callback: r => { googleCredential = r.credential; $('googleForm').requestSubmit(); },
+    });
+    google.accounts.id.renderButton($('google'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'th', width: 280 });
+  }
+  {% endif %}
+</script>
+{% if google_client_id and not current_user %}<script src="https://accounts.google.com/gsi/client" onload="googleReady()" async></script>{% endif %}
+{% endif %}
+{% endblock %}

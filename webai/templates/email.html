@@ -1,0 +1,29 @@
+{# อีเมลทุกฉบับของ OrgChat · ใช้ตารางและ style ในแท็ก เพราะแอปอีเมลไม่อ่าน CSS แยก #}
+<!DOCTYPE html>
+<html lang="th">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light"></head>
+<body style="margin:0;padding:0;background:#eef2f9">
+<div style="display:none;max-height:0;overflow:hidden">{{ intro }}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f9;font-family:Prompt,'Noto Sans Thai',Sarabun,Tahoma,Arial,sans-serif;color:#1b1f27">
+<tr><td align="center" style="padding:32px 16px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:16px;overflow:hidden">
+    <tr><td style="padding:28px 32px;background:#2563eb;color:#ffffff">
+      <div style="font-size:15px;line-height:1.5">OrgChat</div>
+      <div style="margin-top:20px;font-size:26px;font-weight:600;line-height:1.35">{{ title }}</div>
+    </td></tr>
+    <tr><td style="padding:28px 32px 32px;font-size:16px;line-height:1.6">
+      <div>{{ intro }}</div>
+      {% if code %}
+      <div style="margin:24px 0 8px;padding:18px 8px 18px 20px;border-radius:12px;background:#e8effd;color:#1d4ed8;font-size:38px;font-weight:600;line-height:1.2;letter-spacing:12px;text-align:center;font-family:Consolas,Menlo,monospace">{{ code }}</div>
+      <div style="color:#586071;font-size:14px;text-align:center">ใช้ได้ {{ minutes }} นาที อย่าบอกรหัสนี้กับใคร</div>
+      {% endif %}
+      {% if link %}
+      <div style="margin-top:24px"><a href="{{ link }}" style="display:block;padding:14px 20px;border-radius:10px;background:{{ '#f2f4f7' if code else '#2563eb' }};color:{{ '#1b1f27' if code else '#ffffff' }};font-weight:600;text-align:center;text-decoration:none">{{ link_text }}</a></div>
+      {% endif %}
+      <div style="margin-top:24px;padding-top:20px;border-top:1px solid #dfe2e8;color:#586071;font-size:14px">{{ note }}</div>
+    </td></tr>
+  </table>
+</td></tr>
+</table>
+</body>
+</html>
