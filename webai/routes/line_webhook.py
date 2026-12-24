@@ -3422,33 +3422,121 @@ def process_line_command(text, user_id, reply_token, group_id=None):
 
                 text_resp += "สามารถพิมพ์ 'ค้นหาไฟล์ [ชื่อไฟล์]' เช่น 'ค้นหาไฟล์ กฎระเบียบ' หรือ 'ค้นหา pdf' เพื่อค้นหาไฟล์ที่ต้องการได้"
 
-                # Build clean-ui Flex Carousel (zero emojis, dark ink on folder band)
+                # Build sleek, uniform-height LINE Flex Carousel (zero emojis, crisp hierarchy)
                 try:
+                    _ext_badge_colors = {
+                        "PDF": ("#FEF2F2", "#B91C1C"),
+                        "CSV": ("#ECFDF5", "#047857"),
+                        "XLS": ("#ECFDF5", "#047857"),
+                        "XLSX": ("#ECFDF5", "#047857"),
+                        "DOC": ("#EFF6FF", "#1D4ED8"),
+                        "DOCX": ("#EFF6FF", "#1D4ED8"),
+                        "PPT": ("#FFF7ED", "#C2410C"),
+                        "PPTX": ("#FFF7ED", "#C2410C"),
+                        "TXT": ("#F1F5F9", "#475569"),
+                    }
                     bubbles = []
                     for item in all_results[:10]:
                         clean_name = ds_strip_emojis(item.get('name') or 'เอกสาร')
-                        ext_label = (clean_name.rsplit('.', 1)[-1].upper() if '.' in clean_name else 'FILE')[:8]
-                        kv_rows = [("หมวดหมู่", item.get('category') or "ทั่วไป")]
-                        if item.get('size_str'):
-                            kv_rows.append(("ขนาดไฟล์", item['size_str']))
+                        ext_label = (clean_name.rsplit('.', 1)[-1].upper() if '.' in clean_name else 'FILE')[:6]
+                        b_bg, b_fg = _ext_badge_colors.get(ext_label, ("#F5F3FF", "#6D28D9"))
 
-                        footer_actions = []
+                        # ตัดวงเล็บภาษาอังกฤษที่ยาวเกินไปออกเพื่อให้พอดี 1 บรรทัดสวยเสมอกันทุกใบ
+                        raw_cat = ds_strip_emojis(item.get('category') or "ทั่วไป")
+                        short_cat = re.sub(r"\s*\([^)]*\)\s*", "", raw_cat).strip() or raw_cat
+                        size_str = ds_strip_emojis(item.get('size_str') or "-")
+
                         web_target = item.get('web_url') or item.get('url')
+                        dl_target = item.get('url')
+                        btn_row = []
                         if web_target:
-                            footer_actions.append(ds_button("เปิดดูในระบบ", {"type": "uri", "uri": web_target}, variant="primary"))
-                        if item.get('url'):
-                            footer_actions.append(ds_button("ดาวน์โหลด", {"type": "uri", "uri": item['url']}, variant="secondary"))
+                            btn_row.append(ds_button("เปิดดู", {"type": "uri", "uri": web_target}, variant="primary", flex=1))
+                        if dl_target:
+                            btn_row.append(ds_button("ดาวน์โหลด", {"type": "uri", "uri": dl_target}, variant="secondary", flex=1))
 
-                        bubbles.append(ds_bubble(
-                            theme="know",
-                            category_label="คลังความรู้",
-                            title=clean_name[:40],
-                            status_pill=(ext_label, "neutral"),
-                            body_blocks=[ds_kv_list(kv_rows, label_flex=2, value_flex=4)],
-                            footer_actions=footer_actions,
-                            size="kilo",
-                            title_size="md",
-                        ))
+                        bubbles.append({
+                            "type": "bubble",
+                            "size": "kilo",
+                            "styles": {
+                                "header": {"backgroundColor": "#F8FAFC"},
+                                "body": {"backgroundColor": "#FFFFFF", "separator": True, "separatorColor": "#EEF2F6"},
+                                "footer": {"backgroundColor": "#FFFFFF"},
+                            },
+                            "header": {
+                                "type": "box",
+                                "layout": "vertical",
+                                "paddingAll": "16px",
+                                "paddingBottom": "14px",
+                                "spacing": "sm",
+                                "contents": [
+                                    {
+                                        "type": "box",
+                                        "layout": "horizontal",
+                                        "alignItems": "center",
+                                        "contents": [
+                                            {
+                                                "type": "box",
+                                                "layout": "vertical",
+                                                "backgroundColor": b_bg,
+                                                "cornerRadius": "6px",
+                                                "paddingTop": "2px",
+                                                "paddingBottom": "2px",
+                                                "paddingStart": "8px",
+                                                "paddingEnd": "8px",
+                                                "flex": 0,
+                                                "contents": [
+                                                    {"type": "text", "text": ext_label, "size": "xxs", "weight": "bold", "color": b_fg}
+                                                ],
+                                            },
+                                            {"type": "text", "text": "คลังความรู้", "size": "xxs", "color": "#94A3B8", "align": "end", "flex": 1},
+                                        ],
+                                    },
+                                    {
+                                        "type": "text",
+                                        "text": clean_name,
+                                        "size": "sm",
+                                        "weight": "bold",
+                                        "color": "#0F172A",
+                                        "wrap": True,
+                                        "maxLines": 1,
+                                    },
+                                ],
+                            },
+                            "body": {
+                                "type": "box",
+                                "layout": "vertical",
+                                "paddingAll": "16px",
+                                "spacing": "md",
+                                "contents": [
+                                    {
+                                        "type": "box",
+                                        "layout": "vertical",
+                                        "spacing": "xs",
+                                        "contents": [
+                                            {"type": "text", "text": "หมวดหมู่", "size": "xxs", "color": "#94A3B8"},
+                                            {"type": "text", "text": short_cat, "size": "xs", "weight": "bold", "color": "#334155", "wrap": True, "maxLines": 1},
+                                        ],
+                                    },
+                                    {
+                                        "type": "box",
+                                        "layout": "horizontal",
+                                        "alignItems": "center",
+                                        "contents": [
+                                            {"type": "text", "text": "ขนาดไฟล์", "size": "xxs", "color": "#94A3B8", "flex": 1},
+                                            {"type": "text", "text": size_str, "size": "xs", "weight": "bold", "color": "#475569", "align": "end", "flex": 1},
+                                        ],
+                                    },
+                                ],
+                            },
+                            "footer": {
+                                "type": "box",
+                                "layout": "horizontal",
+                                "paddingAll": "12px",
+                                "paddingTop": "0px",
+                                "spacing": "sm",
+                                "contents": btn_row,
+                            },
+                        })
 
                     if len(bubbles) == 1:
                         flex_contents = bubbles[0]
