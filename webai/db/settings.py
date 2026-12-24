@@ -47,7 +47,7 @@ def add_push_subscription(username, subscription_json):
 def get_push_subscriptions(username):
     conn = _get_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT subscription_json FROM push_subscriptions WHERE username = ?", (username,))
+    cursor.execute("SELECT subscription_json FROM push_subscriptions WHERE username = ? COLLATE NOCASE", (username,))
     rows = cursor.fetchall()
     conn.close()
     return [r[0] for r in rows]

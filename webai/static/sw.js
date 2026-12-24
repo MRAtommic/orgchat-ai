@@ -1,4 +1,4 @@
-const CACHE_NAME = 'orgchat-offline-v20261224';
+const CACHE_NAME = 'orgchat-offline-v20261224i';
 const OFFLINE_URL = '/static/offline.html';
 
 const ASSETS_TO_CACHE = [
@@ -38,6 +38,7 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
     // Only handle GET requests for navigation/offline fallback
     if (event.request.method !== 'GET') return;
+    if (/\.pdf(\?|$)/i.test(event.request.url)) return;
 
     if (event.request.mode === 'navigate') {
         event.respondWith(

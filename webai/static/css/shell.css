@@ -255,13 +255,22 @@ body:not(:has(#loginOverlay:not(.hidden))) #helpFab { display: none !important; 
 .app-toast.warning svg { color: var(--warn); }
 .app-toast:is(.error, .danger) svg { color: var(--error); }
 
-/* คอม: มุมขวาล่าง ไม่บังหัวหน้าจอ · มือถือ: ด้านบน ไม่บังแถบเมนู */
-.chat-notification-toast { position: fixed; right: 16px; bottom: calc(16px + var(--i) * 76px); z-index: 10000; display: flex; align-items: center; gap: 4px; width: min(340px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
-@media (max-width: 1023.98px) { .chat-notification-toast { top: calc(12px + var(--i) * 76px); bottom: auto; } }
+/* คอม: มุมขวาล่าง ไม่บังหัวหน้าจอ · มือถือ: ด้านบน ไม่บังแถบเมนู — เงาลึกตัดกับพื้นหลังแบบสะอาดตา */
+.chat-notification-toast { position: fixed; right: 16px; bottom: calc(16px + var(--i) * 78px); z-index: 10000; display: flex; align-items: center; gap: 4px; width: min(350px, calc(100vw - 32px)); border: 1px solid rgba(15, 23, 42, .12); border-radius: 14px; background: #fbfcfd; color: var(--text); box-shadow: 0 12px 30px -6px rgba(15, 23, 42, .18), 0 4px 10px -2px rgba(15, 23, 42, .07); animation: ctSlideIn .18s ease-out; transition: transform .15s ease, box-shadow .15s ease; }
+.chat-notification-toast:hover { transform: translateY(-1px); box-shadow: 0 16px 34px -6px rgba(15, 23, 42, .22), 0 4px 12px -2px rgba(15, 23, 42, .09); }
+.dark .chat-notification-toast { background: #20252e; border-color: rgba(255, 255, 255, .12); box-shadow: 0 14px 34px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3); }
+@media (max-width: 1023.98px) { .chat-notification-toast { top: calc(12px + var(--i) * 78px); bottom: auto; } }
+@keyframes ctSlideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .chat-notification-toast button { border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
-.chat-notification-toast .ct-open { flex: 1; min-width: 0; padding: 10px 0 10px 14px; }
-.chat-notification-toast .ct-open > * { display: block; overflow: hidden; font-size: 15px !important; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-.chat-notification-toast b { font-weight: 500; }
-.chat-notification-toast .ct-open span { color: var(--muted); font-size: 14px !important; }
-.chat-notification-toast .ct-close { display: grid; flex: none; place-items: center; width: 40px; height: 40px; margin-right: 6px; color: var(--muted); }
-.chat-notification-toast .ct-close svg { width: 18px; height: 18px; }
+.chat-notification-toast .ct-open { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; padding: 10px 0 10px 12px; }
+.chat-notification-toast .ct-av { position: relative; display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--fill); color: var(--text); font-size: 14px !important; font-weight: 600; overflow: hidden; }
+.chat-notification-toast .ct-av img { width: 100%; height: 100%; object-fit: cover; }
+.chat-notification-toast .ct-av svg { width: 17px; height: 17px; color: var(--muted); }
+.chat-notification-toast .ct-txt { flex: 1; min-width: 0; }
+.chat-notification-toast .ct-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-notification-toast .ct-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.chat-notification-toast b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px !important; font-weight: 600; line-height: 1.4; color: var(--text); }
+.chat-notification-toast .ct-txt small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px !important; line-height: 1.4; }
+.chat-notification-toast .ct-close { display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin-right: 8px; border-radius: 8px; color: var(--muted); }
+.chat-notification-toast .ct-close:hover { background: var(--fill); color: var(--text); }
+.chat-notification-toast .ct-close svg { width: 16px; height: 16px; }

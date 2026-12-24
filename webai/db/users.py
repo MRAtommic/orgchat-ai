@@ -762,15 +762,19 @@ def _is_system_admin(username):
     except Exception:
         return False
 
-def update_category_settings(cat_id, visibility, authorized_users=None):
+def update_category_settings(cat_id, visibility, authorized_users=None, name=None):
     """
-    Updates visibility of a category and manages authorized users if restricted.
+    Updates name/visibility of a category and manages authorized users if restricted.
     authorized_users: List of usernames
     """
     conn = _get_conn()
     cursor = conn.cursor()
     try:
-        cursor.execute("UPDATE kb_categories SET visibility = ? WHERE id = ?", (visibility, cat_id))
+        clean_name = (name or "").strip() if name is not None else ""
+        if clean_name:
+            cursor.execute("UPDATE kb_categories SET name = ?, visibility = ? WHERE id = ?", (clean_name, visibility, cat_id))
+        else:
+            cursor.execute("UPDATE kb_categories SET visibility = ? WHERE id = ?", (visibility, cat_id))
         
         # If restricted, update authorized users
         if visibility == 'restricted' and authorized_users is not None:

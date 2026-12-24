@@ -319,6 +319,7 @@ line_rich_menu.setup_menus(ORG, "TOKEN", base_url="https://example.test", http=f
 ids = OF.get_menu_ids(ORG)
 check("apply_role_menu links the right menu to the user", line_rich_menu.apply_role_menu("Uboss1", "manager", ORG, "TOKEN", http=fh4)
       and fh4.calls[-1][1].endswith(f"/user/Uboss1/richmenu/{ids['manager']}"))
+line_rich_menu._ROLE_CACHE.clear()
 n = len(fh4.calls)
 line_rich_menu.ensure_user_menu("Uboss1", "boss1", ORG, "TOKEN", http=fh4, background=False)
 line_rich_menu.ensure_user_menu("Uboss1", "boss1", ORG, "TOKEN", http=fh4, background=False)

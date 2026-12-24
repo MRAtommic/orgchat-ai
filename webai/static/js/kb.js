@@ -223,15 +223,17 @@ async function loadFiles(isPoll = false) {
 function renderKbCategories() {
   if (!/^(all|unassigned)$/.test(kb.cat) && !kbCategory(kb.cat)) kb.cat = 'all';
   const cats = state.kbCategories;
+  const selCat = kbCategory(kb.cat);
+  const canManageSel = !!(selCat && (canEditKB() || String(selCat.created_by || '').toLowerCase() === String(state.user || '').toLowerCase()));
   $('kbCategorySidebar').innerHTML = [['all', 'ทุกไฟล์'], ...cats.map(c => [c.id, c.name]), ['unassigned', 'ยังไม่มีหมวดหมู่']].map(([id, name]) => `
     <button type="button" class="${id == kb.cat ? 'active' : ''}" onclick="filterFilesByCategory('${id}')"
       ondragover="event.preventDefault(); this.classList.add('active')" ondragleave="this.classList.toggle('active', '${id}' == kb.cat)" ondrop="dropOnCategory(event, '${id}')">${escHtml(name)}</button>`).join('')
+    + (canManageSel ? `<button type="button" class="ui-link" onclick="openKBCategorySettings('${selCat.id}')"><i data-lucide="pencil"></i>แก้ไขหมวดหมู่นี้</button>` : '')
     + (canEditKB() ? '<button type="button" class="ui-link" onclick="addKBCategory()"><i data-lucide="plus"></i>เพิ่มหมวดหมู่</button>' : '');
   const options = cats.map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('');
   fillKeeping($('crawlForm').elements.category_id, `<option value="">ไม่ระบุ</option>${options}`);
   fillKeeping($('summaryForm').elements.category_id, `<option value="all">ทุกหมวดหมู่</option>${options}<option value="unassigned">ยังไม่มีหมวดหมู่</option>`);
-  const cat = kbCategory(kb.cat);
-  $('kbCatBtn').classList.toggle('hidden', !cat || !(canEditKB() || cat.created_by === state.user));
+  $('kbCatBtn').classList.toggle('hidden', !canManageSel);
   $('crawlForm').classList.toggle('hidden', !canEditKB());
   $('addFileBtn').classList.toggle('hidden', !canEditKB() || !$('kbTabs').querySelector('[data-tab=files].active'));
   initIcons();
@@ -387,9 +389,12 @@ function addKBCategory() {
 }
 
 async function openKBCategorySettings(id) {
-  const cat = kbCategory(id), now = cat.visibility || 'public';
+  const cat = kbCategory(id);
+  if (!cat) return;
+  const now = cat.visibility || 'public';
   const [{ users = [] }, access] = await Promise.all([apiFetch('/api/chat/users').catch(() => ({})), apiFetch(`/api/kb/categories/access/${id}`).catch(() => ({}))]);
-  openFormModal(cat.name, `
+  openFormModal(`แก้ไขหมวดหมู่: ${cat.name}`, `
+    <label>ชื่อหมวดหมู่<input class="ui-input" name="name" required maxlength="80" value="${escHtml(cat.name)}"></label>
     <div role="radiogroup" aria-label="ใครเห็นหมวดหมู่นี้">
       <b>ใครเห็นหมวดหมู่นี้</b>
       ${[['public', 'ทุกคนที่ใช้คลังความรู้ได้'], ['private', 'เฉพาะฉันและผู้ดูแล'], ['restricted', 'เฉพาะคนที่เลือก']].map(([v, t]) => `
@@ -403,7 +408,9 @@ async function openKBCategorySettings(id) {
     </div>`,
   async f => {
     const data = new FormData(f);
-    await apiSend('/api/kb/categories/settings', 'POST', { id: cat.id, visibility: data.get('visibility'), authorized_users: data.getAll('user') });
+    const newName = (data.get('name') || '').trim();
+    if (!newName) { toast('กรุณาระบุชื่อหมวดหมู่', 'error'); return false; }
+    await apiSend('/api/kb/categories/settings', 'POST', { id: cat.id, name: newName, visibility: data.get('visibility'), authorized_users: data.getAll('user') });
     toast('บันทึกแล้ว', 'success');
     loadFiles();
   }, {

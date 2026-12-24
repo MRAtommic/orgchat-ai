@@ -8,15 +8,43 @@ class OrgAudioEngine {
     this.soundEnabled = localStorage.getItem('orgchat_sound_fx') !== 'false';
     this.hapticEnabled = localStorage.getItem('orgchat_haptic_fx') !== 'false';
     this._lastTypeSound = 0;
+    this._lastMsgPing = 0;
+    this._bindUnlock();
+  }
+
+  _bindUnlock() {
+    if (typeof window === 'undefined' || window.__orgAudioUnlockBound) return;
+    window.__orgAudioUnlockBound = true;
+    const unlock = () => {
+      this.unlock();
+      if (this.ctx && this.ctx.state === 'running') {
+        ['pointerdown', 'keydown', 'touchstart'].forEach(ev =>
+          window.removeEventListener(ev, unlock, true)
+        );
+      }
+    };
+    ['pointerdown', 'keydown', 'touchstart'].forEach(ev =>
+      window.addEventListener(ev, unlock, { capture: true, passive: true })
+    );
+  }
+
+  unlock() {
+    try {
+      this._initCtx();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        return this.ctx.resume().catch(() => {});
+      }
+    } catch (e) {}
+    return Promise.resolve();
   }
 
   _initCtx() {
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === 'closed') {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) this.ctx = new AudioCtx();
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
   }
 
@@ -132,15 +160,58 @@ class OrgAudioEngine {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, startTime);
 
-        gain.gain.setValueAtTime(0.03, startTime);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.22);
+        gain.gain.setValueAtTime(0.09, startTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.25);
 
         osc.connect(gain);
         gain.connect(this.ctx.destination);
 
         osc.start(startTime);
-        osc.stop(startTime + 0.25);
+        osc.stop(startTime + 0.28);
       });
+    } catch (e) {}
+  }
+
+  playMessagePing() {
+    this.triggerHaptic('success');
+    if (!this.soundEnabled) return;
+    const nowMs = Date.now();
+    if (nowMs - this._lastMsgPing < 550) return;
+    this._lastMsgPing = nowMs;
+    try {
+      this._initCtx();
+      if (!this.ctx) return;
+
+      const playNotes = () => {
+        if (!this.ctx || this.ctx.state !== 'running') return;
+        const now = this.ctx.currentTime;
+        // Clear two-tone message notification chime (G5 -> C6)
+        [784, 1046.5].forEach((freq, i) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          const startTime = now + (i * 0.095);
+          const dur = i === 0 ? 0.16 : 0.28;
+
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, startTime);
+
+          gain.gain.setValueAtTime(0.001, startTime);
+          gain.gain.linearRampToValueAtTime(i === 0 ? 0.14 : 0.16, startTime + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+
+          osc.start(startTime);
+          osc.stop(startTime + dur + 0.02);
+        });
+      };
+
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().then(playNotes).catch(() => {});
+      } else {
+        playNotes();
+      }
     } catch (e) {}
   }
 }

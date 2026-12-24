@@ -225,12 +225,12 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=sc2026b" />
-  <link rel="stylesheet" href="/static/css/overlays.css?v=b2e851f4" />
+  <link rel="stylesheet" href="/static/css/page.css?v=sc2026c" />
+  <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=5c7e18ad" />
   <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
-  <link rel="stylesheet" href="/static/css/shell.css?v=sc2026a" />
+  <link rel="stylesheet" href="/static/css/shell.css?v=sc2026c" />
   <link rel="stylesheet" href="/static/css/login.css?v=multi2026a" />
   <link rel="stylesheet" href="/static/css/help.css?v=guide2026g" />
   <link rel="stylesheet" href="/static/css/consent.css?v=a92d23ee" />
@@ -620,7 +620,7 @@
 
           <div id="pinnedMessagesContainer" class="hidden"><div id="pinnedMessagesList"></div></div>
           <div id="groupChatMessages"></div>
-          <p id="unifiedTypingIndicator" class="ui-muted hidden"><span id="unifiedTypingText"></span></p>
+          <div id="unifiedTypingIndicator" class="hidden" aria-live="polite"><span class="tm-typing-dots" aria-hidden="true"><span></span><span></span><span></span></span><span id="unifiedTypingText"></span></div>
 
           <div id="chatInputFooter" class="hidden">
             <div class="ai-box">
@@ -1074,6 +1074,7 @@
               <div class="ui-card">
                 <label class="ui-check"><input type="checkbox" id="soundFxToggle">เสียงเมื่อพิมพ์และมีแจ้งเตือน</label>
                 <label class="ui-check"><input type="checkbox" id="hapticFxToggle">สั่นเมื่อส่งหรือรับข้อความบนมือถือ</label>
+                <label class="ui-check"><input type="checkbox" id="settingsScreenAudioToggle" onchange="setScreenShareAudio(this.checked)">แชร์เสียงระบบพร้อมหน้าจอ (เมื่อแชร์จอ)</label>
               </div>
               <div><button type="button" class="ui-link" onclick="resetCustomUISettings()">กลับไปใช้ค่าเริ่มต้น</button></div>
             </div>
@@ -2669,11 +2670,19 @@
     </div>
     <div id="localVideoContainer" class="hidden"><video id="localVideo" autoplay playsinline muted></video></div>
     <div id="callTopInfo"><b id="activeCallNameMobile"></b><span id="callDurationMobile">00:00</span></div>
+    <div id="callViewTools">
+      <button type="button" id="swapCallViewBtn" class="call-tool-btn hidden" onclick="toggleCallViewSwap()" title="สลับจอใหญ่ / จอเล็ก" aria-pressed="false"><i data-lucide="arrow-left-right"></i><span>สลับจอ</span></button>
+      <button type="button" id="switchCamBtn" class="call-tool-btn hidden" onclick="switchCallCamera()" title="สลับกล้องหน้า / หลัง"><i data-lucide="refresh-cw"></i><span>สลับกล้อง</span></button>
+      <button type="button" id="sysAudioCallBtn" class="call-tool-btn hidden" onclick="setScreenShareAudio(!isScreenShareAudioEnabled())" title="เปิด/ปิดเสียงระบบขณะแชร์จอ" aria-pressed="true"><i data-lucide="volume-2"></i><span>เสียงจอ</span></button>
+      <button type="button" id="rotateCallVideoBtn" class="call-tool-btn" onclick="toggleCallLandscape()" title="สลับดูแนวนอน / แนวตั้ง" aria-pressed="false"><i data-lucide="rotate-cw"></i><span>หมุนแนวนอน</span></button>
+      <button type="button" id="hideCallHudBtn" class="call-tool-btn" onclick="toggleCallHud()" title="ซ่อน/แสดงปุ่มควบคุม" aria-pressed="false"><i data-lucide="maximize-2"></i></button>
+    </div>
 
     <div class="call-bar">
       <div id="callVolumePanel" class="hidden">
-        <label>เสียงของอีกฝั่ง <span id="callGainLabel">200%</span><input id="callGainSlider" type="range" min="100" max="400" step="10" value="200" oninput="setCallGain(this.value)"></label>
+        <label>เสียงของอีกฝั่ง <span id="callGainLabel">250%</span><input id="callGainSlider" type="range" min="100" max="600" step="25" value="250" oninput="setCallGain(this.value)"></label>
         <label id="callOutputRow" class="hidden">ออกเสียงทาง<select id="callOutputSelect" class="ui-input" onchange="setCallOutput(this.value)"></select></label>
+        <label class="call-opt-row"><span>แชร์เสียงระบบตอนแชร์จอ</span><input id="screenShareAudioToggle" type="checkbox" onchange="setScreenShareAudio(this.checked)"></label>
         <button type="button" id="callMuteBtn" class="ui-btn" onclick="muteSpeaker()">ปิดเสียงอีกฝั่ง</button>
       </div>
       <div class="call-keys">
@@ -2762,7 +2771,7 @@
         {{ tile('settings', 'settings', 'การตั้งค่า') }}
         {{ tile('plan', 'credit-card', 'แพ็กเกจ', 'id="nav-plan-mobile"') }}
         <button type="button" class="mobile-menu-row" onclick="openHelp()"><i data-lucide="circle-help"></i><span>ช่วยเหลือ</span></button>
-        <a class="mobile-menu-row" href="/static/docs/OrgChat_User_Manual_TH.pdf" target="_blank" rel="noopener" style="text-decoration:none"><i data-lucide="book-open-text"></i><span>คู่มือ PDF</span></a>
+        <a class="mobile-menu-row" href="/static/docs/OrgChat_User_Manual_TH.html?v=sc2026a" style="text-decoration:none"><i data-lucide="book-open-text"></i><span>คู่มือใช้งาน</span></a>
         <button type="button" class="mobile-menu-row" onclick="document.getElementById('logoutBtn').click()"><i data-lucide="log-out"></i><span>ออกจากระบบ</span></button>
       </div>
     </div>
@@ -2835,10 +2844,10 @@
 
 
 
-  <script src="/static/js/core.js?v=c3157a71"></script>
-  <script src="/static/js/sound-fx.js?v=52cafa16"></script>
+  <script src="/static/js/core.js?v=sc2026b"></script>
+  <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=sc2026c"></script>
+  <script src="/static/js/chat.js?v=sc2026q"></script>
   <script src="/static/js/teamwork.js?v=0cdc178c"></script>
   <script src="/static/js/audit_labels.js?v=c8814af7"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
@@ -2847,7 +2856,7 @@
   <script src="/static/js/org_company.js"></script>
   <script src="/static/js/line-oa.js?v=1e7e1948"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>
-  <script src="/static/js/kb.js?v=9e30425c"></script>
+  <script src="/static/js/kb.js?v=sc2026a"></script>
   <script src="/static/js/admin.js?v=6a559398"></script>
   <script src="/static/js/attendance.js?v=e4a4b01a"></script>
   <script src="/static/js/plans-modal.js?v=727b9cdc"></script>
@@ -2944,7 +2953,8 @@
         </button>
         <div class="help-actions">
           <button type="button" class="help-act-btn primary help-act-tour" onclick="startTour()">เริ่มทัวร์แนะนำระบบทีละขั้น</button>
-          <a class="help-act-btn" href="/static/docs/OrgChat_User_Manual_TH.pdf" target="_blank" rel="noopener">เปิดอ่านคู่มือ (PDF)</a>
+          <a class="help-act-btn" href="/static/docs/OrgChat_User_Manual_TH.html?v=sc2026a" target="_blank" rel="noopener">เปิดอ่านคู่มือ</a>
+          <a class="help-act-btn" href="/static/docs/OrgChat_User_Manual_TH.pdf" download="OrgChat_User_Manual_TH.pdf">ดาวน์โหลด PDF</a>
         </div>
         <div class="help-search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"

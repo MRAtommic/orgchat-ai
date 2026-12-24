@@ -932,7 +932,15 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 #groupChatMessages { flex: 1; min-height: 0; padding: 12px 20px 20px; overflow-y: auto; overscroll-behavior: contain; }
 #pinnedMessagesContainer { max-height: 104px; padding: 0 20px 8px; overflow-y: auto; border-bottom: 1px solid var(--line); }
 #pinnedMessagesContainer button.grow { padding: 0; border: 0; background: none; color: inherit; text-align: left; }
-#unifiedTypingIndicator { padding: 0 20px 6px; }
+#unifiedTypingIndicator { display: flex; align-items: center; gap: 8px; padding: 2px 20px 10px; }
+#unifiedTypingIndicator.hidden { display: none; }
+.tm-typing-dots { display: inline-flex; align-items: center; gap: 4px; padding: 8px 12px; border-radius: 14px; background: var(--fill); flex-shrink: 0; }
+.tm-typing-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: tmTypingBounce 1.2s infinite ease-in-out; }
+.tm-typing-dots span:nth-child(2) { animation-delay: 0.18s; }
+.tm-typing-dots span:nth-child(3) { animation-delay: 0.36s; }
+#unifiedTypingText { --fs: 0.8125rem; color: var(--muted); font-weight: 500; }
+.tm-typing-lbl { color: var(--ok) !important; font-weight: 600; }
+@keyframes tmTypingBounce { 0%, 60%, 100% { transform: translateY(0); opacity: 0.45; } 30% { transform: translateY(-4px); opacity: 1; } }
 #chatInputFooter { flex: none; padding: 0 20px 20px; }
 .ui #groupChatInput { --fs: 1rem; display: block; width: 100%; max-height: 160px; padding: 2px 4px 6px; border: 0; background: none; color: inherit; line-height: 1.6; outline: none; box-shadow: none !important; field-sizing: content; resize: none; }
 #groupChatInput::placeholder { color: var(--muted); opacity: 1; }

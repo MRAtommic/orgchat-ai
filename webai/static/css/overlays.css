@@ -19,18 +19,57 @@
 .call-key.accept svg { background: #047857; color: #fff; }
 
 /* ระหว่างสายพื้นมืดเสมอ เพื่อให้เห็นภาพชัด */
-.ui.call { --card: #22262e; --text: #f1f3f6; --muted: #b4bbc7; --line: #3a404b; --field-line: #6c7585; --fill: #333945; --active: #22304d; --link: #8ab4ff; position: fixed; inset: 0; z-index: 8500; display: flex; flex-direction: column; justify-content: flex-end; background: #101216; color-scheme: dark; }
-#remoteVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.ui.call { --card: #22262e; --text: #f1f3f6; --muted: #b4bbc7; --line: #3a404b; --field-line: #6c7585; --fill: #333945; --active: #22304d; --link: #8ab4ff; position: fixed; inset: 0; z-index: 8500; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; background: #101216; color-scheme: dark; }
+#remoteVideo { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; object-fit: contain; transition: transform .2s ease; }
+.ui.call.is-landscape-rot:not(.is-swapped) #remoteVideo,
+.ui.call.is-landscape-rot.is-swapped #localVideoContainer #localVideo { position: fixed; inset: auto; top: 50%; left: 50%; z-index: 1; width: 100vh; height: 100vw; width: 100dvh; height: 100dvw; max-width: none; max-height: none; transform: translate(-50%, -50%) rotate(90deg) !important; transform-origin: center center; object-fit: contain !important; }
 .call-who { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
 .call-who p, #callTopInfo span { color: var(--muted); font-family: var(--num); font-variant-numeric: tabular-nums; }
-#localVideoContainer { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: 16px; z-index: 1; width: 112px; height: 156px; overflow: hidden; border-radius: 12px; background: #000; }
+#localVideoContainer { position: absolute; top: calc(58px + env(safe-area-inset-top)); right: 16px; z-index: 2; width: 104px; height: 144px; overflow: hidden; border: 1.5px solid rgba(255, 255, 255, .24); border-radius: 12px; background: #000; box-shadow: 0 6px 20px rgba(0, 0, 0, .5); cursor: pointer; transition: opacity .2s ease, transform .15s ease; }
+#localVideoContainer:hover { transform: scale(1.02); }
+#localVideoContainer.is-screen { width: min(260px, 42vw); height: auto; aspect-ratio: 16 / 9; }
+@media (max-width: 640px) { #localVideoContainer.is-screen { width: min(176px, 44vw); } }
 #localVideo { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
-/* ชื่อกับเวลาอยู่ใต้รูป เมื่อเห็นภาพอีกฝั่งแล้วจึงย้ายมามุมจอ */
-#callTopInfo { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 16px; display: none; gap: 10px; padding: 6px 12px; border-radius: 8px; background: rgba(10, 12, 16, .7); }
-#remoteVideo:not(.hidden) ~ #callTopInfo { display: flex; }
-.call-bar { position: relative; width: 100%; max-width: 420px; margin: 0 auto; padding: 16px 16px calc(28px + env(safe-area-inset-bottom)); }
+#localVideoContainer.is-screen #localVideo,
+#localVideoContainer.is-rear #localVideo { transform: none; }
+#localVideoContainer.is-screen #localVideo { object-fit: contain; }
+/* กดกรอบวิดีโอที่แชร์/กรอบเล็ก → สลับขึ้นจอใหญ่ และย่ออีกฝั่งไปอยู่มุมขวาบนแทน */
+.ui.call.is-swapped #localVideoContainer { inset: 0; top: 0; right: 0; width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; z-index: 0; box-shadow: none; cursor: default; transform: none; }
+.ui.call.is-swapped #localVideoContainer.is-screen #localVideo { object-fit: contain; transform: none; }
+.ui.call.is-swapped #remoteVideo { inset: auto; top: calc(58px + env(safe-area-inset-top)); right: 16px; z-index: 2; width: 112px; height: 156px; border: 1.5px solid rgba(255, 255, 255, .25); border-radius: 12px; background: #000; box-shadow: 0 6px 20px rgba(0, 0, 0, .55); object-fit: cover; cursor: pointer; }
+.ui.call.is-swapped #remoteVideo[data-screen="1"] { width: min(220px, 42vw); height: auto; aspect-ratio: 16 / 9; object-fit: contain !important; }
+.ui.call.is-swapped #remoteAvatarFallback { position: absolute; top: calc(58px + env(safe-area-inset-top)); right: 16px; z-index: 2; flex: none; width: 116px; padding: 12px 10px; border: 1.5px solid rgba(255, 255, 255, .22); border-radius: 14px; background: rgba(24, 28, 36, .88); box-shadow: 0 6px 20px rgba(0, 0, 0, .5); backdrop-filter: blur(8px); cursor: pointer; }
+.ui.call.is-swapped #remoteAvatarFallback .call-face { width: 46px; height: 46px; --fs: 1.25rem; margin-bottom: 6px; }
+.ui.call.is-swapped #remoteAvatarFallback #activeCallName { --fs: .8125rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui.call.is-swapped #remoteAvatarFallback #callDuration { --fs: .75rem; margin-top: 2px; }
+/* ชื่อกับเวลาอยู่ใต้รูป เมื่อเห็นภาพอีกฝั่ง (หรือสลับภาพเราขึ้นจอใหญ่) แล้วจึงย้ายมามุมจอ */
+#callTopInfo { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 14px; z-index: 3; display: none; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 10px; background: rgba(10, 12, 16, .72); backdrop-filter: blur(8px); transition: opacity .22s ease; }
+#remoteVideo:not(.hidden) ~ #callTopInfo,
+.ui.call.is-swapped #callTopInfo { display: flex; }
+#callViewTools { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 14px; z-index: 4; display: none; align-items: center; gap: 6px; transition: opacity .22s ease; }
+#remoteVideo:not(.hidden) ~ #callViewTools,
+.ui.call.is-swapped #callViewTools,
+.ui.call.has-local-video #callViewTools { display: flex; }
+.call-tool-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 999px; background: rgba(16, 18, 22, .78); color: #f1f3f6; font-size: 13px !important; font-weight: 500; backdrop-filter: blur(8px); cursor: pointer; }
+.call-tool-btn svg { width: 15px; height: 15px; flex: none; }
+.call-tool-btn[aria-pressed="true"] { background: #2563eb; border-color: #60a5fa; color: #fff; }
+.ui.call.hud-hidden .call-bar,
+.ui.call.hud-hidden #callTopInfo,
+.ui.call.hud-hidden #callViewTools,
+.ui.call.hud-hidden:not(.is-swapped) #localVideoContainer,
+.ui.call.hud-hidden.is-swapped #remoteVideo,
+.ui.call.hud-hidden.is-swapped #remoteAvatarFallback { opacity: 0; pointer-events: none; }
+.call-bar { position: relative; z-index: 3; width: 100%; max-width: 420px; margin: 0 auto; padding: 16px 16px calc(28px + env(safe-area-inset-bottom)); transition: opacity .2s ease; }
+@media (orientation: landscape) and (max-height: 540px) {
+  .call-bar { padding: 8px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .call-key svg { width: 20px; height: 20px; padding: 11px; }
+  .ui .call-key { gap: 4px; --fs: .75rem; min-width: 52px; }
+  #localVideoContainer { width: 120px; height: 80px; top: calc(52px + env(safe-area-inset-top)); }
+}
 #callVolumePanel { display: grid; gap: 14px; margin-bottom: 20px; padding: 16px; border-radius: 12px; background: var(--card); }
 #callVolumePanel input[type="range"] { width: 100%; margin-top: 8px; accent-color: var(--link); }
+.call-opt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px !important; cursor: pointer; }
+.call-opt-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--link); cursor: pointer; }
 #callGainLabel { float: right; color: var(--muted); font-weight: 400; }
 
 /* ── แผนที่ ─────────────────────────────────────────────── */

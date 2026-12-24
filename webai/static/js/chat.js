@@ -320,10 +320,10 @@ let lastTypingTime = 0;
 //  • ส่งไม่เกินทุก 2.5 วินาทีขณะพิมพ์ต่อเนื่อง  • ไม่ส่ง "หยุดพิมพ์" ถ้าเงียบ 3.5 วินาที / ส่งข้อความ / ลบจนว่าง / เปลี่ยนแชท
 let _typingStopTimer = null, _typingSentFor = null;
 function sendTypingSignal(cid, ctype) {
-  if (!socket || !socket.connected || !cid || cid === 'ai-assistant') return;
+  if (!socket || !socket.connected || !cid || String(cid).toLowerCase() === 'ai-assistant') return;
   const key = ctype + ':' + cid;
   const now = Date.now();
-  if (_typingSentFor !== key || now - lastTypingTime >= 2500) {
+  if (_typingSentFor !== key || now - lastTypingTime >= 2000) {
     lastTypingTime = now;
     _typingSentFor = key;
     socket.emit('user_typing', { type: ctype, id: cid });
@@ -358,7 +358,8 @@ async function pollTypingStatus() {
     } catch (e) { }
   }
 
-  // 2. Check Unified Chat typing
+  // 2. Check Unified Chat typing (Socket.IO handles real-time; only poll if disconnected)
+  if (socket && socket.connected) return;
   if (state.groupChat.isOpen && state.currentChat) {
     try {
       const data = await apiFetch(`/api/chat/typing?id=${state.currentChat.id}&type=${state.currentChat.type}`);
@@ -477,17 +478,18 @@ state._typingTimers = state._typingTimers || {};
 
 function showTypingIndicator(username, displayName, chatId) {
   if (!chatId || !username) return;
-  const me = (typeof state.user === 'object' ? state.user?.username : state.user);
-  if (username === me) return;
-  chatId = String(chatId);
+  const me = (typeof state.user === 'object' ? state.user?.username : state.user) || '';
+  if (String(username).toLowerCase() === String(me).toLowerCase()) return;
+  const key = String(chatId).toLowerCase();
+  const uname = String(username).toLowerCase();
   state.typingUsers = state.typingUsers || {};
-  if (!state.typingUsers[chatId]) state.typingUsers[chatId] = new Set();
-  state.typingUsers[chatId].add(username);
-  state.typingNames[username] = displayName || username;
+  if (!state.typingUsers[key]) state.typingUsers[key] = new Set();
+  state.typingUsers[key].add(uname);
+  state.typingNames[uname] = displayName || username;
 
-  const tkey = chatId + '|' + username;
+  const tkey = key + '|' + uname;
   clearTimeout(state._typingTimers[tkey]);
-  state._typingTimers[tkey] = setTimeout(() => hideTypingIndicator(username, chatId), 4500);
+  state._typingTimers[tkey] = setTimeout(() => hideTypingIndicator(uname, key), 4500);
 
   renderChatSidebar();
   renderTypingIndicator();
@@ -495,10 +497,11 @@ function showTypingIndicator(username, displayName, chatId) {
 
 function hideTypingIndicator(username, chatId) {
   if (!chatId || !username) return;
-  chatId = String(chatId);
-  clearTimeout(state._typingTimers[chatId + '|' + username]);
-  if (state.typingUsers && state.typingUsers[chatId]) {
-    state.typingUsers[chatId].delete(username);
+  const key = String(chatId).toLowerCase();
+  const uname = String(username).toLowerCase();
+  clearTimeout(state._typingTimers[key + '|' + uname]);
+  if (state.typingUsers && state.typingUsers[key]) {
+    state.typingUsers[key].delete(uname);
     renderChatSidebar();
   }
   renderTypingIndicator();
@@ -508,9 +511,10 @@ function hideTypingIndicator(username, chatId) {
 function renderTypingIndicator() {
   const box = $('unifiedTypingIndicator'), text = $('unifiedTypingText');
   if (!box || !text) return;
-  const cur = state.currentChat && state.currentChat.id != null ? String(state.currentChat.id) : null;
+  const cur = state.currentChat && state.currentChat.id != null ? String(state.currentChat.id).toLowerCase() : null;
   const set = cur && state.typingUsers ? state.typingUsers[cur] : null;
   const names = set ? [...set].map(u => state.typingNames[u] || u) : [];
+  try { updateChatHeaderStatus(); } catch (e) { }
   if (!names.length) { box.classList.add('hidden'); return; }
   let label;
   if (names.length === 1) label = `${names[0]} กำลังพิมพ์...`;
@@ -3561,25 +3565,42 @@ document.querySelectorAll('#feedFilters button').forEach(btn => {
   };
 });
 
+function _syncSocketPresence() {
+  try {
+    if (!socket || !socket.connected || !state.user) return;
+    const me = (typeof state.user === 'object' ? state.user?.username : state.user) || '';
+    if (!me) return;
+    socket.emit('join', { room: 'user_' + me.toLowerCase() });
+    socket.emit('join', { room: 'dm_' + me.toLowerCase() });
+    if (state.currentView === 'whiteboard') {
+      socket.emit('join_whiteboard');
+    }
+    socket.emit('user_online', {
+      room: state.currentChat ? state.currentChat.name : 'General',
+      room_id: state.currentChat?.id || 1,
+      type: state.currentChat?.type || 'room',
+      username: me
+    });
+    socket.emit('webrtc_ready');
+  } catch (e) { }
+}
+
 /* ─── Web Sockets & Theme Initialization ─── */
 function initSocket() {
   if (!socket) return;
+  if (socket._orgchatBound) {
+    _syncSocketPresence();
+    return;
+  }
+  socket._orgchatBound = true;
 
   socket.on('connect', () => {
     console.log("✅ Socket connected!");
     _hideConnBanner();
-    // Notify backend that user is online
-    if (state.user) {
-      socket.emit('join', { room: 'user_' + state.user });
-      if (state.currentView === 'whiteboard') {
-        socket.emit('join_whiteboard');
-      }
-      socket.emit('user_online', {
-        room: state.currentChat ? state.currentChat.name : 'General',
-        username: state.user
-      });
-    }
+    _syncSocketPresence();
   });
+
+  if (socket.connected) _syncSocketPresence();
 
   socket.on('disconnect', (reason) => {
     console.warn("⚠️ Socket disconnected:", reason);
@@ -3617,13 +3638,19 @@ function initSocket() {
       }
       if (data.id != null && _chatAppendIfNew(_chatMsgFromPayload(data))) {
         renderChatMessages(true);
-        if (!mine) { try { sendReadSignal(); } catch (e) { } }
+        if (!mine) {
+          window._lastSocketMsgPingAt = Date.now();
+          window.soundEngine?.playMessagePing?.();
+          try { sendReadSignal(); } catch (e) { }
+        }
       }
       _chatScheduleReconcile(mine ? 2500 : 1500);
       loadChatList();
     } else {
       // Message is for another chat or we are not looking at the chat modal
-      if (data.sender !== currentUser) {
+      if (String(data.sender || '').toLowerCase() !== String(currentUser || '').toLowerCase()) {
+        window._lastSocketMsgPingAt = Date.now();
+        window.soundEngine?.playMessagePing?.();
         if (data.text && data.text.includes('[RECONCILE_ACTION]')) {
           toast('มีค่าใช้จ่ายใหม่จาก LINE ให้ตรวจสอบ กรุณาเปิดแอปเพื่อยืนยัน', 'info');
         }
@@ -4817,12 +4844,12 @@ function renderChatSidebar() {
     .sort((a, b) => (b.last_time ? new Date(b.last_time) : 0) - (a.last_time ? new Date(a.last_time) : 0))
     .map(i => {
       const unread = isActive(i) ? 0 : unreadOf(i);
-      const typing = state.typingUsers?.[i.id]?.size > 0;
+      const typing = state.typingUsers?.[String(i.id).toLowerCase()]?.size > 0;
       const online = i.type === 'dm' && state.onlineUsers.includes(i.username || i.id);
       return `
       <button type="button" class="tm-item ${isActive(i) ? 'active' : ''} ${unread ? 'unread' : ''}" onclick="switchChat('${_jsq(i.type)}', '${_jsq(i.id)}', '${_jsq(i.name)}', '${_jsq(i.avatar_url)}')">
         <span class="ui-avatar ${online ? 'online' : ''}" ${online ? 'title="ออนไลน์"' : ''}>${chatAvatarHtml(i.avatar_url, i.type, i.name)}</span>
-        <span class="grow"><b class="clip">${escHtml(i.name)}</b><small class="clip">${typing ? 'กำลังพิมพ์' : getChatPreview(i.last_msg, i.last_sender, i.last_attachments)}</small></span>
+        <span class="grow"><b class="clip">${escHtml(i.name)}</b><small class="clip ${typing ? 'tm-typing-lbl' : ''}">${typing ? 'กำลังพิมพ์...' : getChatPreview(i.last_msg, i.last_sender, i.last_attachments)}</small></span>
         <span class="side"><small>${i.last_time ? formatRelativeTime(i.last_time) : ''}</small>${unread ? `<span class="sb-count">${unread > 99 ? '99+' : unread}</span>` : ''}</span>
       </button>`;
     }).join('') + chatPeopleHtml(q);
@@ -5085,14 +5112,25 @@ function showChatToast({ type = 'room', id = null, chatName = 'ข้อคว�
   const chatKey = `${type}-${id}`;
   let el = document.querySelector(`.chat-notification-toast[data-chat-key="${chatKey}"]`);
 
+  // เล่นเสียงแจ้งเตือนเมื่อมีโทสต์ข้อความเข้าใหม่ (ข้ามถ้า socket.on('new_message') เพิ่งดังไปแล้วไม่เกิน 2.5 วินาที)
+  if (Date.now() - (window._lastSocketMsgPingAt || 0) > 2500) {
+    window.soundEngine?.playMessagePing?.();
+  }
+
   if (!el) {
+    const peerItem = type === 'room'
+      ? (state.chatList?.rooms || []).find(r => String(r.id) === String(id))
+      : (state.chatList?.contacts || []).find(c => String(c.id).toLowerCase() === String(id).toLowerCase());
+    const avUrl = peerItem?.avatar_url || state.contactProfiles?.[sender]?.avatar_url || '';
+    const avHtml = chatAvatarHtml(avUrl, type, sender || chatName);
+
     el = document.createElement('div');
     el.className = 'chat-notification-toast';
     el.dataset.chatKey = chatKey;
     el.setAttribute('role', 'status');
     el.style.setProperty('--i', document.querySelectorAll('.chat-notification-toast').length);
     el.innerHTML = `
-      <button type="button" class="ct-open"><b></b><span></span></button>
+      <button type="button" class="ct-open"><span class="ct-av">${avHtml}</span><span class="ct-txt"><span class="ct-head"><span class="ct-dot" aria-hidden="true"></span><b></b></span><small></small></span></button>
       <button type="button" class="ct-close" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>`;
     document.body.appendChild(el);
     lucide.createIcons();
@@ -5110,7 +5148,7 @@ function showChatToast({ type = 'room', id = null, chatName = 'ข้อคว�
   }
 
   el.querySelector('b').textContent = chatName + (count > 1 ? ` (${count})` : '');
-  el.querySelector('.ct-open span').textContent = (sender && sender !== chatName ? `${sender}: ` : '') + (preview || 'มีข้อความใหม่');
+  el.querySelector('.ct-txt small').textContent = (sender && sender !== chatName ? `${sender}: ` : '') + (preview || 'มีข้อความใหม่');
   clearTimeout(el._dismissTimer);
   el._dismissTimer = setTimeout(() => el.remove(), 6000);
 }
@@ -5811,7 +5849,22 @@ async function init() {
   const authed = await checkAuth();
   if (authed) {
     initSocket();
+    _syncSocketPresence();
     checkCallButtonsVisibility();
+    const _icParams = new URLSearchParams(window.location.search);
+    const _icCaller = _icParams.get('incoming_call');
+    if (_icCaller) {
+      try {
+        _icParams.delete('incoming_call');
+        const _qs = _icParams.toString();
+        history.replaceState({}, '', window.location.pathname + (_qs ? '?' + _qs : '') + window.location.hash);
+      } catch (e) { }
+      setTimeout(() => {
+        if (!rtcState.pc && document.getElementById('incomingCallModal')?.classList.contains('hidden')) {
+          startPrivateChat(_icCaller, userName(_icCaller));
+        }
+      }, 1500);
+    }
   }
   checkServerVersion();
 
@@ -5974,6 +6027,12 @@ function updateNotifBadge(notifs) {
   if (!badge && !mobileBadge) return;
 
   const unreadCount = notifs.filter(n => !n.is_read).length;
+  if (typeof window._prevNotifUnreadCount === 'number' && unreadCount > window._prevNotifUnreadCount) {
+    if (Date.now() - (window._lastSocketMsgPingAt || 0) > 2500) {
+      window.soundEngine?.playMessagePing?.();
+    }
+  }
+  window._prevNotifUnreadCount = unreadCount;
   const displayCount = unreadCount > 99 ? '99+' : unreadCount;
 
   [badge, mobileBadge].forEach(el => {
@@ -7185,41 +7244,81 @@ async function getRtcConfig() {
 }
 
 // ─── Ringtone Engine (Web Audio API) ─────────────────────────
-function startRingtone() {
+function startRingtone(callerLabel = '') {
   try {
     stopRingtone();
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    let ctx = null;
+    if (window.soundEngine) {
+      window.soundEngine._initCtx();
+      ctx = window.soundEngine.ctx;
+      rtcState._ringtoneSharedCtx = true;
+    }
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      rtcState._ringtoneSharedCtx = false;
+    }
     rtcState.ringtoneCtx = ctx;
+
+    // Flash tab title so caller gets noticed even across desktop tabs
+    rtcState._origTitle = document.title;
+    let _blink = false;
+    const _callTitle = callerLabel ? `📞 ${callerLabel} โทรเข้า...` : '📞 มีสายโทรเข้า...';
+    rtcState._ringTitleInterval = setInterval(() => {
+      _blink = !_blink;
+      document.title = _blink ? _callTitle : (rtcState._origTitle || 'OrgChat AI');
+    }, 1000);
+    document.title = _callTitle;
 
     // 🔓 Resume context immediately if suspended
     if (ctx.state === 'suspended') {
       ctx.resume().catch(e => console.warn("Ringtone context resume failed:", e));
     }
 
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -14;
+    limiter.knee.value = 18;
+    limiter.ratio.value = 8;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.15;
+    limiter.connect(ctx.destination);
+
     function playBeep() {
       if (!rtcState.ringtoneCtx) return;
-      // Classic phone ring pattern: 2 beeps, 2s apart
-      for (let i = 0; i < 2; i++) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.value = 440 + (i * 220); // A4, C#5
-        osc.type = 'sine';
-        gain.gain.setValueAtTime(0, ctx.currentTime + i * 0.2);
-        gain.gain.linearRampToValueAtTime(0.3, ctx.currentTime + i * 0.2 + 0.02);
-        gain.gain.linearRampToValueAtTime(0, ctx.currentTime + i * 0.2 + 0.18);
-        osc.start(ctx.currentTime + i * 0.2);
-        osc.stop(ctx.currentTime + i * 0.2 + 0.2);
-        rtcState.ringtoneNodes.push(osc);
+      if (rtcState.ringtoneCtx.state === 'suspended') {
+        rtcState.ringtoneCtx.resume().catch(() => { });
       }
+      if (navigator.vibrate) {
+        try { navigator.vibrate([400, 150, 400]); } catch (e) { }
+      }
+      // Loud, crisp dual-harmonic ring pattern (passes through limiter so it's loud without clipping)
+      [523.25, 783.99].forEach((freq, i) => {
+        const start = ctx.currentTime + i * 0.21;
+        const mainOsc = ctx.createOscillator();
+        const harmonicOsc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        mainOsc.type = 'triangle';
+        harmonicOsc.type = 'sine';
+        mainOsc.frequency.value = freq;
+        harmonicOsc.frequency.value = freq * 2;
+        mainOsc.connect(gain);
+        harmonicOsc.connect(gain);
+        gain.connect(limiter);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.75, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+        mainOsc.start(start);
+        harmonicOsc.start(start);
+        mainOsc.stop(start + 0.22);
+        harmonicOsc.stop(start + 0.22);
+        rtcState.ringtoneNodes.push(mainOsc, harmonicOsc);
+      });
     }
 
     playBeep();
-    // Repeat every 2.5s
+    // Repeat every 1.9s
     rtcState.ringtoneInterval = setInterval(() => {
       if (rtcState.ringtoneCtx) playBeep();
-    }, 2500);
+    }, 1900);
   } catch (e) {
     console.warn('Ringtone error:', e);
   }
@@ -7230,13 +7329,39 @@ function stopRingtone() {
     clearInterval(rtcState.ringtoneInterval);
     rtcState.ringtoneInterval = null;
   }
+  if (rtcState._ringTitleInterval) {
+    clearInterval(rtcState._ringTitleInterval);
+    rtcState._ringTitleInterval = null;
+  }
+  if (rtcState._origTitle) {
+    document.title = rtcState._origTitle;
+    rtcState._origTitle = null;
+  }
+  // หยุดทุกโน้ตที่กำลังดังอยู่ทันที (สำคัญเมื่อใช้ AudioContext ร่วมกับ soundEngine)
+  (rtcState.ringtoneNodes || []).forEach(n => {
+    try { n.stop(0); } catch (e) { }
+    try { n.disconnect(); } catch (e) { }
+  });
+  rtcState.ringtoneNodes = [];
+  if (navigator.vibrate) {
+    try { navigator.vibrate(0); } catch (e) { }
+  }
+  try {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.ready.then(reg =>
+        reg.getNotifications({ tag: 'incoming_call' }).then(ns => ns.forEach(n => n.close()))
+      ).catch(() => { });
+    }
+  } catch (e) { }
   try {
     if (rtcState.ringtoneCtx) {
-      rtcState.ringtoneCtx.close();
+      if (!rtcState._ringtoneSharedCtx && rtcState.ringtoneCtx.state !== 'closed') {
+        rtcState.ringtoneCtx.close();
+      }
       rtcState.ringtoneCtx = null;
     }
   } catch (e) { }
-  rtcState.ringtoneNodes = [];
+  rtcState._ringtoneSharedCtx = false;
 }
 
 // ─── Create PeerConnection ────────────────────────────────────
@@ -7292,12 +7417,23 @@ async function createPC() {
       const _showRemoteVideo = (on) => {
         remoteVideo.classList.toggle('hidden', !on);
         document.getElementById('remoteAvatarFallback')?.classList.toggle('hidden', !!on);
+        if (on) _scheduleCallHudAutoHide();
+        else { clearTimeout(rtcState.hudTimer); document.getElementById('activeCallModal')?.classList.remove('hud-hidden'); }
       };
       // สายเสียงมีแทร็กวิดีโอว่างรออยู่ (muted) → แสดงรูปโปรไฟล์จนกว่าจะมีภาพจริงเข้ามา (เปิดกล้อง/แชร์จอ)
       _showRemoteVideo(!event.track.muted);
       event.track.onunmute = () => _showRemoteVideo(true);
       event.track.onmute = () => _showRemoteVideo(false);
-      remoteVideo.onloadedmetadata = () => _showRemoteVideo(true);
+      remoteVideo.onloadedmetadata = () => {
+        _showRemoteVideo(true);
+        const wide = remoteVideo.videoWidth > remoteVideo.videoHeight * 1.25;
+        if (!remoteVideo.dataset.fitManual && wide) {
+          remoteVideo.dataset.screen = '1';
+          remoteVideo.classList.add('object-contain');
+          remoteVideo.classList.remove('object-cover', 'opacity-80');
+        }
+        _autoRotateForLandscapeMedia(remoteVideo.dataset.screen === '1' || wide);
+      };
       remoteVideo.oncanplay = () => _showRemoteVideo(true);
       remoteVideo.play().catch(e => console.warn('📹 Remote video play failed:', e));
     }
@@ -7368,7 +7504,209 @@ function _rtcSignalMedia(videoOn, isScreen) {
 }
 
 // วิธีแสดงภาพของอีกฝั่ง: กล้อง = เต็มจอ (cover, ตัดขอบ) / แชร์หน้าจอ = พอดีทั้งภาพ (contain, มีแถบดำ — ภาพหน้าจอคอม 16:9 บนมือถือแนวตั้งเดิมถูกตัดเหลือแค่แถบกลางจอ)
-// แตะที่ภาพเพื่อสลับโหมดเองได้
+// แตะที่ภาพเพื่อสลับโหมดเองได้ + รองรับปุ่มหมุนดูแนวนอน / หมุนมือถืออัตโนมัติ
+function _syncCallRotateBtn() {
+  const modal = document.getElementById('activeCallModal');
+  const btn = document.getElementById('rotateCallVideoBtn');
+  if (!modal || !btn) return;
+  const cssRot = modal.classList.contains('is-landscape-rot');
+  const physLand = window.matchMedia && window.matchMedia('(orientation: landscape)').matches;
+  const isLand = cssRot || physLand;
+  btn.setAttribute('aria-pressed', String(cssRot));
+  const lbl = btn.querySelector('span');
+  if (lbl) lbl.textContent = cssRot ? 'กลับแนวตั้ง' : (physLand ? 'แนวนอนแล้ว' : 'หมุนแนวนอน');
+  btn.title = isLand ? 'สลับกลับแนวตั้ง' : 'หมุนภาพแชร์จอเป็นแนวนอนให้เห็นชัด';
+  const localBox = document.getElementById('localVideoContainer');
+  const localVisible = !!(localBox && !localBox.classList.contains('hidden'));
+  modal.classList.toggle('has-local-video', localVisible);
+  document.getElementById('swapCallViewBtn')?.classList.toggle('hidden', !localVisible);
+  const switchBtn = document.getElementById('switchCamBtn');
+  if (switchBtn) {
+    switchBtn.classList.toggle('hidden', !localVisible || !!rtcState.sharingScreen);
+    const swLbl = switchBtn.querySelector('span');
+    if (swLbl) swLbl.textContent = rtcState.facingMode === 'environment' ? 'กล้องหน้า' : 'กล้องหลัง';
+  }
+  document.getElementById('sysAudioCallBtn')?.classList.toggle('hidden', !rtcState.sharingScreen);
+  _syncScreenAudioUI();
+  if (_isCallVideoStageActive() && !modal.classList.contains('hud-hidden') && !rtcState.hudTimer) {
+    _scheduleCallHudAutoHide();
+  }
+}
+
+function _autoRotateForLandscapeMedia(isLandscapeMedia) {
+  const modal = document.getElementById('activeCallModal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  if (!isLandscapeMedia || rtcState.manualPortrait) return;
+  const isMobilePortrait = window.innerWidth <= 900 && window.innerHeight > window.innerWidth;
+  if (isMobilePortrait && !modal.classList.contains('is-landscape-rot')) {
+    modal.classList.add('is-landscape-rot');
+    _syncCallRotateBtn();
+  }
+}
+
+function toggleCallLandscape() {
+  const modal = document.getElementById('activeCallModal');
+  const rv = document.getElementById('remoteVideo');
+  if (!modal) return;
+
+  const isCssRot = modal.classList.contains('is-landscape-rot');
+  const isPhysLand = window.matchMedia && window.matchMedia('(orientation: landscape)').matches;
+
+  if (isCssRot) {
+    // กลับจากโหมดหมุน 90° ตามความต้องการของผู้ใช้
+    rtcState.manualPortrait = true;
+    modal.classList.remove('is-landscape-rot');
+    try { if (screen.orientation?.unlock) screen.orientation.unlock(); } catch (e) { }
+    try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
+    _syncCallRotateBtn();
+    return;
+  }
+
+  if (isPhysLand) {
+    // มือถืออยู่ในแนวนอนจริงอยู่แล้ว → ซ่อน/แสดง HUD
+    try { if (screen.orientation?.unlock) screen.orientation.unlock(); } catch (e) { }
+    try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
+    toggleCallHud();
+    _syncCallRotateBtn();
+    return;
+  }
+
+  // มือถือยังเป็นแนวตั้ง → หมุนภาพ 90° เป็นแนวนอนเต็มจอทันที (ใช้ได้แม้เครื่องเปิด Portrait Lock / บน iPhone)
+  rtcState.manualPortrait = false;
+  modal.classList.add('is-landscape-rot');
+  if (rv) {
+    rv.classList.add('object-contain');
+    rv.classList.remove('object-cover');
+  }
+  _syncCallRotateBtn();
+
+  // เสริม: ถ้าเบราว์เซอร์รองรับ Fullscreen + Orientation Lock (เช่น Android Chrome) ให้หมุนจอจริงตามด้วย
+  try {
+    if (modal.requestFullscreen && screen.orientation?.lock) {
+      modal.requestFullscreen().then(() => {
+        return screen.orientation.lock('landscape').then(() => {
+          if (window.matchMedia('(orientation: landscape)').matches) {
+            modal.classList.remove('is-landscape-rot');
+            _syncCallRotateBtn();
+          }
+        });
+      }).catch(() => { /* fallback ใช้ CSS 90° ที่เปิดไว้แล้ว */ });
+    }
+  } catch (e) { }
+}
+
+function _isCallVideoStageActive() {
+  const modal = document.getElementById('activeCallModal');
+  if (!modal || modal.classList.contains('hidden')) return false;
+  const rv = document.getElementById('remoteVideo');
+  const remoteOn = !!(rv && !rv.classList.contains('hidden'));
+  return remoteOn || modal.classList.contains('is-swapped') || modal.classList.contains('has-local-video');
+}
+
+function _scheduleCallHudAutoHide(delayMs = 5000) {
+  clearTimeout(rtcState.hudTimer);
+  const modal = document.getElementById('activeCallModal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  if (!_isCallVideoStageActive()) {
+    modal.classList.remove('hud-hidden');
+    return;
+  }
+  // ถ้าเปิดแผงตั้งค่าเสียงอยู่ ยังไม่ซ่อนอัตโนมัติจนกว่าจะปิดหรือหยุดใช้งาน
+  const volOpen = !document.getElementById('callVolumePanel')?.classList.contains('hidden');
+  rtcState.hudTimer = setTimeout(() => {
+    const m = document.getElementById('activeCallModal');
+    if (m && !m.classList.contains('hidden') && _isCallVideoStageActive()) {
+      document.getElementById('callVolumePanel')?.classList.add('hidden');
+      toggleCallHud(true);
+    }
+  }, volOpen ? 8000 : delayMs);
+}
+
+function toggleCallHud(forceHidden) {
+  const modal = document.getElementById('activeCallModal');
+  const btn = document.getElementById('hideCallHudBtn');
+  if (!modal) return;
+  const hidden = typeof forceHidden === 'boolean' ? forceHidden : !modal.classList.contains('hud-hidden');
+  modal.classList.toggle('hud-hidden', hidden);
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(hidden));
+    const ic = btn.querySelector('i, svg');
+    if (ic) { ic.setAttribute('data-lucide', hidden ? 'minimize-2' : 'maximize-2'); initIcons(); }
+  }
+  if (!hidden) _scheduleCallHudAutoHide();
+  else clearTimeout(rtcState.hudTimer);
+}
+
+if (typeof window !== 'undefined' && !window.__callOrientListener) {
+  window.__callOrientListener = true;
+  const _onOrientChange = () => {
+    const modal = document.getElementById('activeCallModal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    const isPhysLand = window.matchMedia && window.matchMedia('(orientation: landscape)').matches;
+    if (isPhysLand && modal.classList.contains('is-landscape-rot')) {
+      // ผู้ใช้หมุนมือถือเป็นแนวนอนจริงแล้ว → ปลดการหมุนจำลอง CSS ออกอัตโนมัติ (ไม่หมุนซ้อน 180°)
+      modal.classList.remove('is-landscape-rot');
+    }
+    _syncCallRotateBtn();
+  };
+  window.addEventListener('orientationchange', _onOrientChange);
+  window.addEventListener('resize', _onOrientChange);
+}
+
+function toggleCallViewSwap(forceState) {
+  const modal = document.getElementById('activeCallModal');
+  if (!modal) return;
+  const localBox = document.getElementById('localVideoContainer');
+  const localVisible = localBox && !localBox.classList.contains('hidden');
+  const next = typeof forceState === 'boolean' ? forceState : !modal.classList.contains('is-swapped');
+  if (next && !localVisible) return;
+  modal.classList.toggle('is-swapped', next);
+  const swapBtn = document.getElementById('swapCallViewBtn');
+  if (swapBtn) swapBtn.setAttribute('aria-pressed', String(next));
+  _syncCallRotateBtn();
+}
+
+function _initCallStageTapHandlers() {
+  if (window.__callStageTapBound) return;
+  window.__callStageTapBound = true;
+  const modal = document.getElementById('activeCallModal');
+  if (modal) {
+    // Capture: หากปุ่มกำลังซ่อนอยู่ การแตะที่ใดก็ได้ 1 ครั้งจะเรียกไอคอนกลับมาอย่างเดียว (กันกดโดนปุ่มข้างใต้โดยไม่ตั้งใจ)
+    modal.addEventListener('click', (e) => {
+      if (modal.classList.contains('hidden') || !_isCallVideoStageActive()) return;
+      if (modal.classList.contains('hud-hidden')) {
+        e.stopPropagation();
+        e.preventDefault();
+        toggleCallHud(false);
+      }
+    }, true);
+    // Bubble: แตะปุ่ม → รีเซ็ตเวลานับถอยหลัง / แตะพื้นที่วิดีโอว่าง → ซ่อนไอคอนทันที
+    modal.addEventListener('click', (e) => {
+      if (modal.classList.contains('hidden') || modal.classList.contains('hud-hidden') || !_isCallVideoStageActive()) return;
+      if (e.target.closest('.call-bar, #callViewTools, #callTopInfo')) {
+        _scheduleCallHudAutoHide();
+        return;
+      }
+      toggleCallHud(true);
+    });
+  }
+  document.getElementById('localVideoContainer')?.addEventListener('click', (e) => {
+    const m = document.getElementById('activeCallModal');
+    if (!m || m.classList.contains('is-swapped') || m.classList.contains('hud-hidden')) return;
+    e.stopPropagation();
+    toggleCallViewSwap(true);
+    _scheduleCallHudAutoHide();
+  });
+  document.getElementById('remoteAvatarFallback')?.addEventListener('click', (e) => {
+    const m = document.getElementById('activeCallModal');
+    if (!m || !m.classList.contains('is-swapped') || m.classList.contains('hud-hidden')) return;
+    e.stopPropagation();
+    toggleCallViewSwap(false);
+    _scheduleCallHudAutoHide();
+  });
+}
+if (typeof document !== 'undefined') _initCallStageTapHandlers();
+
 function _rtcSetRemoteFit(isScreen) {
   const rv = document.getElementById('remoteVideo');
   if (!rv) return;
@@ -7380,20 +7718,29 @@ function _rtcSetRemoteFit(isScreen) {
   if (!rv.dataset.fitTap) {
     rv.dataset.fitTap = '1';
     rv.style.cursor = 'pointer';
-    rv.addEventListener('click', () => {
-      const contain = rv.classList.contains('object-contain');
-      rv.dataset.fitManual = '1';
-      rv.classList.toggle('object-contain', !contain);
-      rv.classList.toggle('object-cover', contain);
+    rv.addEventListener('click', (e) => {
+      const modal = document.getElementById('activeCallModal');
+      if (modal && modal.classList.contains('is-swapped')) {
+        // เมื่ออีกฝั่งย่ออยู่เป็นกรอบเล็กด้านบน การแตะจะสลับอีกฝั่งกลับเป็นจอใหญ่
+        e.stopPropagation();
+        toggleCallViewSwap(false);
+        _scheduleCallHudAutoHide();
+      }
     });
   }
+  _syncCallRotateBtn();
+  _scheduleCallHudAutoHide();
+  if (isScreen) _autoRotateForLandscapeMedia(true);
 }
 
 // ตัวส่งวิดีโอของสายนี้ — มีเสมอ (แม้เป็นสายเสียง) เพื่อให้เปิดกล้อง/แชร์จอกลางสายได้ด้วย replaceTrack โดยไม่ต้องเจรจาใหม่
 function _rtcVideoSender() {
   const pc = rtcState.pc;
   if (!pc) return null;
-  const tr = pc.getTransceivers().find(x => (x.receiver && x.receiver.track && x.receiver.track.kind === 'video'));
+  const tr = pc.getTransceivers().find(x =>
+    (x.receiver && x.receiver.track && x.receiver.track.kind === 'video') ||
+    (x.sender && x.sender.track && x.sender.track.kind === 'video')
+  );
   return tr ? tr.sender : null;
 }
 
@@ -7530,7 +7877,10 @@ function showIncomingCallUI(callerUsername, callType = 'audio') {
 
   if (modal) modal.classList.remove('hidden');
   initIcons();
-  startRingtone();
+  startRingtone(name);
+  if (document.hidden && window.Notification?.permission === 'granted') {
+    showSystemNotification(`${name} กำลังโทรหาคุณ`, callType === 'video' ? 'วิดีโอคอล — แตะเพื่อรับสาย' : 'สายโทรเข้า — แตะเพื่อรับสาย', `/?incoming_call=${encodeURIComponent(callerUsername)}`);
+  }
 }
 
 // ─── Show Active Call UI ──────────────────────────────────────
@@ -7546,8 +7896,13 @@ function showActiveCallUI(remoteUser, withVideo = false) {
     else localVideoContainer.classList.add('hidden');
   }
 
-  if (modal) modal.classList.remove('hidden');
+  if (modal) {
+    modal.classList.remove('hud-hidden', 'is-hidden');
+    modal.classList.remove('hidden');
+  }
   initIcons();
+  _syncCallRotateBtn();
+  if (withVideo) _scheduleCallHudAutoHide();
 }
 
 // ─── Accept Call (Callee side) ────────────────────────────────
@@ -7657,12 +8012,16 @@ function handleCallEnded(reason = '') {
 // ─── Cleanup All Call State ───────────────────────────────────
 function cleanupCall() {
   clearTimeout(rtcState.disconnectTimer);
+  clearTimeout(rtcState.hudTimer);
+  _cleanupScreenAudioMix(false);
   try { rtcState.playSrc && rtcState.playSrc.disconnect(); rtcState.gainNode && rtcState.gainNode.disconnect(); } catch (e) { }
   rtcState.playSrc = null; rtcState.gainNode = null; rtcState.analyser = null;
   document.getElementById('callVolumePanel')?.classList.add('hidden');
   if (rtcState.screenStream) { try { rtcState.screenStream.getTracks().forEach(tr => tr.stop()); } catch (e) { } rtcState.screenStream = null; }
   rtcState.sharingScreen = false;
   rtcState.timerStarted = false;
+  rtcState.manualPortrait = false;
+  rtcState.facingMode = 'user';
   // Clear timeout
   if (rtcState.callTimeout) {
     clearTimeout(rtcState.callTimeout);
@@ -7693,18 +8052,23 @@ function cleanupCall() {
   // Hide modals
   const activeModal = document.getElementById('activeCallModal');
   const incomingModal = document.getElementById('incomingCallModal');
-  if (activeModal) activeModal.classList.add('hidden');
+  if (activeModal) {
+    activeModal.classList.remove('is-landscape-rot', 'hud-hidden', 'is-swapped', 'has-local-video');
+    activeModal.classList.add('hidden');
+  }
   if (incomingModal) incomingModal.classList.add('hidden');
+  try { if (screen.orientation?.unlock) screen.orientation.unlock(); } catch (e) { }
+  try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
 
   // Clear video elements
   const remoteVideo = document.getElementById('remoteVideo');
   const localVideo = document.getElementById('localVideo');
   const remoteAudio = document.getElementById('remoteAudio');
-  if (remoteVideo) { remoteVideo.srcObject = null; remoteVideo.classList.add('hidden'); }
+  if (remoteVideo) { remoteVideo.srcObject = null; remoteVideo.classList.add('hidden'); delete remoteVideo.dataset.screen; }
   if (localVideo) localVideo.srcObject = null;
   if (remoteAudio) remoteAudio.srcObject = null;
   const localVC = document.getElementById('localVideoContainer');
-  if (localVC) localVC.classList.add('hidden');
+  if (localVC) localVC.classList.add('hidden'), localVC.classList.remove('is-screen', 'is-rear');
 
   // Reset timer
   const durEl = document.getElementById('callDuration');
@@ -7745,36 +8109,48 @@ function stopCallTimer() {
 }
 
 // ─── Toggle Controls ──────────────────────────────────────────
+function _setCallBtnIcon(btnId, iconId, iconName) {
+  const btn = document.getElementById(btnId);
+  const old = document.getElementById(iconId) || btn?.querySelector('svg, i');
+  if (!old) return;
+  const fresh = document.createElement('i');
+  fresh.id = iconId;
+  fresh.setAttribute('data-lucide', iconName);
+  old.replaceWith(fresh);
+  initIcons();
+}
+
 function toggleMic() {
   if (!rtcState.localStream) return;
   rtcState.isMicMuted = !rtcState.isMicMuted;
   rtcState.localStream.getAudioTracks().forEach(t => {
     t.enabled = !rtcState.isMicMuted;
   });
-  const micIcon = document.getElementById('micIcon');
+  if (rtcState._micGain) rtcState._micGain.gain.value = rtcState.isMicMuted ? 0 : 1;
+  _setCallBtnIcon('toggleMicBtn', 'micIcon', rtcState.isMicMuted ? 'mic-off' : 'mic');
   const toggleMicBtn = document.getElementById('toggleMicBtn');
-  if (micIcon) {
-    micIcon.setAttribute('data-lucide', rtcState.isMicMuted ? 'mic-off' : 'mic');
-    initIcons();
-  }
   if (toggleMicBtn) toggleMicBtn.setAttribute('aria-pressed', String(rtcState.isMicMuted));
   toast(rtcState.isMicMuted ? 'ปิดไมโครโฟน' : 'เปิดไมโครโฟน', 'info');
 }
 
 async function toggleCam() {
   if (!rtcState.pc) return;
-  const camIcon = document.getElementById('camIcon');
+  if (rtcState.sharingScreen) {
+    toast('กรุณากดปุ่ม "แชร์จอ" เพื่อหยุดแชร์หน้าจอก่อนสลับกล้อง', 'info');
+    return;
+  }
   const toggleCamBtn = document.getElementById('toggleCamBtn');
   const setUi = (off) => {
-    if (camIcon) { camIcon.setAttribute('data-lucide', off ? 'video-off' : 'video'); initIcons(); }
+    _setCallBtnIcon('toggleCamBtn', 'camIcon', off ? 'video-off' : 'video');
     if (toggleCamBtn) toggleCamBtn.setAttribute('aria-pressed', String(off));
   };
   let cam = rtcState.localStream ? rtcState.localStream.getVideoTracks()[0] : null;
   if (!cam) {
-    // สายเสียงล้วน → เปิดกล้องกลางสาย: ขอกล้อง แล้วส่งผ่านช่องวิดีโอที่เตรียมไว้
+    // เปิดกล้อง (จำค่าหน้า/หลังล่าสุดไว้) แล้วส่งผ่านช่องวิดีโอของสาย
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('เปิดกล้องไม่ได้: ต้องเข้าเว็บผ่าน https:// หรือ localhost', 'error'); return; }
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } });
+      const facing = rtcState.facingMode || 'user';
+      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: { ideal: facing } } });
       cam = s.getVideoTracks()[0];
     } catch (e) {
       toast(e && e.name === 'NotAllowedError' ? 'ไม่ได้อนุญาตให้ใช้กล้อง' : 'ไม่พบกล้อง หรือเปิดกล้องไม่ได้', 'error');
@@ -7783,34 +8159,171 @@ async function toggleCam() {
     const sender = _rtcVideoSender();
     if (!sender) { cam.stop(); toast('สายนี้เปิดกล้องกลางสายไม่ได้ ลองวางสายแล้วโทรแบบวิดีโอ', 'error'); return; }
     await sender.replaceTrack(cam);
+    if (!rtcState.localStream) rtcState.localStream = new MediaStream();
     rtcState.localStream.addTrack(cam);
     rtcState.callType = 'video';
     rtcState.isCamOff = false;
     const lv = document.getElementById('localVideo');
     if (lv) lv.srcObject = rtcState.localStream;
-    document.getElementById('localVideoContainer')?.classList.remove('hidden');
+    const lvc = document.getElementById('localVideoContainer');
+    if (lvc) { lvc.classList.remove('hidden', 'is-screen'); lvc.classList.toggle('is-rear', rtcState.facingMode === 'environment'); }
     setUi(false);
+    _syncCallRotateBtn();
+    _scheduleCallHudAutoHide();
     _rtcSignalMedia(true);
-    toast('เปิดกล้อง', 'info');
+    toast('เปิดกล้องแล้ว', 'info');
     return;
   }
-  rtcState.isCamOff = !rtcState.isCamOff;
-  cam.enabled = !rtcState.isCamOff;
-  setUi(rtcState.isCamOff);
-  if (!rtcState.sharingScreen) _rtcSignalMedia(!rtcState.isCamOff);
-  toast(rtcState.isCamOff ? 'ปิดกล้อง' : 'เปิดกล้อง', 'info');
+
+  // ปิดกล้องจริง: หยุด hardware กล้อง + ถอด track ออก (ไฟกล้อง/จุดเขียวดับทันที)
+  try { cam.stop(); } catch (e) { }
+  try { rtcState.localStream.removeTrack(cam); } catch (e) { }
+  const sender = _rtcVideoSender();
+  if (sender) { try { await sender.replaceTrack(null); } catch (e) { } }
+  rtcState.isCamOff = true;
+  setUi(true);
+  const lvc = document.getElementById('localVideoContainer');
+  if (lvc) lvc.classList.add('hidden');
+  if (document.getElementById('activeCallModal')?.classList.contains('is-swapped')) {
+    toggleCallViewSwap(false);
+  }
+  _syncCallRotateBtn();
+  _rtcSignalMedia(false);
+  toast('ปิดกล้องแล้ว', 'info');
 }
 
-// ─── ความดังเสียงสาย ─────────────────────────────────────────
-// <audio>.volume ขยายเกิน 100% ไม่ได้ (ตั้งแต่ต้นเสียงอีกฝั่งก็เบาอยู่แล้ว) → ส่งเสียงผ่าน Web Audio: ตัวขยาย (gain 100–400%) + ตัวกันเสียงแตก (compressor)
-// สตรีมต้องผูกกับ <audio> ไว้ด้วย (Chrome จะไม่ส่งเสียงสตรีมจาก WebRTC เข้ากราฟถ้าไม่มี element) แต่ปิดเสียง element นั้นเพื่อไม่ให้เล่นซ้ำ
+async function switchCallCamera(targetFacing) {
+  if (!rtcState.pc || rtcState.sharingScreen) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast('เปิดกล้องไม่ได้: ต้องเข้าเว็บผ่าน https:// เท่านั้น', 'error');
+    return;
+  }
+  const prevFacing = rtcState.facingMode || 'user';
+  const nextFacing = targetFacing || (prevFacing === 'environment' ? 'user' : 'environment');
+  const prevTrack = rtcState.localStream ? rtcState.localStream.getVideoTracks()[0] : null;
+  const prevDeviceId = prevTrack?.getSettings?.().deviceId || '';
+
+  // มือถือส่วนใหญ่เปิดกล้องหน้าและกล้องหลังพร้อมกันไม่ได้ → ต้องปิดกล้องเดิมก่อนเปิดอีกด้าน
+  if (rtcState.localStream) {
+    rtcState.localStream.getVideoTracks().forEach(t => { try { t.stop(); rtcState.localStream.removeTrack(t); } catch (e) { } });
+  }
+  await new Promise(r => setTimeout(r, 60));
+
+  let newCam = null;
+  const openWith = (videoConstraint) => navigator.mediaDevices.getUserMedia({ video: videoConstraint }).then(s => s.getVideoTracks()[0]);
+  try {
+    newCam = await openWith({ width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: { exact: nextFacing } });
+  } catch (e1) {
+    // ถ้า exact ไม่ผ่าน ลองหาจาก deviceId ของกล้องอีกตัว (เช่น คอมหรือมือถือบางรุ่น)
+    try {
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+      const other = devs.find(d => d.deviceId && d.deviceId !== prevDeviceId);
+      if (other) {
+        newCam = await openWith({ deviceId: { exact: other.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } });
+      }
+    } catch (e2) { }
+    if (!newCam) {
+      try {
+        newCam = await openWith({ width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: { ideal: nextFacing } });
+      } catch (e3) {
+        // คืนกล้องเดิมถ้าเปิดอีกด้านไม่ได้จริง ๆ
+        try { newCam = await openWith({ facingMode: prevFacing }); } catch (e4) { }
+        if (!newCam) { toast('ไม่สามารถสลับกล้องได้ (อุปกรณ์อาจมีกล้องเดียว)', 'error'); return; }
+        toast('อุปกรณ์นี้มีกล้องเดียว หรือกำลังถูกใช้งานอยู่', 'info');
+        rtcState.facingMode = prevFacing;
+      }
+    }
+  }
+
+  const sender = _rtcVideoSender();
+  if (!sender) { newCam.stop(); return; }
+  await sender.replaceTrack(newCam);
+  if (!rtcState.localStream) rtcState.localStream = new MediaStream();
+  rtcState.localStream.addTrack(newCam);
+  const actualFacing = newCam.getSettings?.().facingMode || nextFacing;
+  rtcState.facingMode = (actualFacing === 'environment' || nextFacing === 'environment') ? 'environment' : 'user';
+  rtcState.isCamOff = false;
+  rtcState.callType = 'video';
+  const lv = document.getElementById('localVideo');
+  if (lv) lv.srcObject = rtcState.localStream;
+  const lvc = document.getElementById('localVideoContainer');
+  if (lvc) { lvc.classList.remove('hidden', 'is-screen'); lvc.classList.toggle('is-rear', rtcState.facingMode === 'environment'); }
+  _setCallBtnIcon('toggleCamBtn', 'camIcon', 'video');
+  document.getElementById('toggleCamBtn')?.setAttribute('aria-pressed', 'false');
+  _syncCallRotateBtn();
+  _scheduleCallHudAutoHide();
+  _rtcSignalMedia(true);
+  toast(rtcState.facingMode === 'environment' ? 'สลับเป็นกล้องหลังแล้ว' : 'สลับเป็นกล้องหน้าแล้ว', 'info');
+}
+
+// ─── ความดังเสียงสาย & เสียงระบบแชร์หน้าจอ ──────────────────
 const _CALL_GAIN_KEY = 'orgchat_call_gain';
+const _SCREEN_AUDIO_KEY = 'orgchat_screen_audio';
+
+function isScreenShareAudioEnabled() {
+  try { return localStorage.getItem(_SCREEN_AUDIO_KEY) !== 'false'; } catch (e) { return true; }
+}
+function _syncScreenAudioUI() {
+  const on = isScreenShareAudioEnabled();
+  ['screenShareAudioToggle', 'settingsScreenAudioToggle'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.checked = on;
+  });
+  const pill = document.getElementById('sysAudioCallBtn');
+  if (pill) {
+    pill.setAttribute('aria-pressed', String(on));
+    const lbl = pill.querySelector('span');
+    if (lbl) lbl.textContent = on ? 'เสียงจอ: เปิด' : 'เสียงจอ: ปิด';
+    const ic = pill.querySelector('i, svg');
+    if (ic) { ic.setAttribute('data-lucide', on ? 'volume-2' : 'volume-x'); initIcons(); }
+  }
+}
+function setScreenShareAudio(enabled) {
+  const on = !!enabled;
+  try { localStorage.setItem(_SCREEN_AUDIO_KEY, on ? 'true' : 'false'); } catch (e) { }
+  _syncScreenAudioUI();
+  if (rtcState.sharingScreen) {
+    if (rtcState._sysAudioGain) {
+      rtcState._sysAudioGain.gain.value = on ? 1 : 0;
+      toast(on ? 'เปิดส่งเสียงระบบของหน้าจอแล้ว' : 'ปิดเสียงระบบของหน้าจอแล้ว', 'info');
+    } else if (on) {
+      toast('บันทึกแล้ว — กดหยุดแชร์แล้วแชร์ใหม่พร้อมติ๊ก "แชร์เสียงระบบ/แท็บ"', 'info');
+    }
+  }
+}
+if (typeof document !== 'undefined') setTimeout(_syncScreenAudioUI, 0);
+
+function _rtcAudioSender() {
+  const pc = rtcState.pc;
+  if (!pc) return null;
+  const tr = pc.getTransceivers().find(x =>
+    (x.sender && x.sender.track && x.sender.track.kind === 'audio') ||
+    (x.receiver && x.receiver.track && x.receiver.track.kind === 'audio')
+  );
+  return tr ? tr.sender : null;
+}
+
+function _cleanupScreenAudioMix(restoreMic = true) {
+  try {
+    if (restoreMic && rtcState._origMicTrack && rtcState._origMicTrack.readyState === 'live') {
+      const aSender = _rtcAudioSender();
+      if (aSender) aSender.replaceTrack(rtcState._origMicTrack).catch(() => { });
+      rtcState._origMicTrack.enabled = !rtcState.isMicMuted;
+    }
+  } catch (e) { }
+  try { rtcState._mixCtx && rtcState._mixCtx.state !== 'closed' && rtcState._mixCtx.close(); } catch (e) { }
+  rtcState._mixCtx = null;
+  rtcState._micGain = null;
+  rtcState._sysAudioGain = null;
+  rtcState._origMicTrack = null;
+}
+
 function _rtcLoadGain() {
-  try { const v = parseFloat(localStorage.getItem(_CALL_GAIN_KEY)); if (v >= 1 && v <= 4) return v; } catch (e) { }
-  return 2.0;   // ค่าเริ่มต้นดังกว่าเดิม 2 เท่า (ผู้ใช้แจ้งว่าเสียงสายเบา)
+  try { const v = parseFloat(localStorage.getItem(_CALL_GAIN_KEY)); if (v >= 1 && v <= 6) return v; } catch (e) { }
+  return 2.5;   // ค่าเริ่มต้นดังคมชัด 250%
 }
 function _rtcApplyGain() {
-  if (rtcState.gainNode) rtcState.gainNode.gain.value = rtcState.isSpeakerMuted ? 0 : (rtcState.gain || 2.0);
+  if (rtcState.gainNode) rtcState.gainNode.gain.value = rtcState.isSpeakerMuted ? 0 : (rtcState.gain || 2.5);
 }
 function _rtcBuildPlayback(stream, audioEl) {
   try {
@@ -7823,7 +8336,7 @@ function _rtcBuildPlayback(stream, audioEl) {
     const src = ctx.createMediaStreamSource(stream);
     const gain = ctx.createGain();
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -20; comp.knee.value = 24; comp.ratio.value = 10; comp.attack.value = 0.003; comp.release.value = 0.2;
+    comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 8; comp.attack.value = 0.002; comp.release.value = 0.16;
     const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
     src.connect(gain); gain.connect(comp); comp.connect(analyser); analyser.connect(ctx.destination);
     rtcState.playSrc = src; rtcState.gainNode = gain; rtcState.analyser = analyser;
@@ -7849,7 +8362,7 @@ function _rtcSyncVolumePanel() {
   if (icon) { icon.setAttribute('data-lucide', rtcState.isSpeakerMuted ? 'volume-x' : (pct > 200 ? 'volume-2' : 'volume-1')); initIcons(); }
 }
 function setCallGain(pct) {
-  const g = Math.max(1, Math.min(4, Number(pct) / 100 || 1));
+  const g = Math.max(1, Math.min(6, Number(pct) / 100 || 1));
   rtcState.gain = g;
   try { localStorage.setItem(_CALL_GAIN_KEY, String(g)); } catch (e) { }
   if (rtcState.isSpeakerMuted) rtcState.isSpeakerMuted = false;
@@ -7893,35 +8406,121 @@ function toggleSpeaker() {
 
 async function shareScreen() {
   if (!rtcState.pc) return;
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-    toast('อุปกรณ์/เบราว์เซอร์นี้ไม่รองรับการแชร์หน้าจอ (มือถือส่วนใหญ่ไม่รองรับ — ใช้คอมพิวเตอร์)', 'error');
+  if (rtcState.sharingScreen) { await rtcState.stopShare(); return; }   // กดซ้ำ = หยุดแชร์
+
+  const getDisplay = (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)
+    ? navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices)
+    : (navigator.getDisplayMedia ? navigator.getDisplayMedia.bind(navigator) : null);
+
+  if (!getDisplay) {
+    const ua = navigator.userAgent || '';
+    const isInApp = /Line|FBAN|FBAV|Instagram|MicroMessenger/i.test(ua);
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
+    if (isInApp) {
+      toast('แอป LINE/เบราว์เซอร์ในแอปไม่รองรับการแชร์หน้าจอ — กรุณาเปิดลิงก์นี้ใน Chrome หรือ Safari แทน', 'error');
+      return;
+    }
+    if (isMobile) {
+      await showAlert(
+        'เบราว์เซอร์มือถือนี้ยังไม่รองรับการแชร์หน้าจอ',
+        'Chrome / เบราว์เซอร์บนมือถือรุ่นนี้ปิดระบบแชร์หน้าจอไว้ (สามารถใช้คอมพิวเตอร์เพื่อแชร์จอ หรือกดปุ่ม "กล้อง" แล้วสลับเป็นกล้องหลังได้ครับ)',
+        { confirmText: 'เข้าใจแล้ว' }
+      );
+      return;
+    }
+    toast('เบราว์เซอร์นี้ไม่รองรับการแชร์หน้าจอ (หรือต้องเข้าผ่าน https://)', 'error');
     return;
   }
-  const sender = _rtcVideoSender();
-  if (!sender) { toast('สายนี้แชร์หน้าจอไม่ได้ ลองวางสายแล้วโทรใหม่', 'error'); return; }
-  if (rtcState.sharingScreen) { await rtcState.stopShare(); return; }   // กดซ้ำ = หยุดแชร์
+
+  const withSysAudio = isScreenShareAudioEnabled();
   let screenStream;
   try {
-    screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    try {
+      screenStream = await getDisplay({
+        video: true,
+        audio: withSysAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false
+      });
+    } catch (firstErr) {
+      if (firstErr && (firstErr.name === 'TypeError' || firstErr.name === 'OverconstrainedError')) {
+        screenStream = await getDisplay({ video: true });
+      } else {
+        throw firstErr;
+      }
+    }
   } catch (e) {
-    if (e.name === 'NotAllowedError') toast('ไม่ได้เลือกหน้าจอที่จะแชร์ (หรือเบราว์เซอร์ไม่อนุญาต)', 'info');
-    else if (e.name !== 'AbortError') toast('ไม่สามารถแชร์หน้าจอได้: ' + (e.message || e.name), 'error');
+    if (e.name === 'NotAllowedError') toast('ไม่ได้อนุญาตให้แชร์หน้าจอ', 'info');
+    else if (e.name !== 'AbortError') toast('เบราว์เซอร์มือถือรุ่นนี้ยังไม่รองรับการแชร์หน้าจอ: ' + (e.message || e.name), 'error');
     return;
   }
+
   const screenTrack = screenStream.getVideoTracks()[0];
+  let sender = _rtcVideoSender();
+  if (!sender && rtcState.pc) {
+    try {
+      const tr = rtcState.pc.addTransceiver(screenTrack, { direction: 'sendonly', streams: [screenStream] });
+      sender = tr.sender;
+    } catch (e) {
+      screenTrack.stop();
+      toast('สายนี้แชร์หน้าจอไม่ได้ ลองวางสายแล้วโทรใหม่', 'error');
+      return;
+    }
+  }
   const prevTrack = sender.track || null;           // กล้องเดิม (ถ้ามี) เพื่อสลับกลับเมื่อหยุดแชร์
   try {
-    await sender.replaceTrack(screenTrack);
+    if (sender.track !== screenTrack) await sender.replaceTrack(screenTrack);
   } catch (e) {
     screenTrack.stop();
     toast('ส่งภาพหน้าจอไม่สำเร็จ: ' + (e.message || e.name), 'error');
     return;
   }
+
+  // ผสมเสียงระบบ (จากแท็บ/หน้าจอ) เข้ากับไมค์เดิมผ่าน Web Audio เพื่อให้ได้ยินทั้งเสียงพูดและเสียงระบบ
+  _cleanupScreenAudioMix(false);
+  const sysAudioTrack = withSysAudio ? screenStream.getAudioTracks()[0] : null;
+  const aSender = _rtcAudioSender();
+  if (sysAudioTrack && aSender) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const mixCtx = new AC();
+      const dest = mixCtx.createMediaStreamDestination();
+      const micTrack = rtcState.localStream ? rtcState.localStream.getAudioTracks()[0] : null;
+      if (micTrack) {
+        const micSrc = mixCtx.createMediaStreamSource(new MediaStream([micTrack]));
+        const micGain = mixCtx.createGain();
+        micGain.gain.value = rtcState.isMicMuted ? 0 : 1;
+        micSrc.connect(micGain);
+        micGain.connect(dest);
+        rtcState._micGain = micGain;
+        rtcState._origMicTrack = micTrack;
+      }
+      const sysSrc = mixCtx.createMediaStreamSource(new MediaStream([sysAudioTrack]));
+      const sysGain = mixCtx.createGain();
+      sysGain.gain.value = 1;
+      sysSrc.connect(sysGain);
+      sysGain.connect(dest);
+      rtcState._sysAudioGain = sysGain;
+      rtcState._mixCtx = mixCtx;
+      if (mixCtx.state === 'suspended') mixCtx.resume().catch(() => { });
+      const mixedTrack = dest.stream.getAudioTracks()[0];
+      if (mixedTrack) await aSender.replaceTrack(mixedTrack);
+    } catch (e) {
+      console.warn('🔊 Mix system audio failed:', e);
+    }
+  } else if (withSysAudio && !sysAudioTrack) {
+    toast('แชร์จอแล้ว (เบราว์เซอร์ไม่ได้ส่งเสียงระบบ — ต้องติ๊ก "แชร์เสียงแท็บ/ระบบ" ตอนเลือกหน้าจอ)', 'info');
+  }
+
   rtcState.sharingScreen = true;
   rtcState.screenStream = screenStream;
   _rtcSignalMedia(true, true);
   const localVideo = document.getElementById('localVideo');
-  if (localVideo) { localVideo.srcObject = screenStream; document.getElementById('localVideoContainer')?.classList.remove('hidden'); }
+  const lvc = document.getElementById('localVideoContainer');
+  if (localVideo) {
+    localVideo.srcObject = screenStream;
+    if (lvc) { lvc.classList.add('is-screen'); lvc.classList.remove('hidden', 'is-rear'); }
+  }
+  _syncCallRotateBtn();
+  _scheduleCallHudAutoHide();
   const btn = document.getElementById('shareScreenBtn');
   btn?.setAttribute('aria-pressed', 'true');
 
@@ -7929,17 +8528,22 @@ async function shareScreen() {
   const stopShare = async () => {
     if (!rtcState.sharingScreen) return;
     rtcState.sharingScreen = false;
+    _cleanupScreenAudioMix(true);
     try { screenStream.getTracks().forEach(tr => tr.stop()); } catch (e) { }
     rtcState.screenStream = null;
     btn?.setAttribute('aria-pressed', 'false');
-    if (!rtcState.pc) return;
+    if (lvc) lvc.classList.remove('is-screen');
+    document.getElementById('activeCallModal')?.classList.remove('is-swapped');
+    document.getElementById('swapCallViewBtn')?.setAttribute('aria-pressed', 'false');
+    if (!rtcState.pc) { _syncCallRotateBtn(); return; }
     const camLive = !!(prevTrack && prevTrack.readyState === 'live');
     try { await sender.replaceTrack(camLive ? prevTrack : null); } catch (e) { }
     _rtcSignalMedia(camLive && !rtcState.isCamOff);
     if (localVideo) {
       if (camLive && rtcState.localStream) localVideo.srcObject = rtcState.localStream;
-      else document.getElementById('localVideoContainer')?.classList.add('hidden');
+      else if (lvc) lvc.classList.add('hidden');
     }
+    _syncCallRotateBtn();
     toast('หยุดแชร์หน้าจอแล้ว', 'info');
   };
   rtcState.stopShare = stopShare;
@@ -7953,6 +8557,8 @@ function initWebRTCSignaling() {
     console.warn('⚠️ Socket not available for WebRTC signaling');
     return;
   }
+  if (socket._rtcBound) return;
+  socket._rtcBound = true;
 
   socket.on('webrtc_signal', async (data) => {
     const { type, payload, sender, callType } = data;
@@ -7968,12 +8574,25 @@ function initWebRTCSignaling() {
           });
           return;
         }
+        // ยืนยันกลับไปยังเซิร์ฟเวอร์ทันทีว่าเครื่องผู้รับได้รับสายแล้ว (หยุดการส่ง LINE ซ้ำ)
+        try {
+          socket.emit('webrtc_signal', { target: sender, sender: _rtcMyUsername(), type: 'ringing', payload: null });
+        } catch (e) { }
         rtcState.isCaller = false;
         rtcState.remoteUser = sender;
         rtcState.callType = callType || 'audio';
         rtcState.pendingOffer = payload;
         rtcState.pendingIceCandidates = [];
         showIncomingCallUI(sender, rtcState.callType);
+        break;
+
+      case 'ringing':
+        ['callDuration', 'callDurationMobile'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el && (el.textContent === '00:00' || el.textContent.startsWith('กำลังโทร'))) {
+            el.textContent = 'กำลังเรียกสาย...';
+          }
+        });
         break;
 
       case 'answer':
@@ -8013,6 +8632,11 @@ function initWebRTCSignaling() {
 
       case 'busy':
         handleCallEnded(`${sender} กำลังคุยสายอื่นอยู่`);
+        break;
+
+      case 'call_dismissed':
+        stopRingtone();
+        if (!rtcState.pc) cleanupCall();
         break;
 
       case 'media': {
@@ -8063,6 +8687,12 @@ window.toggleMic = toggleMic;
 window.toggleCam = toggleCam;
 window.toggleSpeaker = toggleSpeaker;
 window.shareScreen = shareScreen;
+window.toggleCallLandscape = toggleCallLandscape;
+window.toggleCallHud = toggleCallHud;
+window.toggleCallViewSwap = toggleCallViewSwap;
+window.switchCallCamera = switchCallCamera;
+window.isScreenShareAudioEnabled = isScreenShareAudioEnabled;
+window.setScreenShareAudio = setScreenShareAudio;
 
 // ─── Wire up call buttons ─────────────────────────────────────
 if (voiceCallBtn) voiceCallBtn.addEventListener('click', () => initiateCall(false));
@@ -8117,6 +8747,14 @@ if (videoCallBtn) videoCallBtn.addEventListener('click', () => initiateCall(true
 function updateChatHeaderStatus() {
   const { type, id, name } = state.currentChat || {};
   if (!id || !chatHeaderStatus) return;
+  const typingSet = state.typingUsers?.[String(id).toLowerCase()];
+  if (typingSet && typingSet.size > 0) {
+    const names = [...typingSet].map(u => state.typingNames[u] || u);
+    chatHeaderStatus.textContent = type === 'room' ? `${names[0]} กำลังพิมพ์...` : 'กำลังพิมพ์...';
+    chatHeaderStatus.classList.add('tm-typing-lbl');
+    return;
+  }
+  chatHeaderStatus.classList.remove('tm-typing-lbl');
   const last = state.userStatusMap?.[id]?.last_activity;
   chatHeaderStatus.textContent = type === 'room' ? ''
     : state.onlineUsers.includes(id) || state.onlineUsers.includes(name) ? 'ออนไลน์'

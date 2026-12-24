@@ -270,28 +270,35 @@ def add_kb_category():
 @login_required
 def update_kb_category_settings():
     if not can_edit_knowledge_base():
-         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ในการจัดการหมวดหมู่"}), 403
-    data = request.json
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ในการจัดการหมวดหมู่"}), 403
+    data = request.json or {}
     cat_id = data.get("id")
     visibility = data.get("visibility")
     authorized_users = data.get("authorized_users", []) # List of usernames
+    new_name = (data.get("name") or "").strip() if "name" in data else None
     user = session.get("user", "Admin")
-    
+    org_id = get_current_org_id()
+
     if not cat_id or not visibility:
         return jsonify({"ok": False, "error": "ข้อมูลไม่ครบถ้วน"}), 400
-        
-    # Check if user has permission to edit THIS category (must be owner or Admin)
-    cat_info = next((c for c in database.get_categories("Admin", org_id=get_current_org_id()) if c["id"] == cat_id), None)
+    if new_name is not None and not new_name:
+        return jsonify({"ok": False, "error": "กรุณาระบุชื่อหมวดหมู่"}), 400
+    if new_name and len(new_name) > 80:
+        return jsonify({"ok": False, "error": "ชื่อหมวดหมู่ยาวเกิน 80 ตัวอักษร"}), 400
+
+    # Check if user has permission to edit THIS category (owner, org admin, or user with edit KB permission)
+    cat_info = next((c for c in database.get_categories("Admin", org_id=org_id) if str(c["id"]) == str(cat_id)), None)
     if not cat_info:
         return jsonify({"ok": False, "error": "ไม่พบหมวดหมู่"}), 404
-        
-    if user != "Admin" and cat_info["created_by"] != user:
-        return jsonify({"ok": False, "error": "คุณไม่ใช่เจ้าของหมวดหมู่นี้"}), 403
+
+    is_owner = str(cat_info.get("created_by") or "").lower() == str(user).lower()
+    if not (is_admin() or is_owner or can_edit_knowledge_base()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขหมวดหมู่นี้"}), 403
 
     try:
-        success = database.update_category_settings(cat_id, visibility, authorized_users)
+        success = database.update_category_settings(cat_info["id"], visibility, authorized_users, name=new_name)
         if success:
-            database.log_event(f"Updated KB category settings ID: {cat_id}", user=user, org_id=get_current_org_id())
+            database.log_event(f"Updated KB category settings ID: {cat_id}" + (f" (name={new_name})" if new_name else ""), user=user, org_id=org_id)
             return jsonify({"ok": True})
         return jsonify({"ok": False, "error": "ล้มเหลวในการบันทึกการตั้งค่า"}), 500
     except Exception as e:
@@ -335,7 +342,8 @@ def get_kb_category_access(cat_id):
     if not cat_info:
         return jsonify({"ok": False, "error": "ไม่พบหมวดหมู่"}), 404
         
-    if user != "Admin" and cat_info["created_by"] != user:
+    is_owner = str(cat_info.get("created_by") or "").lower() == str(user).lower()
+    if not (is_admin() or is_owner or can_edit_knowledge_base()):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงข้อมูลนี้"}), 403
 
     conn = database._get_conn()

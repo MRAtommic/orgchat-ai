@@ -106,11 +106,12 @@ def handle_disconnect(*args, **kwargs):
             username = session.get('user')
         if username:
             # Only set user offline in DB if they do not have another tab/socket active
-            if username not in online_users_registry.values():
+            still_online = _is_user_online(username)
+            if not still_online:
                 database.set_user_offline(username)
             socketio.emit('user_status_updated', {
                 'username': username,
-                'status': 'offline' if username not in online_users_registry.values() else 'online',
+                'status': 'offline' if not still_online else 'online',
             }, room=_presence_audience(username))
     except Exception as e:
         print(f"⚠️ Error in handle_disconnect: {e}", flush=True)
@@ -606,6 +607,21 @@ def trigger_system_cleanup():
         return _err500(e)
 
 
+def _user_room(username):
+    """Canonical lowercase personal room so mixed-case usernames always match."""
+    return f"user_{str(username or '').strip().lower()}"
+
+
+def _dm_room(username):
+    """Canonical lowercase DM room so mixed-case usernames always match."""
+    return f"dm_{str(username or '').strip().lower()}"
+
+
+def _is_user_online(username):
+    t = str(username or '').strip().lower()
+    return bool(t) and any(str(u).strip().lower() == t for u in online_users_registry.values())
+
+
 def _org_peers(username):
     """Usernames sharing at least one organization with `username` (includes self)."""
     conn = database._get_conn()
@@ -622,9 +638,9 @@ def _org_peers(username):
 def _presence_audience(username):
     """Socket rooms that should hear about `username` changing status: each org peer's personal room."""
     try:
-        return [f"user_{u}" for u in _org_peers(username)] or [f"user_{username}"]
+        return [_user_room(u) for u in _org_peers(username)] or [_user_room(username)]
     except Exception:
-        return f"user_{username}"
+        return _user_room(username)
 
 
 def _utc_iso(ts):
@@ -948,7 +964,7 @@ def _join_chat_rooms(username, only_room_ids=None):
     """ให้ซ็อกเก็ตของผู้ใช้เข้าห้องเรียลไทม์ครบ (dm_<ชื่อ> + room_<id> ทุกห้องที่เป็นสมาชิก) ตั้งแต่เปิดแอป
     เดิมเข้าห้องเฉพาะตอนกดเปิดแชทนั้น → ถ้าอยู่หน้าอื่นจะไม่ได้ข้อความทันที ต้องรอโพลล์ทุก 15 วินาที"""
     try:
-        join_room(f"dm_{username}")
+        join_room(_dm_room(username))
         for rid in (only_room_ids if only_room_ids is not None else database.get_room_ids_for_user(username)):
             join_room(f"room_{rid}")
     except Exception as e:
@@ -1230,9 +1246,9 @@ def send_unified_message():
         res_dm_data = res_data.copy()
         res_dm_data["type"] = "dm"
         res_dm_data["sender_id"] = user
-        socketio.emit('new_message', res_dm_data, room=f"dm_{cid}")
+        socketio.emit('new_message', res_dm_data, room=_dm_room(cid))
         # To Sender (self)
-        socketio.emit('new_message', res_dm_data, room=f"dm_{user}")
+        socketio.emit('new_message', res_dm_data, room=_dm_room(user))
 
     for _th in _deferred:
         _th.start()
@@ -1257,7 +1273,7 @@ def chat_mark_read():
     else:
         database.mark_dm_read(username, cid, int(max_id))
         # For DM, we notify the sender that we read their messages
-        socketio.emit("read_update", {"type": "dm", "id": username, "user": username, "max_id": int(max_id)}, room=f"dm_{cid}")
+        socketio.emit("read_update", {"type": "dm", "id": username, "user": username, "max_id": int(max_id)}, room=_dm_room(cid))
         
     return jsonify({"ok": True})
 
@@ -1279,7 +1295,7 @@ def handle_bot_response(cid, user_text, ctype, original_sender=None, image_data=
             if is_injection:
                 database.log_audit_event(original_sender or "Anonymous", "SECURITY_ALERT_PROMPT_INJECTION", f"Blocked injection phrase: '{triggered_phrase}' in chat", "SOCKET_IO", org_id=org_id)
                 reject_msg = "⚠️ ขออภัยค่ะพี่ ระบบความปลอดภัย (AI Security Guardrail) ตรวจพบคำสั่งที่มีความเสี่ยงต่อความปลอดภัยขององค์กร จึงไม่สามารถประมวลผลคำสั่งนี้ได้ หากมีข้อสงสัยกรุณาติดต่อผู้ดูแลระบบนะคะ 🙏"
-                socket_room = f"room_{cid}" if ctype == "room" else f"dm_{original_sender}"
+                socket_room = f"room_{cid}" if ctype == "room" else _dm_room(original_sender)
                 socketio.emit('ai_chunk', {"cid": cid, "ctype": ctype, "chunk": reject_msg, "is_start": True}, room=socket_room)
                 socketio.emit('bot_stopped_typing', {'room_id': cid, 'type': ctype}, room=socket_room)
                 return
@@ -1410,7 +1426,7 @@ def handle_bot_response(cid, user_text, ctype, original_sender=None, image_data=
             )
         
         response_text = ""
-        socket_room = f"room_{cid}" if ctype == "room" else f"dm_{original_sender}"
+        socket_room = f"room_{cid}" if ctype == "room" else _dm_room(original_sender)
         
         # Mark as typing
         socketio.emit('bot_typing', {'room_id': cid, 'type': ctype}, room=socket_room)
@@ -1495,9 +1511,9 @@ def handle_bot_response(cid, user_text, ctype, original_sender=None, image_data=
                 "attachments": [],
                 "timestamp": datetime.utcnow().isoformat() + "Z"
             }
-            socketio.emit('new_message', res_dm_data, room=f"dm_{original_sender}")
+            socketio.emit('new_message', res_dm_data, room=_dm_room(original_sender))
             if cid and str(cid) != str(original_sender):
-                socketio.emit('new_message', res_dm_data, room=f"dm_{cid}")
+                socketio.emit('new_message', res_dm_data, room=_dm_room(cid))
             # NEW: Send push notification to the user who mentioned the bot in DM
             if original_sender:
                 send_push_notification(original_sender, "AI-Assistant ตอบกลับคุณ", response_text[:100], url='#chat')
@@ -2160,7 +2176,8 @@ def on_join(data):
     room = (data or {}).get('room') if isinstance(data, dict) else None
     username = session.get('user')
     if room and _may_join_socket_room(room, username):
-        join_room(room)
+        r_str = room.strip()
+        join_room(r_str.lower() if r_str.lower().startswith(("user_", "dm_")) else r_str)
     elif room:
         logger.warning(f"🚫 [socket] {username} was refused joining '{room}'")
 
@@ -2192,7 +2209,7 @@ def handle_user_online(data):
         database.set_user_online(username, room)
         
         # User joins their own personal room for WebRTC signaling
-        join_room(f"user_{username}")
+        join_room(_user_room(username))
         _join_chat_rooms(username)
         
         # Notify all users in the room about new Online status
@@ -2211,8 +2228,9 @@ def handle_webrtc_ready(data=None):
     username = session.get("user")
     if not username:
         return
-    join_room(f"user_{username}")
+    join_room(_user_room(username))
     _deliver_pending_call(username)
+    online_users_registry[request.sid] = username
 
 
 @socketio.on('presence_ping')
@@ -2222,10 +2240,10 @@ def handle_presence_ping(data=None):
         username = session.get("user")
         if not username:
             return
-        was = username in online_users_registry.values()
+        was = _is_user_online(username)
         online_users_registry[request.sid] = username
         database.touch_user(username, (data or {}).get('room'))
-        join_room(f"user_{username}")
+        join_room(_user_room(username))
         _join_chat_rooms(username)          # ห้องใหม่ที่เพิ่งถูกเพิ่มเข้ามา (ถ้าพลาด) จะเข้าในจังหวะ heartbeat
         if not was:
             emit('user_status_updated', {'username': username, 'status': 'online'}, room=_presence_audience(username))
@@ -2243,10 +2261,11 @@ def handle_user_offline():
             return
         
         online_users_registry.pop(request.sid, None)
-        if username not in online_users_registry.values():
+        still_online = _is_user_online(username)
+        if not still_online:
             database.set_user_offline(username)
         emit('user_status_updated', {'username': username,
-                                     'status': 'offline' if username not in online_users_registry.values() else 'online'},
+                                     'status': 'offline' if not still_online else 'online'},
              room=_presence_audience(username))
         
         logger.info(f"[OFFLINE] {username} went offline")
@@ -2272,8 +2291,8 @@ def _display_name_of(username):
 def _typing_audience(sender, chat_type, chat_id):
     """คนที่ควรเห็นว่า sender กำลังพิมพ์: แชทส่วนตัว = คู่สนทนา (ต้องอยู่องค์กรเดียวกัน/เคยคุยกัน), ห้อง = สมาชิกห้องที่เหลือ (ผู้พิมพ์ต้องเป็นสมาชิก)"""
     if chat_type == 'dm':
-        target = str(chat_id or '')
-        if not target or target == sender or target == 'ai-assistant' or not _can_call(sender, target):
+        target = str(chat_id or '').strip()
+        if not target or target.lower() == str(sender or '').strip().lower() or target.lower() == 'ai-assistant' or not _can_call(sender, target):
             return []
         return [target]
     if chat_type == 'room':
@@ -2313,7 +2332,7 @@ def _relay_typing(event_name, data):
     payload = {'username': username, 'display_name': _display_name_of(username),
                'chat_type': chat_type, 'chat_id': receiver_chat_id, 'room_id': receiver_chat_id}
     for u in audience:
-        emit(event_name, payload, room=f"user_{u}")
+        emit(event_name, payload, room=_user_room(u))
 
 
 @socketio.on('user_typing')
@@ -2419,15 +2438,17 @@ def handle_get_online_users():
         emit('error', {'msg': str(e)})
 
 
-_RTC_TYPES = {'offer', 'answer', 'ice', 'reject', 'end', 'busy', 'media'}   # 'media' = แจ้งอีกฝั่งว่าเปิด/ปิดภาพวิดีโอ (กล้อง/แชร์จอ)
+_RTC_TYPES = {'offer', 'answer', 'ice', 'reject', 'end', 'busy', 'media', 'ringing'}   # 'media' = แจ้งอีกฝั่งว่าเปิด/ปิดภาพวิดีโอ (กล้อง/แชร์จอ), 'ringing' = ผู้รับได้รับ offer แล้ว
 _rtc_last_offer = {}    # sender -> เวลาที่ส่ง offer ล่าสุด (กันยิงรัว/สแปมแจ้งเตือน)
 
 # ── สายค้างสำหรับผู้รับที่ "ยังไม่ได้เปิดแอป" ─────────────────────────────────
 # เก็บ offer + ICE ของผู้โทรไว้ _PENDING_TTL วินาที แล้วส่งให้ทันทีที่ผู้รับเปิดแอป/ซ็อกเก็ตเชื่อมต่อ (คู่กับแจ้งเตือนแบบ push)
 # ถ้าไม่มีใครรับจนหมดเวลา หรือผู้โทรวางก่อน → ส่งแจ้งเตือน "สายที่ไม่ได้รับ"
 _PENDING_TTL = 45
-_pending_calls = {}          # ผู้รับ -> {'sender','payload','callType','ts','ice':[]}
+_pending_calls = {}          # ผู้รับ (lowercase) -> {'sender','payload','callType','ts','ice':[]}
 _pending_lock = threading.Lock()
+_rtc_ring_acked = {}         # (sender_lower, target_lower) -> ts when callee confirmed 'ringing'/'answer'/etc.
+_rtc_live_offers = {}        # (sender_lower, target_lower) -> {'sender','target','payload','callType','ts','ice':[],'ended':False}
 
 
 def _missed_call_push(target, sender):
@@ -2439,11 +2460,12 @@ def _missed_call_push(target, sender):
 
 
 def _expire_pending(target, sender, ts):
+    tkey = str(target or '').strip().lower()
     with _pending_lock:
-        cur = _pending_calls.get(target)
-        if not cur or cur['ts'] != ts or cur['sender'] != sender:
+        cur = _pending_calls.get(tkey)
+        if not cur or cur['ts'] != ts or str(cur['sender']).lower() != str(sender).lower():
             return
-        _pending_calls.pop(target, None)
+        _pending_calls.pop(tkey, None)
     _missed_call_push(target, sender)
 
 
@@ -2493,9 +2515,10 @@ def _line_call_push(target, sender, call_type):
 
 def _ring_again(target, sender, ts):
     """ยังไม่มีใครรับ → แจ้งเตือนสายเข้าซ้ำ (เหมือนเสียงเรียกเข้าที่ดังต่อเนื่อง)"""
+    tkey = str(target or '').strip().lower()
     with _pending_lock:
-        cur = _pending_calls.get(target)
-        if not cur or cur['ts'] != ts or cur['sender'] != sender:
+        cur = _pending_calls.get(tkey)
+        if not cur or cur['ts'] != ts or str(cur['sender']).lower() != str(sender).lower():
             return
         ctype = cur['callType']
     try:
@@ -2506,11 +2529,12 @@ def _ring_again(target, sender, ts):
 
 def _clear_pending(target, sender=None, missed=False):
     """ลบสายค้าง (ผู้โทรวาง/ยกเลิก); missed=True → แจ้ง 'สายที่ไม่ได้รับ' ให้ผู้รับ"""
+    tkey = str(target or '').strip().lower()
     with _pending_lock:
-        cur = _pending_calls.get(target)
-        if not cur or (sender and cur['sender'] != sender):
+        cur = _pending_calls.get(tkey)
+        if not cur or (sender and str(cur['sender']).lower() != str(sender).lower()):
             return False
-        _pending_calls.pop(target, None)
+        _pending_calls.pop(tkey, None)
     if missed:
         _missed_call_push(target, cur['sender'])
     return True
@@ -2518,19 +2542,20 @@ def _clear_pending(target, sender=None, missed=False):
 
 def _deliver_pending_call(username):
     """ผู้รับเพิ่งออนไลน์ → ส่งสายที่ค้างอยู่ (offer แล้วตามด้วย ICE ของผู้โทร) ถ้ายังไม่หมดเวลา"""
+    ukey = str(username or '').strip().lower()
     with _pending_lock:
-        cur = _pending_calls.get(username)
+        cur = _pending_calls.get(ukey)
         if not cur:
             return False
         if time.time() - cur['ts'] > _PENDING_TTL:
-            _pending_calls.pop(username, None)
+            _pending_calls.pop(ukey, None)
             expired = True
         else:
-            _pending_calls.pop(username, None)
+            _pending_calls.pop(ukey, None)
             expired = False
     if expired:
         return False
-    room = f"user_{username}"
+    room = _user_room(ukey)
     emit('webrtc_signal', {'type': 'offer', 'payload': cur['payload'], 'sender': cur['sender'],
                            'callType': cur['callType'], 'late': True}, room=room)
     for cand in cur['ice']:
@@ -2541,19 +2566,54 @@ def _deliver_pending_call(username):
 
 def _can_call(sender, target):
     """โทรหาได้เฉพาะคนในองค์กรเดียวกัน; ผู้ใช้ที่ไม่มีองค์กรโทรได้เฉพาะคนที่เคยคุยส่วนตัวด้วยกัน"""
-    peers = _org_peers(sender)
-    if target in peers:
+    peers = {str(p).strip().lower() for p in _org_peers(sender)}
+    s_low = str(sender or '').strip().lower()
+    t_low = str(target or '').strip().lower()
+    if t_low in peers:
         return True
-    if peers == {sender}:
+    if peers == {s_low}:
         conn = database._get_conn()
         try:
             r = conn.execute(
-                "SELECT 1 FROM private_messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?) LIMIT 1",
+                "SELECT 1 FROM private_messages WHERE (sender = ? COLLATE NOCASE AND recipient = ? COLLATE NOCASE) "
+                "OR (sender = ? COLLATE NOCASE AND recipient = ? COLLATE NOCASE) LIMIT 1",
                 (sender, target, target, sender)).fetchone()
         finally:
             conn.close()
         return bool(r)
     return False
+
+
+def _stale_online_escalation(sender, target, call_type, ts):
+    """หาก target เหมือนออนไลน์อยู่แต่ไม่ส่ง ringing/answer/reject กลับมาใน 2.5 วินาที (เช่น แท็บหลับ/ซ็อกเก็ตค้าง)
+    ให้สำรองสายใน _pending_calls + ส่ง Web Push & LINE แจ้งเตือนทันที — ถ้าผู้รับรับ/ปฏิเสธไปแล้วจะไม่ส่งซ้ำ"""
+    key = (str(sender).lower(), str(target).lower())
+    with _pending_lock:
+        if _rtc_ring_acked.get(key, 0) >= ts:
+            return
+        live = _rtc_live_offers.get(key)
+        if not live or live['ts'] != ts or live.get('ended'):
+            return
+        tkey = str(target).lower()
+        if tkey not in _pending_calls:
+            _pending_calls[tkey] = {
+                'sender': sender, 'payload': live['payload'],
+                'callType': call_type, 'ts': ts, 'ice': list(live['ice'])
+            }
+    try:
+        notified = _call_push(target, sender, call_type, renotify=True)
+    except Exception:
+        notified = 0
+    line_ok = _line_call_push(target, sender, call_type)
+    try:
+        socketio.emit('webrtc_signal', {'type': 'ringing_offline', 'sender': target,
+                                        'payload': {'notified': bool(notified), 'line': bool(line_ok), 'ttl': _PENDING_TTL}},
+                      room=_user_room(sender))
+    except Exception:
+        pass
+    tmr = threading.Timer(_PENDING_TTL + 1, _expire_pending, args=(target, sender, ts))
+    tmr.daemon = True
+    tmr.start()
 
 
 @chat_bp.route("/api/webrtc/ice")
@@ -2579,8 +2639,11 @@ def handle_webrtc_signal(data):
         return
     sig_type = data.get('type')
     target = data.get('target')
-    if sig_type not in _RTC_TYPES or not target or not isinstance(target, str) or target == sender:
+    if sig_type not in _RTC_TYPES or not target or not isinstance(target, str) or target.strip().lower() == sender.strip().lower():
         return
+    target = target.strip()
+    target_key = target.lower()
+    sender_key = sender.strip().lower()
     try:
         if len(json.dumps(data.get('payload'), default=str)) > 20000:
             return
@@ -2596,25 +2659,42 @@ def handle_webrtc_signal(data):
 
     logger.info(f"📡 [WebRTC] {sig_type.upper()} from {sender} -> {target}")
 
-    target_online = target in online_users_registry.values()
+    # Callee ACK ('ringing', 'answer', 'reject', 'busy') proves callee received/handled the offer
+    if sig_type in ('ringing', 'answer', 'reject', 'busy'):
+        with _pending_lock:
+            _rtc_ring_acked[(target_key, sender_key)] = time.time()
+            if sig_type in ('answer', 'reject', 'busy'):
+                live = _rtc_live_offers.pop((target_key, sender_key), None)
+                if live:
+                    live['ended'] = True
+                _pending_calls.pop(sender_key, None)
+            else:
+                _pending_calls.pop(sender_key, None)
+
+    target_online = _is_user_online(target)
 
     if sig_type == 'offer':
         now = time.time()
-        if now - _rtc_last_offer.get(sender, 0) < 2:
+        if now - _rtc_last_offer.get(sender_key, 0) < 2:
             return
-        _rtc_last_offer[sender] = now
-        notified = 0
-        try:
-            notified = _call_push(target, sender, out.get('callType', 'audio'), renotify=True)
-        except Exception as e:
-            logger.error(f"⚠️ [WebRTC] Push notification failed: {e}")
+        _rtc_last_offer[sender_key] = now
+        with _pending_lock:
+            _rtc_live_offers[(sender_key, target_key)] = {
+                'sender': sender, 'target': target, 'payload': out.get('payload'),
+                'callType': out.get('callType', 'audio'), 'ts': now, 'ice': [], 'ended': False
+            }
         if not target_online:
+            notified = 0
+            try:
+                notified = _call_push(target, sender, out.get('callType', 'audio'), renotify=True)
+            except Exception as e:
+                logger.error(f"⚠️ [WebRTC] Push notification failed: {e}")
             # ผู้รับยังไม่ได้เปิดแอป → เก็บสายไว้ส่งทันทีที่เขาเปิด (45 วินาที) + แจ้งเตือนซ้ำทุก 8 วินาทีเหมือนเสียงเรียกเข้า
             # + ส่ง LINE สำรอง + บอกผู้โทรว่าส่งถึงผู้รับทางไหนได้บ้าง (ไม่ตัดสาย)
             line_ok = _line_call_push(target, sender, out.get('callType', 'audio'))
             with _pending_lock:
-                _pending_calls[target] = {'sender': sender, 'payload': out.get('payload'), 'callType': out.get('callType', 'audio'),
-                                          'ts': now, 'ice': []}
+                _pending_calls[target_key] = {'sender': sender, 'payload': out.get('payload'), 'callType': out.get('callType', 'audio'),
+                                              'ts': now, 'ice': []}
             tmr = threading.Timer(_PENDING_TTL + 1, _expire_pending, args=(target, sender, now))
             tmr.daemon = True
             tmr.start()
@@ -2624,21 +2704,43 @@ def handle_webrtc_signal(data):
                 rt.start()
             emit('webrtc_signal', {'type': 'ringing_offline', 'sender': target,
                                    'payload': {'notified': bool(notified), 'line': bool(line_ok), 'ttl': _PENDING_TTL}},
-                 room=f"user_{sender}")
+                 room=_user_room(sender))
             return
-    elif not target_online:
-        # ผู้รับยังไม่ออนไลน์: ICE ของผู้โทรเก็บไว้ส่งพร้อม offer; ผู้โทรวาง/ยกเลิก → ลบสายค้างและแจ้งสายที่ไม่ได้รับ
-        if sig_type == 'ice':
-            with _pending_lock:
-                cur = _pending_calls.get(target)
-                if cur and cur['sender'] == sender and len(cur['ice']) < 60:
+        # target ดูเหมือนออนไลน์: รอ 2.5 วินาที ถ้าไม่มีสัญญาณ ringing/reject/answer ตอบกลับค่อยยิง Push + LINE (กันแจ้งเตือนค้างเด้งทีหลังเมื่อผู้ใช้กดปฏิเสธแล้ว)
+        if not current_app.config.get("TESTING"):
+            esc = threading.Timer(2.5, _stale_online_escalation, args=(sender, target, out.get('callType', 'audio'), now))
+            esc.daemon = True
+            esc.start()
+    elif sig_type == 'ice':
+        with _pending_lock:
+            live = _rtc_live_offers.get((sender_key, target_key))
+            if live and len(live['ice']) < 60:
+                live['ice'].append(out.get('payload'))
+            if not target_online:
+                cur = _pending_calls.get(target_key)
+                if cur and str(cur['sender']).lower() == sender_key and len(cur['ice']) < 60:
                     cur['ice'].append(out.get('payload'))
-            return
-        if sig_type in ('end', 'reject', 'busy'):
+                return
+    elif sig_type in ('end', 'reject', 'busy'):
+        with _pending_lock:
+            live = _rtc_live_offers.get((sender_key, target_key))
+            if live:
+                live['ended'] = True
+        if not target_online:
+            if sig_type in ('reject', 'busy'):
+                emit('webrtc_signal', {'type': 'call_dismissed', 'sender': target, 'payload': {'reason': sig_type}},
+                     room=_user_room(sender), include_self=False)
             _clear_pending(target, sender, missed=(sig_type == 'end'))
             return
+        elif sig_type == 'end':
+            _clear_pending(target, sender, missed=False)
 
-    emit('webrtc_signal', out, room=f"user_{target}")
+    if sig_type in ('answer', 'reject', 'busy'):
+        # แจ้งแท็บ/อุปกรณ์อื่นของผู้รับสายด้วย (ทั้งกรณีรับสายแล้วและปฏิเสธสาย) เพื่อหยุดเสียงเรียกเข้าทุกเบราว์เซอร์พร้อมกัน
+        emit('webrtc_signal', {'type': 'call_dismissed', 'sender': target, 'payload': {'reason': sig_type}},
+             room=_user_room(sender), include_self=False)
+
+    emit('webrtc_signal', out, room=_user_room(target))
 
 
 def daily_morning_summary():

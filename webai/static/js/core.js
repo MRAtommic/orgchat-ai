@@ -962,6 +962,7 @@ function _askDialog(title, message, { type, confirmText, cancelText } = {}, isAl
     // คำถามที่ย้อนไม่ได้มีไอคอนในวงสีแดงอ่อนหน้าหัวข้อ ให้เห็นก่อนอ่านว่าต้องระวัง
     const icon = danger ? (/ลบ/.test(confirmText || '') ? 'trash-2' : 'triangle-alert') : '';
     modal.className = 'ui ui-modal ask' + (icon ? ' has-ic' : '');
+    modal.style.zIndex = '9600';
     modal.innerHTML = `
       <form role="alertdialog" aria-modal="true" aria-label="${escHtml(title)}">
         <header><h2>${escHtml(title)}</h2>${icon ? `<span class="ask-ic" aria-hidden="true"><i data-lucide="${icon}"></i></span>` : ''}</header>
