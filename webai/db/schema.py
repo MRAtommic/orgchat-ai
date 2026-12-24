@@ -956,9 +956,25 @@ def init_db(conn=None):
         cursor.execute("ALTER TABLE drive_logs ADD COLUMN local_filepath TEXT")
     except Exception:
         pass
+    for _col_ddl in [
+        "ALTER TABLE drive_logs ADD COLUMN doc_uid TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN drive_file_id TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN folder_id TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN folder_name TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN sheet_name TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN file_sha256 TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN ai_confidence REAL",
+        "ALTER TABLE drive_logs ADD COLUMN ai_reason TEXT",
+    ]:
+        try:
+            cursor.execute(_col_ddl)
+        except Exception:
+            pass
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_drive_logs_created_at ON drive_logs(created_at)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_drive_logs_filename ON drive_logs(filename)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_drive_logs_org_id ON drive_logs(org_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_drive_logs_doc_uid ON drive_logs(doc_uid)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_drive_logs_org_sha ON drive_logs(org_id, file_sha256)")
 
     # --- Offline-First Resilient Upload Queue ---
     cursor.execute("""
@@ -1467,6 +1483,35 @@ def init_db(conn=None):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_tracking_org_ym ON usage_tracking(org_id, year_month)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_quotations_org_created ON quotations(org_id, created_at)")
 
+    # ══════════════════════════════════════════════════════
+    # Multi-Workspace Per-Org Member Settings & Isolation Columns
+    # ══════════════════════════════════════════════════════
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS org_member_settings (
+            organization_id INTEGER NOT NULL,
+            username TEXT NOT NULL,
+            department TEXT DEFAULT 'General',
+            position TEXT DEFAULT '',
+            is_active INTEGER DEFAULT 1,
+            can_view_kb INTEGER DEFAULT 0,
+            can_edit_kb INTEGER DEFAULT 0,
+            can_delete_kb INTEGER DEFAULT 0,
+            can_view_financial INTEGER DEFAULT 0,
+            can_manage_leave INTEGER DEFAULT 0,
+            can_use_ai INTEGER DEFAULT 1,
+            can_claim_expense INTEGER DEFAULT 1,
+            can_broadcast_line INTEGER DEFAULT 0,
+            can_manage_peak INTEGER DEFAULT 0,
+            can_issue_salary_cert INTEGER DEFAULT 0,
+            line_permissions TEXT DEFAULT 'report,links,reconcile,search,folder,leave',
+            clearance_level TEXT DEFAULT 'employee',
+            notes TEXT DEFAULT '',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (organization_id, username),
+            FOREIGN KEY(organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+        )
+    """)
+
     # คอลัมน์ที่ migration ก่อนหน้านี้พยายามเพิ่มก่อนที่ตารางจะถูกสร้าง (ฐานข้อมูลใหม่จึงขาดคอลัมน์และบางหน้าล่มด้วย "no such column")
     # เพิ่มซ้ำตรงนี้หลังสร้างทุกตารางแล้ว (idempotent: ถ้ามีอยู่แล้วจะข้ามเงียบ ๆ)
     for _tbl, _col, _ddl in (
@@ -1475,6 +1520,13 @@ def init_db(conn=None):
         ("user_settings", "ui_font", "TEXT DEFAULT NULL"),
         ("user_settings", "ui_font_size", "TEXT DEFAULT NULL"),
         ("user_settings", "ui_accent", "TEXT DEFAULT NULL"),
+        ("notifications", "org_id", "INTEGER DEFAULT 1"),
+        ("group_messages", "org_id", "INTEGER DEFAULT 1"),
+        ("search_history", "org_id", "INTEGER DEFAULT 1"),
+        ("lunch_places", "org_id", "INTEGER DEFAULT 1"),
+        ("user_profiles", "active_line_org_id", "INTEGER DEFAULT NULL"),
+        ("org_member_settings", "can_issue_salary_cert", "INTEGER DEFAULT 0"),
+        ("user_settings", "can_issue_salary_cert", "INTEGER DEFAULT 0"),
     ):
         try:
             _have = {r[1] for r in cursor.execute(f"PRAGMA table_info({_tbl})").fetchall()}
@@ -1482,6 +1534,83 @@ def init_db(conn=None):
                 cursor.execute(f"ALTER TABLE {_tbl} ADD COLUMN {_col} {_ddl}")
         except sqlite3.OperationalError:
             pass
+
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_notifications_user_org_read ON notifications(username, org_id, is_read, timestamp)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_org_member_settings_user ON org_member_settings(username, organization_id)")
+
+    # ── HR Documents: Salary Certificates (per-org isolated) ──
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS salary_certificates (
+            id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id                  INTEGER NOT NULL,
+            doc_no                  TEXT NOT NULL,
+            lang                    TEXT NOT NULL DEFAULT 'th',
+            issue_date              TEXT NOT NULL,
+            employee_username       TEXT DEFAULT '',
+            employee_prefix         TEXT DEFAULT '',
+            employee_name           TEXT NOT NULL,
+            id_card_or_passport     TEXT DEFAULT '',
+            nationality             TEXT DEFAULT '',
+            position                TEXT DEFAULT '',
+            department              TEXT DEFAULT '',
+            employment_type         TEXT DEFAULT 'full_time',
+            start_date              TEXT DEFAULT '',
+            base_salary             REAL NOT NULL DEFAULT 0,
+            allowance_position      REAL NOT NULL DEFAULT 0,
+            allowance_other         REAL NOT NULL DEFAULT 0,
+            allowance_other_label   TEXT DEFAULT '',
+            total_income            REAL NOT NULL DEFAULT 0,
+            addressee               TEXT DEFAULT '',
+            purpose                 TEXT DEFAULT 'bank_loan',
+            visa_leave_start        TEXT DEFAULT '',
+            visa_leave_end          TEXT DEFAULT '',
+            visa_return_date        TEXT DEFAULT '',
+            signatory_name          TEXT DEFAULT '',
+            signatory_position      TEXT DEFAULT '',
+            hr_phone                TEXT DEFAULT '',
+            sign_mode               TEXT NOT NULL DEFAULT 'wet',
+            drive_file_link         TEXT DEFAULT '',
+            issued_by               TEXT DEFAULT '',
+            created_at              TEXT NOT NULL,
+            UNIQUE(org_id, doc_no)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_salary_certs_org_id ON salary_certificates(org_id, id DESC)")
+
+    # Idempotent backfill: seed org_member_settings for existing memberships from global settings/profiles
+    try:
+        cursor.execute("""
+            INSERT OR IGNORE INTO org_member_settings (
+                organization_id, username, department, position, is_active,
+                can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
+                can_manage_leave, can_use_ai, can_claim_expense,
+                can_broadcast_line, can_manage_peak, line_permissions,
+                clearance_level, notes
+            )
+            SELECT
+                om.organization_id,
+                om.username,
+                COALESCE(up.department, 'General'),
+                COALESCE(up.position, ''),
+                COALESCE(s.is_active, 1),
+                COALESCE(s.can_view_kb, CASE WHEN om.role = 'admin' THEN 1 ELSE 0 END),
+                COALESCE(s.can_edit_kb, CASE WHEN om.role = 'admin' THEN 1 ELSE 0 END),
+                COALESCE(s.can_delete_kb, CASE WHEN om.role = 'admin' THEN 1 ELSE 0 END),
+                COALESCE(s.can_view_financial, CASE WHEN om.role = 'admin' THEN 1 ELSE 0 END),
+                COALESCE(s.can_manage_leave, CASE WHEN om.role = 'admin' THEN 1 ELSE 0 END),
+                COALESCE(s.can_use_ai, 1),
+                COALESCE(s.can_claim_expense, 1),
+                COALESCE(s.can_broadcast_line, CASE WHEN om.role = 'admin' THEN 1 ELSE 0 END),
+                COALESCE(s.can_manage_peak, CASE WHEN om.role = 'admin' THEN 1 ELSE 0 END),
+                COALESCE(s.line_permissions, 'report,links,reconcile,search,folder,leave'),
+                COALESCE(s.clearance_level, 'employee'),
+                COALESCE(s.notes, '')
+            FROM organization_members om
+            LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
+            LEFT JOIN user_settings s ON om.username = s.username COLLATE NOCASE
+        """)
+    except Exception as _oms_err:
+        logger.warning(f"org_member_settings backfill notice: {_oms_err}")
 
     conn.commit()
 

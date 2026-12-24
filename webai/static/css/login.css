@@ -106,6 +106,62 @@
 #loginOverlay .lx-input:focus { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
 #loginOverlay .lx-input:-webkit-autofill { -webkit-text-fill-color: var(--text); box-shadow: inset 0 0 0 60px var(--card); }
 
+/* ── Post-Login Workspace Picker (#orgSelectPanel) ──────── */
+#loginOverlay .lx-org-pick { display: flex; flex-direction: column; gap: 12px; }
+#loginOverlay .lx-org-pick .lx-title { margin-bottom: 2px; }
+#loginOverlay .lx-org-sub { --fs: 14px; color: var(--muted); margin-bottom: 6px; }
+#loginOverlay .lx-org-list { display: flex; flex-direction: column; gap: 8px; max-height: 290px; overflow-y: auto; }
+#loginOverlay .lx-org-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, transform .1s;
+}
+#loginOverlay .lx-org-card:hover { border-color: var(--accent); background: var(--fill); }
+#loginOverlay .lx-org-card:active { transform: scale(.99); }
+#loginOverlay .lx-org-badge-ic {
+  --fs: 16px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+#loginOverlay .lx-org-info { flex: 1; min-width: 0; }
+#loginOverlay .lx-org-info b { --fs: 15px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#loginOverlay .lx-org-info small { --fs: 12px; display: block; color: var(--muted); }
+#loginOverlay .lx-org-arrow { width: 18px; height: 18px; color: var(--muted); flex: none; }
+#loginOverlay .lx-org-actions { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+#loginOverlay .lx-org-create-btn {
+  --fs: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  border: 1px dashed var(--accent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--link);
+  font-weight: 600;
+  cursor: pointer;
+}
+#loginOverlay .lx-org-create-btn:hover { background: var(--fill); }
+#loginOverlay .lx-org-create-btn svg { width: 17px; height: 17px; }
+
 #loginOverlay .lx-eye {
   position: absolute;
   top: 2px;

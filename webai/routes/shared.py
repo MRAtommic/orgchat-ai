@@ -58,6 +58,37 @@ def is_production() -> bool:
     return bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
 
 
+def get_ua_fingerprint(req) -> str:
+    """Stable User-Agent family & OS fingerprint.
+    Resistant to browser version updates or navigation/fetch variance,
+    while detecting cross-device/browser session hijacking.
+    Returns empty string if User-Agent header is missing/blank.
+    """
+    ua = req.user_agent
+    platform = (ua.platform or "").lower()
+    browser = (ua.browser or "").lower()
+    if platform or browser:
+        return f"{platform}:{browser}"
+    raw = (req.headers.get("User-Agent") or "").lower()
+    if not raw.strip():
+        return ""
+    p = (
+        "win" if "windows" in raw
+        else "mac" if ("macintosh" in raw or "mac os" in raw)
+        else "android" if "android" in raw
+        else "ios" if ("iphone" in raw or "ipad" in raw)
+        else "other"
+    )
+    b = (
+        "chrome" if ("chrome" in raw or "crios" in raw)
+        else "firefox" if "firefox" in raw
+        else "safari" if "safari" in raw
+        else "edge" if "edg" in raw
+        else "other"
+    )
+    return f"{p}:{b}"
+
+
 def _build_cors_origins() -> list | str:
     raw = os.environ.get("CORS_ALLOWED_ORIGINS", "").strip()
     if raw:
@@ -333,8 +364,8 @@ def leave_manager_required(f):
         # System admin (role="admin") หรือ Org admin มีสิทธิ์จัดการโดยอัตโนมัติ
         if session.get("role") == "admin" or database.is_org_admin(org_id, me):
             return f(*args, **kwargs)
-        # ตรวจสอบสิทธิ์ can_manage_leave ของผู้ใช้งาน
-        u_settings = database.get_user_setting(me)
+        # ตรวจสอบสิทธิ์ can_manage_leave ของผู้ใช้งาน (แยกตามองค์กร)
+        u_settings = database.get_user_setting(me, org_id=org_id)
         if u_settings and u_settings.get("can_manage_leave"):
             return f(*args, **kwargs)
         return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการวันลาหรือ Admin เท่านั้นที่มีสิทธิ์เข้าถึงส่วนนี้"}), 403
@@ -496,7 +527,7 @@ def can_edit_knowledge_base():
     org_id = get_current_org_id()
     if org_id and database.is_org_admin(org_id, user):
         return True
-    settings = database.get_user_setting(user)
+    settings = database.get_user_setting(user, org_id=org_id)
     if settings.get("role") in ("admin", "superadmin"):   # superadmin (ผู้ดูแลระบบสูงสุด) ต้องมีสิทธิ์อย่างน้อยเท่าแอดมิน — เดิมถูกปฏิเสธ 403
         return True
     return bool(settings.get("can_edit_kb", False))
@@ -507,7 +538,7 @@ def can_view_knowledge_base():
     org_id = get_current_org_id()
     if org_id and database.is_org_admin(org_id, user):
         return True
-    settings = database.get_user_setting(user)
+    settings = database.get_user_setting(user, org_id=org_id)
     if settings.get("role") in ("admin", "superadmin"):   # superadmin (ผู้ดูแลระบบสูงสุด) ต้องมีสิทธิ์อย่างน้อยเท่าแอดมิน — เดิมถูกปฏิเสธ 403
         return True
     return bool(settings.get("can_view_kb", False))
@@ -533,7 +564,10 @@ def user_can_access_kb_file(user, org_id, file_info) -> bool:
 def can_delete_knowledge_base():
     user = session.get("user")
     if not user: return False
-    settings = database.get_user_setting(user)
+    org_id = get_current_org_id()
+    if org_id and database.is_org_admin(org_id, user):
+        return True
+    settings = database.get_user_setting(user, org_id=org_id)
     if settings.get("role") in ("admin", "superadmin"):   # superadmin (ผู้ดูแลระบบสูงสุด) ต้องมีสิทธิ์อย่างน้อยเท่าแอดมิน — เดิมถูกปฏิเสธ 403
         return True
     return bool(settings.get("can_delete_kb", False))
@@ -550,9 +584,9 @@ def get_rag_filter(username, org_id=None):
     if not username:
         return None
 
-    user_settings = database.get_user_setting(username)
+    user_settings = database.get_user_setting(username, org_id=org_id)
     user_role = user_settings.get("role") or user_settings.get("org_role")
-    if user_role in ("admin", "superadmin", "owner"):
+    if user_role in ("admin", "superadmin", "owner") or (org_id is not None and database.is_org_admin(org_id, username)):
         if org_id is not None:
             return {"organization_id": org_id}
         # 🛡️ Admin with no org context: return restrictive filter (match nothing)

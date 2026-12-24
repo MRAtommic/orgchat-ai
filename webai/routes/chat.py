@@ -264,9 +264,9 @@ def dashboard_data():
         # ไฟล์ในคลังเก็บเวลาอัปโหลดไว้ที่ timestamp (ไม่มี uploaded_at)
         recent_files = sorted(filtered_recent, key=lambda x: x.get('timestamp') or x.get('uploaded_at') or '', reverse=True)[:5]
         
-        # 8. Unread Notifications Count
+        # 8. Unread Notifications Count (scoped to current org)
         import notification_db
-        unread_notifs = notification_db.get_notifications(user, unread_only=True)
+        unread_notifs = notification_db.get_notifications(user, unread_only=True, org_id=org_id)
         unread_count = len(unread_notifs)
      
         # 9. Tasks and Schedules
@@ -1080,13 +1080,14 @@ def send_unified_message():
                 notification_db.notify_users(
                     target_usernames, 'mention', f'ถูก Mention ในห้อง {room_name}',
                     f'{display_name} กล่าวถึงคุณ: "{t[:40]}"',
-                    link='#chat'
+                    link='#chat',
+                    org_id=_org_id,
                 )
                 batch_send_push_notification(target_usernames, f'Mention ใน {room_name}', f'{display_name}: {t[:40]}', url='#chat')
                 
                 # --- LINE Push for Mentions in Group ---
                 for target in target_usernames:
-                    threading.Thread(target=send_line_push_notification, args=(target, f'Mention ใน {room_name}', f'{display_name}: {t[:40]}')).start()
+                    threading.Thread(target=send_line_push_notification, args=(target, f'Mention ใน {room_name}', f'{display_name}: {t[:40]}'), kwargs={"org_id": _org_id}).start()
 
         _deferred.append(threading.Thread(target=handle_room_notifications, args=(mid, user, text, int(cid))))
 
@@ -1119,9 +1120,10 @@ def send_unified_message():
             _deferred.append(threading.Thread(target=handle_bot_response, args=(int(cid), bot_prompt_text, "room", user, ai_image, ai_mime, get_current_org_id())))
             
     else: # dm
-        mid = database.save_dm(user, cid, text, attachments, reply_to_id=reply_to_id, org_id=get_current_org_id())
+        _dm_org_id = get_current_org_id()
+        mid = database.save_dm(user, cid, text, attachments, reply_to_id=reply_to_id, org_id=_dm_org_id)
         
-        def handle_dm_notifications(u, target_id, t):
+        def handle_dm_notifications(u, target_id, t, _org_id=_dm_org_id):
             if target_id.lower() == 'ai-assistant': return
             
             profile = database.get_user_profile(u)
@@ -1138,14 +1140,14 @@ def send_unified_message():
             if t and (f"@{target_user_lower}" in t.lower() or (target_display_lower and f"@{target_display_lower}" in t.lower())):
                 notification_db.add_notification(
                     target_id, 'mention', f'ถูก Mention จาก {display_name}',
-                    preview, link='#chat'
+                    preview, link='#chat', org_id=_org_id
                 )
             
             # For DMs, we ALWAYS send a push notification
             send_push_notification(target_id, f'ข้อความใหม่จาก {display_name}', preview, url='#chat')
             
             # --- LINE Push for DMs ---
-            threading.Thread(target=send_line_push_notification, args=(target_id, f'ข้อความใหม่จาก {display_name}', preview)).start()
+            threading.Thread(target=send_line_push_notification, args=(target_id, f'ข้อความใหม่จาก {display_name}', preview), kwargs={"org_id": _org_id}).start()
 
         _deferred.append(threading.Thread(target=handle_dm_notifications, args=(user, cid, text)))
         

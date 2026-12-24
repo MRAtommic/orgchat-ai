@@ -38,10 +38,20 @@ from routes.shared import (
     GOOGLE_AUTH_AVAILABLE, id_token, google_requests,
     _set_session_org, get_current_org_id,
     _get_gemini_api_key, _configure_gemini,
-    USERS, get_client_ip,
+    USERS, get_client_ip, get_ua_fingerprint,
 )
 
 logger = logging.getLogger("OrgChatAI.Auth")
+
+
+def _stamp_session_ua():
+    """Bind current request's UA fingerprint into session immediately upon login/switch."""
+    try:
+        fp = get_ua_fingerprint(request)
+        if fp:
+            session["_ua_hash"] = fp
+    except Exception:
+        pass
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -183,9 +193,115 @@ def _google_failed(text, back="/"):
     return render_template("message.html", mood="no", title="เชื่อม Google ไม่สำเร็จ", text=text, links=[("กลับไปลองใหม่", back)])
 
 
+def _resolve_and_login_google_email(email: str, display_name: str = "") -> tuple[dict | None, str | None, int]:
+    """Resolve an OrgChat user by verified Google email, auto-join whitelisted orgs, and create session.
+    Returns (result_dict, error_msg, http_status).
+    """
+    email = (email or "").strip()
+    if not email:
+        return None, "ไม่พบอีเมลจาก Google Account", 400
+
+    bound_user = database.get_user_by_email(email)
+    if bound_user and bound_user.get("username"):
+        username = bound_user["username"]
+    else:
+        _GOOGLE_RESERVED = frozenset({
+            "admin", "root", "system", "support", "api", "null", "undefined",
+            "test", "guest", "owner", "superadmin", "staff", "bot", "service",
+            "help", "info", "mail", "billing", "account", "security",
+        })
+        base_uname = re.sub(r'[^a-z0-9_]', '_', email.split('@')[0].lower())[:28]
+        if base_uname in _GOOGLE_RESERVED:
+            base_uname = f"{base_uname}_g"[:30]
+        username = base_uname
+        existing_settings = database.get_user_setting(username)
+        if existing_settings:
+            stored_email = (existing_settings.get("email") or "").lower()
+            if stored_email and stored_email != email.lower():
+                domain_hash = hashlib.sha256(email.lower().encode()).hexdigest()[:6]
+                username = f"{base_uname[:23]}_{domain_hash}"
+
+    display_name = (display_name or email.split('@')[0]).strip()
+    _auto_join_whitelisted_orgs(username, email)
+
+    try:
+        conn = database._get_conn()
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT OR IGNORE INTO user_settings (username, role, is_active, email) VALUES (?, 'user', 1, ?)",
+            (username, email)
+        )
+        cur.execute(
+            "INSERT OR IGNORE INTO user_profiles (username, display_name, department) VALUES (?, ?, 'General')",
+            (username, display_name)
+        )
+        cur.execute(
+            "UPDATE user_settings SET email=? WHERE username=? AND (email IS NULL OR email='')",
+            (email, username)
+        )
+        conn.commit()
+        conn.close()
+    except Exception as _seed_err:
+        logger.warning(f"[GoogleLogin] seed user data failed for '{username}': {_seed_err}")
+
+    _m_ok, _m_err = org_security.login_method_allowed(username, "google")
+    if not _m_ok:
+        return None, _m_err, 403
+    settings = database.get_user_setting(username)
+    if settings and not settings.get("is_active", 1):
+        return None, "บัญชีนี้ถูกระงับโดยผู้ดูแลระบบ", 403
+
+    session.clear()
+    session.permanent = True
+    session["user"] = username
+    session["role"] = settings.get("role", "user") if settings else "user"
+    session["session_version"] = database.get_user_session_version(username)
+    _stamp_session_ua()
+    _org_ctx = _finalize_login_orgs(username)
+    return {
+        "ok": True,
+        "user": username,
+        "role": session["role"],
+        "email": email,
+        **_org_ctx,
+    }, None, 200
+
+
+@auth_bp.route("/api/auth/google/login-init", methods=["GET"])
+def auth_google_login_init():
+    """Fast same-tab OAuth2 redirect login with Google (no about:blank popup, no 3P cookie stall)."""
+    if not OAUTH2_AVAILABLE or not oauth2_service or not oauth2_service.client_id or not oauth2_service.client_secret:
+        return _google_failed("ระบบยังไม่ได้ตั้งค่า Google OAuth2 สำหรับเข้าสู่ระบบ"), 503
+
+    base_url = (os.environ.get("BASE_URL") or os.environ.get("PUBLIC_URL") or "").strip().rstrip("/")
+    if base_url:
+        redirect_uri = f"{base_url}/api/auth/google/callback"
+    elif request.url_root and request.url_root.startswith("http"):
+        redirect_uri = f"{request.url_root.rstrip('/')}/api/auth/google/callback"
+    else:
+        redirect_uri = oauth2_service.redirect_uri
+
+    state_token = f"glogin_{_sec.token_urlsafe(24)}"
+    _store_oauth_state(state_token, {
+        "mode": "google_login",
+        "redirect_uri": redirect_uri,
+        "created_at": time.time(),
+    })
+
+    params = {
+        "client_id": oauth2_service.client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state_token,
+        "prompt": "select_account",
+    }
+    return redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}")
+
+
 @auth_bp.route("/api/auth/google/callback")
 def auth_google_callback():
-    """Handle Google OAuth2 callback — exchange code for tokens."""
+    """Handle Google OAuth2 callback — supports both fast redirect login and Drive/Sheets linking."""
     if not OAUTH2_AVAILABLE:
         return _google_failed("ระบบยังไม่เปิดใช้การเชื่อม Google"), 503
 
@@ -193,7 +309,64 @@ def auth_google_callback():
     state = request.args.get('state')
     state_data = _pop_oauth_state(state) if state else None
     if not state_data:
-        return _google_failed("ลิงก์หมดอายุแล้ว กลับไปกดเชื่อมต่อใหม่อีกครั้ง"), 400
+        return _google_failed("ลิงก์หมดอายุแล้ว กลับไปกดเข้าสู่ระบบใหม่อีกครั้ง"), 400
+
+    # ── Fast Same-Tab Google Login Flow ──
+    if state_data.get("mode") == "google_login":
+        error = request.args.get("error")
+        if error:
+            return redirect("/?google_cancelled=1" if error == "access_denied" else "/?google_error=1")
+        code = request.args.get("code")
+        if not code:
+            return _google_failed("Google ไม่ได้ส่งรหัสยืนยันกลับมา ลองเข้าสู่ระบบใหม่อีกครั้ง"), 400
+        try:
+            redirect_uri = state_data.get("redirect_uri", oauth2_service.redirect_uri)
+            http_s = _get_line_http_session()
+            tok_res = http_s.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": oauth2_service.client_id,
+                    "client_secret": oauth2_service.client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+                timeout=(4.0, 8.0),
+            )
+            tok_data = tok_res.json()
+            if tok_res.status_code != 200:
+                err_msg = tok_data.get("error_description") or tok_data.get("error") or "Token exchange failed"
+                logger.warning(f"[GoogleRedirectLogin] Token error: {err_msg}")
+                return _google_failed(f"เข้าสู่ระบบด้วย Google ไม่สำเร็จ ({err_msg})"), 400
+
+            email = ""
+            display_name = ""
+            raw_id_token = tok_data.get("id_token")
+            if raw_id_token:
+                payload = _decode_jwt_payload_unverified(raw_id_token)
+                email = payload.get("email") or ""
+                display_name = payload.get("name") or ""
+            if not email and tok_data.get("access_token"):
+                ui_res = http_s.get(
+                    "https://www.googleapis.com/oauth2/v3/userinfo",
+                    headers={"Authorization": f"Bearer {tok_data['access_token']}"},
+                    timeout=(4.0, 8.0),
+                )
+                if ui_res.status_code == 200:
+                    ui = ui_res.json()
+                    email = ui.get("email") or ""
+                    display_name = ui.get("name") or ""
+
+            result, err_msg, status = _resolve_and_login_google_email(email, display_name)
+            if err_msg:
+                return _google_failed(err_msg), status
+            database.oauth_state_delete(state)
+            if not result.get("has_org") and not result.get("org_role"):
+                return redirect("/onboarding")
+            return redirect("/")
+        except Exception as e:
+            logger.error(f"[GoogleRedirectLogin] Error: {e}", exc_info=True)
+            return _google_failed("เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง"), 500
 
     username = state_data.get("username") or session.get("user")
     if not username:
@@ -537,6 +710,99 @@ def line_link_magic():
             return render_login_page(token, error="ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้องค่ะ")
 
 
+def _auto_join_whitelisted_orgs(username: str, email: str) -> tuple[int, str | None]:
+    """Auto-join a user into ALL organizations where their email is whitelisted (multi-org safe).
+    Returns (joined_count, error_if_all_blocked).
+    """
+    email_clean = (email or "").strip().lower()
+    if not username or not email_clean:
+        return 0, None
+    try:
+        allowed_orgs = database.get_email_whitelisted_organizations(email_clean) or []
+    except Exception as e:
+        logger.error(f"Error checking email whitelisted organizations for {email_clean}: {e}")
+        return 0, None
+    if not allowed_orgs:
+        return 0, None
+
+    existing_ids = {o["id"] for o in (database.get_user_orgs(username) or [])}
+    joined = 0
+    last_quota_err = None
+    for entry in allowed_orgs:
+        worg_id = entry["organization_id"]
+        if worg_id in existing_ids:
+            continue
+        wrole = entry.get("role", "member")
+        winvited_by = entry.get("added_by", "system")
+        try:
+            wplan = billing.get_effective_plan(worg_id)
+            wmax = billing.get_plan_config(wplan)["limits"]["max_users"]
+            ok, reason = database.add_org_member_with_quota(
+                worg_id, username, role=wrole, invited_by=winvited_by, max_users=wmax
+            )
+            if ok:
+                joined += 1
+                existing_ids.add(worg_id)
+                logger.info(f"[WhitelistAutoJoin] user='{username}' joined org={worg_id} (role={wrole})")
+            elif reason == "quota_exceeded":
+                last_quota_err = "องค์กรนี้มีสมาชิกเต็มโควต้าแล้ว กรุณาติดต่อผู้ดูแลองค์กรเพื่อขอสิทธิ์"
+        except Exception as we:
+            logger.warning(f"[WhitelistAutoJoin] failed for user='{username}' org={worg_id}: {we}")
+
+    # Clean up Default Org (id=1) only if user joined at least one real org and had Default Org implicitly
+    if joined > 0 and 1 in existing_ids and any(oid != 1 for oid in existing_ids):
+        try:
+            database.remove_org_member(1, username)
+        except Exception:
+            pass
+
+    if joined == 0 and not existing_ids and last_quota_err:
+        return 0, last_quota_err
+    return joined, None
+
+
+def _finalize_login_orgs(username: str) -> dict:
+    """Resolve user's orgs after authentication and set session flags cleanly.
+    - 0 orgs: has_org=False (redirect to /onboarding)
+    - 1 org : enters that org immediately
+    - >=2 orgs: marks pending_org_select=True so UI displays the post-login Workspace Picker
+    """
+    orgs = database.get_user_orgs(username) or []
+    if not orgs:
+        session["org_id"] = None
+        session["org_role"] = None
+        session.pop("pending_org_select", None)
+        return {
+            "has_org": False,
+            "requires_org_selection": False,
+            "orgs": [],
+            "org_id": None,
+            "org_role": None,
+        }
+    if len(orgs) == 1:
+        session["org_id"] = orgs[0]["id"]
+        session["org_role"] = orgs[0]["role"]
+        session.pop("pending_org_select", None)
+        return {
+            "has_org": True,
+            "requires_org_selection": False,
+            "orgs": orgs,
+            "org_id": orgs[0]["id"],
+            "org_role": orgs[0]["role"],
+        }
+    # Multiple orgs -> keep first org as safe fallback until user clicks one in Workspace Picker
+    session["org_id"] = orgs[0]["id"]
+    session["org_role"] = orgs[0]["role"]
+    session["pending_org_select"] = True
+    return {
+        "has_org": True,
+        "requires_org_selection": True,
+        "orgs": orgs,
+        "org_id": orgs[0]["id"],
+        "org_role": orgs[0]["role"],
+    }
+
+
 @auth_bp.route("/api/login", methods=["POST"])
 @_limiter.limit("5 per minute; 20 per hour")
 def api_login():
@@ -633,36 +899,18 @@ def api_login():
         session["user"] = settings.get("username_original", resolved_username)
         session["role"] = settings.get("role", "user")
         session["session_version"] = database.get_user_session_version(session["user"])
+        _stamp_session_ua()
 
-        # Auto-join whitelist orgs (same as Google OAuth) — handles invited users who login normally
+        # Auto-join ALL whitelisted orgs for this email (multi-org safe)
         _uname = session["user"]
         _uemail = (settings.get("email") or "").strip().lower()
-        _user_orgs = database.get_user_orgs(_uname)
-        _has_real_org = any(o["id"] != 1 for o in _user_orgs)
-        if not _has_real_org and _uemail:
-            try:
-                _allowed = database.get_email_whitelisted_organizations(_uemail)
-            except Exception:
-                _allowed = []
-            if _allowed:
-                _first = _allowed[0]
-                _worg_id = _first["organization_id"]
-                _wrole = _first.get("role", "member")
-                _winvited_by = _first.get("added_by", "system")
-                try:
-                    _wplan = billing.get_effective_plan(_worg_id)
-                    _wmax = billing.get_plan_config(_wplan)["limits"]["max_users"]
-                    _wok, _ = database.add_org_member_with_quota(_worg_id, _uname, _wrole, _winvited_by, _wmax)
-                    if _wok:
-                        database.remove_org_member(1, _uname)
-                        logger.info(f"[Login] auto-joined '{_uname}' to org={_worg_id} via email whitelist")
-                except Exception as _we:
-                    logger.warning(f"[Login] whitelist auto-join failed for '{_uname}': {_we}")
+        if _uemail:
+            _auto_join_whitelisted_orgs(_uname, _uemail)
 
         _is_known_ip = database.is_known_user_ip(resolved_username, client_ip)
-        _set_session_org(session["user"])
+        _org_ctx = _finalize_login_orgs(session["user"])
         database.record_login_attempt(client_ip, resolved_username, success=True)
-        database.log_audit_event(session["user"], "USER_LOGIN", f"Login successful (New IP: {not _is_known_ip})", client_ip, session.get("org_id", 1))
+        database.log_audit_event(session["user"], "USER_LOGIN", f"Login successful (New IP: {not _is_known_ip})", client_ip, session.get("org_id") or 1)
         
         # --- 🚨 Security Alert: Send LINE Push Notification on login (High priority if new IP) ---
         try:
@@ -688,7 +936,7 @@ def api_login():
 
             # If New IP, notify Org Admin as well
             if not _is_known_ip:
-                user_orgs = database.get_user_orgs(session["user"])
+                user_orgs = _org_ctx["orgs"]
                 org_id = user_orgs[0]["id"] if user_orgs else 1
                 org_members = database.get_org_members(org_id)
                 for m in org_members:
@@ -697,11 +945,17 @@ def api_login():
                             m["username"],
                             f"🚨 แจ้งเตือนแอดมิน: สมาชิกเข้าใช้งานจาก IP ใหม่ ({session['user']})",
                             f"ตรวจพบผู้ใช้ {session['user']} เข้าสู่ระบบจาก IP ใหม่ {client_ip}",
-                        ), kwargs={"fields": sec_fields}).start()
+                        ), kwargs={"fields": sec_fields, "org_id": org_id}).start()
         except Exception as _se:
             logger.warning(f"[Security LINE Alert] Failed: {_se}")
 
-        return jsonify({"ok": True, "user": session["user"], "role": session["role"], "org_role": session.get("org_role"), "has_org": session.get("org_id") is not None})
+        return jsonify({
+            "ok": True,
+            "user": session["user"],
+            "role": session["role"],
+            "email": _uemail,
+            **_org_ctx,
+        })
 
     # 2. Fallback to Hardcoded (plain text)
     username_lower = (resolved_username or username_raw).lower()
@@ -715,6 +969,7 @@ def api_login():
         session["user"] = user_to_session
         session["role"] = settings.get("role", "user")
         session["session_version"] = database.get_user_session_version(user_to_session)
+        _stamp_session_ua()
         _set_session_org(user_to_session)
         database.record_login_attempt(client_ip, username_raw, success=True)
         database.log_audit_event(user_to_session, "USER_LOGIN", "Login successful", client_ip, session.get("org_id", 1))
@@ -1076,16 +1331,17 @@ def verify_2fa():
     session["user"] = settings.get("username_original", username)
     session["role"] = settings.get("role", "user")
     session["session_version"] = database.get_user_session_version(session["user"])
-    _set_session_org(session["user"])
+    _stamp_session_ua()
+    _org_ctx = _finalize_login_orgs(session["user"])
     database.record_login_attempt(client_ip, username, success=True)
-    database.log_audit_event(session["user"], "USER_LOGIN_2FA", "2FA Login successful", client_ip, session.get("org_id", 1))
+    database.log_audit_event(session["user"], "USER_LOGIN_2FA", "2FA Login successful", client_ip, session.get("org_id") or 1)
     
     return jsonify({
         "ok": True,
         "user": session["user"],
         "role": session["role"],
-        "org_role": session.get("org_role"),
-        "has_org": session.get("org_id") is not None
+        "email": (settings.get("email") or "").strip().lower(),
+        **_org_ctx,
     })
 
 
@@ -1213,61 +1469,21 @@ def api_login_google():
                     username = f"{base_uname}_{domain_tag}"[:30]
                     logger.info(f"[GoogleLogin] username collision on {base_uname!r} — using {username!r} for {email}")
 
-        # --- Whitelist Check & Auto-Binding ---
+        # --- Whitelist Check & Auto-Binding (Multi-Org: joins ALL whitelisted orgs for this email) ---
+        try:
+            conn = database._get_conn()
+            cur = conn.cursor()
+            cur.execute("INSERT OR IGNORE INTO user_settings (username, role, is_active, email) VALUES (?, 'user', 1, ?)", (username, email))
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.error(f"Error seeding user_settings for Gmail login: {e}")
+
+        _joined_cnt, _wl_quota_err = _auto_join_whitelisted_orgs(username, email)
+        if _wl_quota_err:
+            return jsonify({"ok": False, "error": _wl_quota_err}), 403
+
         user_orgs = database.get_user_orgs(username)
-
-        # Check if the user has no organization yet (or only belongs to the Default Organization), but their email is whitelisted in any organization
-        has_real_org = any(o["id"] != 1 for o in user_orgs)
-        if not has_real_org:
-            allowed_orgs = []
-            try:
-                allowed_orgs = database.get_email_whitelisted_organizations(email)
-            except Exception as e:
-                logger.error(f"Error checking email whitelisted organizations: {e}")
-
-            if allowed_orgs:
-                first_org = allowed_orgs[0]
-                first_org_id = first_org["organization_id"]
-                first_org_role = first_org.get("role", "member")
-                first_org_invited_by = first_org.get("added_by", "system")
-
-                # Ensure user_settings and user_profiles entries exist for this username
-                try:
-                    conn = database._get_conn()
-                    cur = conn.cursor()
-                    cur.execute("INSERT OR IGNORE INTO user_settings (username, role, is_active, email) VALUES (?, 'user', 1, ?)", (username, email))
-                    conn.commit()
-                    conn.close()
-                except Exception as e:
-                    logger.error(f"Error seeding user_settings for Gmail login: {e}")
-
-                # Add as member — ตรวจ quota ก่อนเสมอ (ป้องกัน free plan เกิน 1 คน)
-                try:
-                    _gplan = billing.get_effective_plan(first_org_id)
-                    _gmax  = billing.get_plan_config(_gplan)["limits"]["max_users"]
-                    _ok, _reason = database.add_org_member_with_quota(
-                        first_org_id, username,
-                        role=first_org_role,
-                        invited_by=first_org_invited_by,
-                        max_users=_gmax,
-                    )
-                    if not _ok:
-                        logger.warning(f"[GoogleLogin] auto-join blocked for {username} org={first_org_id}: {_reason}")
-                        return jsonify({"ok": False, "error": "องค์กรนี้มีสมาชิกเต็มโควต้าแล้ว กรุณาติดต่อผู้ดูแลองค์กรเพื่อขอสิทธิ์"}), 403
-                    else:
-                        # Auto-joined whitelisted org — clean up Default Org membership
-                        try:
-                            database.remove_org_member(1, username)
-                        except Exception as e:
-                            logger.error(f"Failed to remove user from Default Org after auto-join: {e}")
-                except Exception as e:
-                    logger.error(f"Error binding user to organization: {e}")
-                    # ไม่ให้ user login ต่อโดยไม่ได้อยู่ใน org — คืน error แทน
-                    return jsonify({"ok": False, "error": "เกิดข้อผิดพลาดระหว่างเข้าร่วมองค์กร กรุณาลองใหม่อีกครั้ง"}), 500
-
-                # Refresh user_orgs so the login session logic knows about this organization
-                user_orgs = database.get_user_orgs(username)
-
         target_org_id = user_orgs[0]["id"] if user_orgs else None
 
         if target_org_id and database.is_whitelist_enabled(target_org_id):
@@ -1327,8 +1543,16 @@ def api_login_google():
         session.permanent = True
         session["user"] = username
         session["role"] = settings.get("role", "user") if settings else "user"
-        _set_session_org(username)
-        return jsonify({"ok": True, "user": username, "role": session["role"], "org_role": session.get("org_role"), "has_org": session.get("org_id") is not None})
+        session["session_version"] = database.get_user_session_version(username)
+        _stamp_session_ua()
+        _org_ctx = _finalize_login_orgs(username)
+        return jsonify({
+            "ok": True,
+            "user": username,
+            "role": session["role"],
+            "email": email,
+            **_org_ctx,
+        })
 
     except Exception as e:
         logger.error(f"Google Login Error: {e}")
@@ -1345,47 +1569,57 @@ def api_logout():
 def api_me():
     user = session.get("user")
     if user:
-        profile = database.get_user_profile(user)
-        user_settings = database.get_user_setting(user)
-        
         # Determine current active organization and plan
         org_id = get_current_org_id()
+        user_orgs = database.get_user_orgs(user) or []
+        profile = database.get_user_profile(user, org_id=org_id)
+        user_settings = database.get_user_setting(user, org_id=org_id)
+
         active_plan = billing.get_effective_plan(org_id)
         plan_config = billing.get_plan_config(active_plan)
         plan_name = plan_config.get("name_th", plan_config.get("name", "Free"))
         
         org_name = "Default Organization"
-        try:
-            conn = database._get_conn()
-            conn.row_factory = sqlite3.Row
+        matched_org = next((o for o in user_orgs if o["id"] == org_id), None)
+        if matched_org:
+            org_name = matched_org["name"]
+        else:
             try:
-                cursor = conn.cursor()
-                cursor.execute("SELECT name FROM organizations WHERE id = ?", (org_id,))
-                org_row = cursor.fetchone()
-                if org_row:
-                    org_name = org_row["name"]
-            finally:
-                conn.close()
-        except Exception:
-            pass
+                _o = database.get_org(org_id)
+                if _o and _o.get("name"):
+                    org_name = _o["name"]
+            except Exception:
+                pass
 
-        org_role = session.get("org_role")
+        org_role = matched_org["role"] if matched_org else session.get("org_role")
+        if org_role:
+            session["org_role"] = org_role
         from routes.shared import is_superadmin_user
         is_sa = bool(is_superadmin_user(user) or (user_settings and user_settings.get("role") == "superadmin"))
         ui_prefs = database.get_user_ui_prefs(user)
+        pending_org_select = bool(session.get("pending_org_select")) and len(user_orgs) >= 2
         return jsonify({
             "ok": True,
             "user": user,
+            "email": user_settings.get("email") or "",
             "has_org": org_id is not None,
             "org_id": org_id,
+            "org_name": org_name,
             "org_role": org_role,
+            "orgs": user_orgs,
+            "pending_org_select": pending_org_select,
             "is_superadmin": is_sa,
             "ui_prefs": ui_prefs,
             "profile": {
                 **profile,
                 "role": user_settings.get("role"),
+                "org_role": org_role,
                 "is_superadmin": is_sa,
+                "can_view_kb": user_settings.get("can_view_kb", False),
                 "can_edit_kb": user_settings.get("can_edit_kb", False),
+                "can_delete_kb": user_settings.get("can_delete_kb", False),
+                "can_view_financial": user_settings.get("can_view_financial", False),
+                "can_manage_leave": user_settings.get("can_manage_leave", False),
                 "is_active": user_settings.get("is_active", 1),
                 "active_plan": active_plan,
                 "plan_name": plan_name,
@@ -1777,14 +2011,23 @@ def get_current_user_api():
 
 @auth_bp.route("/api/org/create-for-user", methods=["POST"])
 @login_required
-@_limiter.limit("5 per minute; 10 per hour")
+@_limiter.limit("5 per minute; 15 per hour")
 def create_org_for_user():
-    """สร้าง org สำหรับ user ที่ login แล้ว (เช่น Google login ที่ยังไม่มี org)"""
+    """สร้างองค์กรใหม่ด้วยอีเมล/บัญชีเดิม (เปิดให้ทั้ง User ธรรมดา, Admin และ Owner สร้างองค์กรของตัวเองเพิ่มได้)"""
     username = session.get("user")
-    data = request.get_json(force=True)
+    data = request.get_json(force=True) or {}
     org_name = (data.get("org_name") or "").strip()
     if not org_name:
         return jsonify({"ok": False, "error": "กรุณากรอกชื่อองค์กร"}), 400
+    if len(org_name) > 80:
+        return jsonify({"ok": False, "error": "ชื่อองค์กรยาวเกินไป (สูงสุด 80 ตัวอักษร)"}), 400
+
+    # Anti-spam cap: max 10 owned organizations per regular account (unlimited for superadmin)
+    from routes.shared import is_superadmin_user
+    if not is_superadmin_user(username):
+        owned_count = database.count_orgs_owned_by(username)
+        if owned_count >= 10:
+            return jsonify({"ok": False, "error": "บัญชีนี้สร้างองค์กรครบจำนวนสูงสุด (10 องค์กร) แล้วค่ะ"}), 403
 
     try:
         org_id, _ = database.create_organization(org_name, username)
@@ -1795,8 +2038,15 @@ def create_org_for_user():
 
     session["org_id"] = org_id
     session["org_role"] = "admin"
+    session.pop("pending_org_select", None)
     logger.info(f"[OrgCreate] user={username} created org={org_id} name={org_name!r}")
-    return jsonify({"ok": True, "org_id": org_id})
+    return jsonify({
+        "ok": True,
+        "org_id": org_id,
+        "org_name": org_name,
+        "org_role": "admin",
+        "orgs": database.get_user_orgs(username),
+    })
 
 
 @auth_bp.route("/api/org/signup", methods=["POST"])
@@ -1907,7 +2157,15 @@ def switch_org(target_org_id):
         return jsonify({"ok": False, "error": "คุณไม่ได้เป็นสมาชิกขององค์กรนี้"}), 403
     session["org_id"] = target_org_id
     session["org_role"] = match["role"]
-    return jsonify({"ok": True, "org_id": target_org_id, "org_role": match["role"]})
+    session.pop("pending_org_select", None)
+    _stamp_session_ua()
+    return jsonify({
+        "ok": True,
+        "org_id": target_org_id,
+        "org_name": match["name"],
+        "org_role": match["role"],
+        "orgs": orgs,
+    })
 
 
 @auth_bp.route("/api/org/members/<username>/role", methods=["POST"])
@@ -2150,6 +2408,21 @@ def invite_email_org_member():
         
     # Automatically ensure whitelist is enabled for this organization
     database.set_whitelist_status(org_id, True)
+
+    # Multi-org convenience: if an account with this email already exists in the system,
+    # add them to this organization immediately so it appears right away in their Workspace Switcher!
+    try:
+        existing_acc = database.get_user_by_email(email)
+        if existing_acc and existing_acc.get("username") and database.user_exists(existing_acc["username"]):
+            ex_uname = existing_acc["username"]
+            if not database.is_org_member(org_id, ex_uname):
+                ok_add, _ = database.add_org_member_with_quota(
+                    org_id, ex_uname, role=role, invited_by=me, max_users=max_users
+                )
+                if ok_add:
+                    logger.info(f"[InviteEmail] Immediately added existing account '{ex_uname}' ({email}) to org={org_id} as {role}")
+    except Exception as _ex_add_err:
+        logger.warning(f"[InviteEmail] Immediate multi-org bind skipped for {email}: {_ex_add_err}")
     
     # Get organization name
     org_name = "Default Organization"
@@ -2336,11 +2609,9 @@ def update_org_member_permissions(username):
         update_kwargs["department"] = clean_label(data["department"], 60)
     if "position" in data:
         update_kwargs["position"] = clean_label(data["position"], 60)
-    # is_active is system-admin-only — org admin cannot globally disable accounts
+    # is_active in org_member_settings disables user ONLY inside THIS org (never disables other orgs)
     if "is_active" in data:
-        if session.get("role") == "admin":
-            update_kwargs["is_active"] = bool(data["is_active"])
-        # else: silently ignore — org admin cannot change global account status
+        update_kwargs["is_active"] = bool(data["is_active"])
     if "can_view_kb" in data:
         update_kwargs["can_view_kb"] = bool(data["can_view_kb"])
     if "can_edit_kb" in data:
@@ -2355,10 +2626,12 @@ def update_org_member_permissions(username):
         update_kwargs["can_broadcast_line"] = bool(data["can_broadcast_line"])
     if "can_manage_peak" in data:
         update_kwargs["can_manage_peak"] = bool(data["can_manage_peak"])
+    if "can_issue_salary_cert" in data:
+        update_kwargs["can_issue_salary_cert"] = bool(data["can_issue_salary_cert"])
     if "notes" in data:
         update_kwargs["notes"] = data["notes"]
         
-    database.admin_update_user(username, **update_kwargs)
+    database.admin_update_user(username, org_id=org_id, **update_kwargs)
     database.log_event(f"Permissions updated for {username} by {me}", user=me, org_id=org_id)
     return jsonify({"ok": True})
 
@@ -2576,9 +2849,9 @@ def join_org_by_token_route():
         
     role = "admin" if info.get("role") == "admin" else "member"
     dept = info.get("department", "")
-    database.add_org_member(org_id, me, role=role, invited_by=info.get("created_by", "link"))
+    database.add_org_member(org_id, me, role=role, invited_by=info.get("created_by", "link"), department=dept or None)
     if dept:
-        database.admin_update_user(me, department=dept)
+        database.admin_update_user(me, department=dept, org_id=org_id)
     
     database.log_audit_event(
         "ORG_MEMBER_JOINED_VIA_TOKEN",
@@ -2607,6 +2880,15 @@ def org_member_reset_password(username):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่รีเซ็ตรหัสผ่านได้"}), 403
     if not database.is_org_member(org_id, username):
         return jsonify({"ok": False, "error": "ไม่พบสมาชิกคนนี้ในองค์กร"}), 404
+
+    # 🛡️ Multi-org safety: do not let one org admin overwrite shared password of a user who belongs to other orgs
+    from routes.shared import is_superadmin_user
+    target_orgs = database.get_user_orgs(username) or []
+    if len(target_orgs) > 1 and not is_superadmin_user(me):
+        return jsonify({
+            "ok": False,
+            "error": "สมาชิกคนนี้สังกัดหลายองค์กร เพื่อความปลอดภัยไม่สามารถรีเซ็ตรหัสผ่านกลางจากองค์กรเดียวได้ กรุณาให้ผู้ใช้กด 'ลืมรหัสผ่าน' ทางอีเมลแทนค่ะ"
+        }), 403
     
     data = request.get_json(force=True)
     password = data.get("password")
@@ -2650,18 +2932,21 @@ def remove_org_member(username):
     if is_target_admin and not is_owner:
         return jsonify({"ok": False, "error": "เฉพาะ Admin ใหญ่ (Owner) เท่านั้นที่มีสิทธิ์ลบผู้ดูแลระบบ (Admin) ออกจากองค์กรค่ะ"}), 403
 
-    is_system_admin = session.get("role") == "admin"
-    if is_system_admin:
-        # System admin: completely purge the account from all tables
+    from routes.shared import is_superadmin_user
+    remaining_other_orgs = [o for o in (database.get_user_orgs(username) or []) if o["id"] != org_id]
+    can_global_purge = is_superadmin_user(me) and len(remaining_other_orgs) == 0
+
+    if can_global_purge:
+        # Superadmin removing a user who belongs ONLY to this org: purge completely
         if not database.admin_delete_user_complete(username):
             return jsonify({"ok": False, "error": "ไม่สามารถลบสมาชิกคนนี้ได้"}), 500
-        database.log_event(f"System admin purged account: {username}", user=me, org_id=org_id)
+        database.log_event(f"Superadmin purged single-org account: {username}", user=me, org_id=org_id)
     else:
-        # Org admin: only remove from this org — account stays intact
+        # Multi-org safe: remove ONLY from this org (preserves account & data in other orgs!)
         database.remove_org_member(org_id, username)
-        database.log_event(f"Org admin removed {username} from org", user=me, org_id=org_id)
+        database.log_event(f"Removed {username} from org {org_id} (account preserved)", user=me, org_id=org_id)
 
-    return jsonify({"ok": True, "username": username, "purged": is_system_admin})
+    return jsonify({"ok": True, "username": username, "purged": can_global_purge})
 
 
 @auth_bp.route("/api/org/profile", methods=["GET"])
@@ -2912,6 +3197,7 @@ def get_my_settings():
         "can_manage_leave": bool(settings.get("can_manage_leave")),
         "can_broadcast_line": bool(settings.get("can_broadcast_line")),
         "can_manage_peak": bool(settings.get("can_manage_peak")),
+        "can_issue_salary_cert": bool(settings.get("can_issue_salary_cert")),
         "can_use_ai": bool(settings.get("can_use_ai", True)),
         "can_claim_expense": bool(settings.get("can_claim_expense", True)),
         "line_user_id": profile.get("line_user_id") or "",
@@ -3515,6 +3801,7 @@ def line_login_callback():
             session["user"] = matched_user
             session["role"] = settings.get("role", "user") if settings else "user"
             session["session_version"] = database.get_user_session_version(matched_user)
+            _stamp_session_ua()
             _set_session_org(matched_user)
             database.log_event("Logged in via LINE Login SSO", user=matched_user, org_id=get_current_org_id())
             
@@ -3573,6 +3860,7 @@ def line_exchange_token():
     session["user"] = username
     session["role"] = settings.get("role", "user") if settings else "user"
     session["session_version"] = database.get_user_session_version(username)
+    _stamp_session_ua()
     _set_session_org(username)
     return redirect("/?login_success=line")
 

@@ -420,6 +420,11 @@ def create_app():
         response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
 
         # 🛡️ Content-Security-Policy — restrict resource origins
+        # PDF responses must allow object-src 'self' so Chrome's built-in PDF viewer renders pages (object-src 'none' causes blank white pages)
+        if response.mimetype == "application/pdf":
+            response.headers.setdefault("Content-Security-Policy", "default-src 'self'; object-src 'self'; frame-ancestors 'self'")
+            return response
+
         csp_parts = [
             "default-src 'self'",
             "script-src 'self' 'unsafe-inline'" + (" 'unsafe-eval'" if os.environ.get("CSP_ALLOW_EVAL", "").strip() in ("1", "true", "yes") else "") + " https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://accounts.google.com https://apis.google.com https://js.stripe.com https://cdn.socket.io https://static.cloudflareinsights.com https://api.qrserver.com",
@@ -530,20 +535,7 @@ def create_app():
 
         return None
 
-    def _get_ua_fingerprint(req):
-        """U0-1: Stable User-Agent family & OS fingerprint.
-        Resistant to browser version updates or navigation/fetch variance,
-        while strictly detecting device/OS or browser cross-hijacking.
-        """
-        ua = req.user_agent
-        platform = (ua.platform or "").lower()
-        browser = (ua.browser or "").lower()
-        if platform or browser:
-            return f"{platform}:{browser}"
-        raw = (req.headers.get('User-Agent') or '').lower()
-        p = 'win' if 'windows' in raw else ('mac' if 'macintosh' in raw or 'mac os' in raw else ('android' if 'android' in raw else ('ios' if 'iphone' in raw or 'ipad' in raw else 'other')))
-        b = 'chrome' if 'chrome' in raw or 'crios' in raw else ('firefox' if 'firefox' in raw else ('safari' if 'safari' in raw else ('edge' if 'edg' in raw else 'other')))
-        return f"{p}:{b}"
+    from routes.shared import get_ua_fingerprint as _get_ua_fingerprint
 
     # ─── Idle Session Timeout (2 hours) & CSRF Middleware ────
     _IDLE_SECONDS = 2 * 60 * 60  # 2 ชั่วโมง
@@ -609,33 +601,38 @@ def create_app():
             return
 
         # 🛡️ 4. Session Hijacking Prevention (User-Agent Family Fingerprint)
-        ua_fingerprint = _get_ua_fingerprint(_req)
-        stored_ua = session.get('_ua_hash')
-        if stored_ua is None or stored_ua == ua_fingerprint:
-            session['_ua_hash'] = ua_fingerprint
-        elif stored_ua.startswith(ua_fingerprint + ":"):
-            # อัปเกรดเซสชันเดิมที่มีเลข major version ติดอยู่เป็นรูปแบบใหม่ (platform:browser) โดยไม่เตะผู้ใช้ออก
-            session['_ua_hash'] = ua_fingerprint
-        elif os.environ.get("SESSION_UA_CHECK", "1").strip().lower() in ("0", "false", "no", "off"):
-            # ปิดการตรวจ UA ชั่วคราว (ตั้ง SESSION_UA_CHECK=0 ใน .env) เช่นตอนเปิด F12 / จำลองมือถือแล้ว UA เปลี่ยน
-            # ใช้ตอนสาธิต/พัฒนาเท่านั้น — ควรเปิดกลับ (ลบบรรทัดหรือตั้งเป็น 1) ในการใช้งานจริง
-            logger.info(f"ℹ️ UA changed for user={session.get('user')} (stored='{stored_ua}', current='{ua_fingerprint}') — ignored (SESSION_UA_CHECK=0)")
-            session['_ua_hash'] = ua_fingerprint
-        else:
-            logger.warning(
-                f"🛡️ Session Hijacking Blocked: UA mismatch for user={session.get('user')} "
-                f"IP={_req.remote_addr} (stored='{stored_ua}', current='{ua_fingerprint}')"
-            )
-            session.clear()
-            if _req.path.startswith('/api/') or _req.path.startswith('/line/') or _req.is_json:
-                from flask import jsonify as _json_hijack
-                return _json_hijack({
-                    "ok": False,
-                    "error": "session_hijack_detected",
-                    "message": "ตรวจพบการเข้าสู่ระบบจากอุปกรณ์หรือเบราว์เซอร์อื่น กรุณาเข้าสู่ระบบใหม่เพื่อความปลอดภัย"
-                }), 401
-            from flask import redirect as _redir_hijack
-            return _redir_hijack('/?session_invalid=1')
+        # ข้ามการตรวจเซสชันเก่าสำหรับ endpoint ที่กำลังเข้าสู่ระบบใหม่/ออกจากระบบ (จะ session.clear() อยู่แล้ว)
+        if _req.path not in ('/api/login', '/api/login/google', '/api/logout', '/api/2fa/verify'):
+            ua_fingerprint = _get_ua_fingerprint(_req)
+            stored_ua = session.get('_ua_hash')
+            if not ua_fingerprint:
+                # ข้ามคำขอที่ไม่มี User-Agent (เช่น prefetch/beacon) เพื่อไม่ให้ทำลาย _ua_hash ของเซสชันจริง
+                pass
+            elif stored_ua is None or stored_ua == ua_fingerprint:
+                session['_ua_hash'] = ua_fingerprint
+            elif stored_ua.startswith(ua_fingerprint + ":"):
+                # อัปเกรดเซสชันเดิมที่มีเลข major version ติดอยู่เป็นรูปแบบใหม่ (platform:browser) โดยไม่เตะผู้ใช้ออก
+                session['_ua_hash'] = ua_fingerprint
+            elif os.environ.get("SESSION_UA_CHECK", "1").strip().lower() in ("0", "false", "no", "off"):
+                # ปิดการตรวจ UA ชั่วคราว (ตั้ง SESSION_UA_CHECK=0 ใน .env) เช่นตอนเปิด F12 / จำลองมือถือแล้ว UA เปลี่ยน
+                # ใช้ตอนสาธิต/พัฒนาเท่านั้น — ควรเปิดกลับ (ลบบรรทัดหรือตั้งเป็น 1) ในการใช้งานจริง
+                logger.info(f"ℹ️ UA changed for user={session.get('user')} (stored='{stored_ua}', current='{ua_fingerprint}') — ignored (SESSION_UA_CHECK=0)")
+                session['_ua_hash'] = ua_fingerprint
+            else:
+                logger.warning(
+                    f"🛡️ Session Hijacking Blocked: UA mismatch for user={session.get('user')} "
+                    f"IP={_req.remote_addr} (stored='{stored_ua}', current='{ua_fingerprint}')"
+                )
+                session.clear()
+                if _req.path.startswith('/api/') or _req.path.startswith('/line/') or _req.is_json:
+                    from flask import jsonify as _json_hijack
+                    return _json_hijack({
+                        "ok": False,
+                        "error": "session_hijack_detected",
+                        "message": "ตรวจพบการเข้าสู่ระบบจากอุปกรณ์หรือเบราว์เซอร์อื่น กรุณาเข้าสู่ระบบใหม่เพื่อความปลอดภัย"
+                    }), 401
+                from flask import redirect as _redir_hijack
+                return _redir_hijack('/?session_invalid=1')
 
         now = _time.time()
 

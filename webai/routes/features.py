@@ -1010,3 +1010,191 @@ def browser_agent_execute():
     except Exception as e:
         logger.error(f"[BrowserAgent Execute Error] {e}", exc_info=True)
         return jsonify({"ok": False, "error": f"เกิดข้อผิดพลาดในการท่องเว็บ: {str(e)}"}), 500
+
+
+# ══════════════════════════════════════════════════════════════
+# HR DOCUMENTS — SALARY CERTIFICATES (หนังสือรับรองเงินเดือน)
+# ══════════════════════════════════════════════════════════════
+
+def _can_issue_salary_cert(org_id: int, username: str) -> bool:
+    """Strictly allow Org Admin, System Admin/Superadmin, or members explicitly granted can_issue_salary_cert in this org."""
+    if not org_id or not username:
+        return False
+    role = (session.get("role") or "").lower()
+    if role in ("admin", "superadmin"):
+        return True
+    try:
+        if database.is_org_admin(org_id, username):
+            return True
+    except Exception:
+        pass
+    try:
+        s = database.get_user_setting(username, org_id=org_id) or {}
+        if s.get("can_issue_salary_cert"):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+@features_bp.route("/api/hr/salary-certificates/next-no", methods=["GET"])
+@login_required
+def salary_cert_next_no_api():
+    org_id = _org()
+    me = _user()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not _can_issue_salary_cert(org_id, me):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือ HR เท่านั้นที่เข้าถึงหนังสือรับรองเงินเดือนได้"}), 403
+
+    next_no = database.salary_cert_next_no(org_id)
+    org_profile = database.get_org_profile(org_id) or {}
+    org_info = database.get_org(org_id) or {}
+    raw_members = database.get_org_members(org_id) or []
+    members = [
+        {
+            "username": m.get("username", ""),
+            "display_name": m.get("display_name") or m.get("username", ""),
+            "department": m.get("department") or "",
+            "position": m.get("position") or "",
+            "role": m.get("role") or "member",
+        }
+        for m in raw_members
+        if (m.get("username") or "").lower() != "ai-assistant"
+    ]
+    return jsonify({
+        "ok": True,
+        "next_doc_no": next_no,
+        "org_name": org_info.get("name", ""),
+        "org_profile": org_profile,
+        "members": members,
+    })
+
+
+@features_bp.route("/api/hr/salary-certificates", methods=["GET"])
+@login_required
+def salary_cert_list_api():
+    org_id = _org()
+    me = _user()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not _can_issue_salary_cert(org_id, me):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือ HR เท่านั้นที่เข้าถึงหนังสือรับรองเงินเดือนได้"}), 403
+
+    rows = database.salary_cert_list(org_id)
+    return jsonify({"ok": True, "certificates": rows})
+
+
+@features_bp.route("/api/hr/salary-certificates", methods=["POST"])
+@login_required
+@_limiter.limit("30 per minute")
+def salary_cert_create_api():
+    org_id = _org()
+    me = _user()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not _can_issue_salary_cert(org_id, me):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือ HR เท่านั้นที่ออกหนังสือรับรองเงินเดือนได้"}), 403
+
+    pdf_file = None
+    if request.content_type and "multipart/form-data" in request.content_type:
+        raw_data = request.form.get("cert_data") or "{}"
+        try:
+            data = json.loads(raw_data)
+        except Exception:
+            return jsonify({"ok": False, "error": "รูปแบบข้อมูลไม่ถูกต้อง"}), 400
+        pdf_file = request.files.get("cert_pdf")
+    else:
+        data = request.get_json(silent=True) or {}
+
+    if not (data.get("employee_name") or "").strip():
+        return jsonify({"ok": False, "error": "กรุณาระบุชื่อพนักงาน"}), 400
+
+    try:
+        base_salary = float(data.get("base_salary") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "เงินเดือนพื้นฐานไม่ถูกต้อง"}), 400
+    if base_salary < 0:
+        return jsonify({"ok": False, "error": "เงินเดือนพื้นฐานต้องไม่ติดลบ"}), 400
+
+    data["issued_by"] = me
+    cert = database.salary_cert_create(org_id, data)
+    drive_link = ""
+    drive_warning = ""
+
+    # Optional: upload PDF directly to organization's Google Drive
+    if pdf_file and pdf_file.filename:
+        try:
+            from google_drive_service import google_manager
+            pdf_bytes = pdf_file.read()
+            if pdf_bytes:
+                safe_no = (cert.get("doc_no") or "SC").replace("/", "_").replace(" ", "_")
+                filename = f"{safe_no}.pdf"
+                uploaded = google_manager.upload_file(
+                    pdf_bytes,
+                    filename,
+                    "application/pdf",
+                    org_id=org_id,
+                    username=me,
+                    make_public=False,
+                )
+                if isinstance(uploaded, dict):
+                    drive_link = uploaded.get("webViewLink") or uploaded.get("file_link") or uploaded.get("link") or ""
+                elif isinstance(uploaded, str):
+                    drive_link = uploaded
+                if drive_link:
+                    database.salary_cert_update_drive_link(cert["id"], org_id, drive_link)
+                    cert["drive_file_link"] = drive_link
+                else:
+                    drive_warning = "บันทึกประวัติแล้ว แต่ยังไม่ได้เชื่อมต่อ Google Drive ขององค์กร"
+        except Exception as e:
+            logger.warning(f"[SalaryCert Drive Upload] org={org_id} err={e}")
+            drive_warning = "บันทึกประวัติแล้ว แต่ไม่สามารถอัปโหลดขึ้น Google Drive ได้"
+
+    try:
+        from routes.shared import get_client_ip
+        database.log_audit_event(
+            me,
+            "SALARY_CERT_ISSUED",
+            f"Issued salary certificate {cert.get('doc_no')} for {cert.get('employee_name')}",
+            get_client_ip(),
+            org_id,
+        )
+    except Exception:
+        pass
+    try:
+        database.log_event(
+            f"Salary certificate issued: {cert.get('doc_no')} ({cert.get('employee_name')})",
+            user=me,
+            org_id=org_id,
+        )
+    except Exception:
+        pass
+
+    return jsonify({
+        "ok": True,
+        "certificate": cert,
+        "drive_file_link": drive_link,
+        "drive_warning": drive_warning,
+    })
+
+
+@features_bp.route("/api/hr/salary-certificates/<int:cert_id>", methods=["DELETE"])
+@login_required
+def salary_cert_delete_api(cert_id):
+    org_id = _org()
+    me = _user()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not _can_issue_salary_cert(org_id, me):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือ HR เท่านั้นที่ลบประวัติได้"}), 403
+
+    deleted = database.salary_cert_delete(cert_id, org_id)
+    if not deleted:
+        return jsonify({"ok": False, "error": "ไม่พบเอกสารนี้ในองค์กร"}), 404
+    try:
+        from routes.shared import get_client_ip
+        database.log_audit_event(me, "SALARY_CERT_DELETED", f"Deleted salary certificate id={cert_id}", get_client_ip(), org_id)
+    except Exception:
+        pass
+    return jsonify({"ok": True})

@@ -14,10 +14,11 @@ import threading
 
 import database
 from db import org_features
+from routes.line_design_system import ds_bubble, ds_kv_list, ds_button, ds_action_row
 
 logger = logging.getLogger("OrgChatAI.Approvals")
 
-KIND_ICON = {"expense": "💰", "leave": "🏖️", "other": "📄"}
+KIND_ICON = {"expense": "", "leave": "", "other": ""}
 
 
 def _money(v) -> str:
@@ -27,37 +28,37 @@ def _money(v) -> str:
         return str(v)
 
 
-def build_approval_flex(req: dict, requester_display: str, dept: str = "") -> dict:
+def build_approval_flex(req: dict, requester_display: str, dept: str = "", org_name: str = "") -> dict:
+    """Clean-ui OrgChat Flex bubble for Expense Approval (zero emojis)."""
     rid = req["id"]
     rows = [
-        ("ผู้ขอ", requester_display + (f" ({dept})" if dept else "")),
+        ("ผู้ขอเบิก", requester_display + (f" ({dept})" if dept else "")),
         ("รายการ", req["title"]),
         ("จำนวนเงิน", _money(req["amount"])),
         ("เลขที่คำขอ", f"#{rid}"),
     ]
-    body = [{
-        "type": "box", "layout": "baseline", "spacing": "sm",
-        "contents": [
-            {"type": "text", "text": k, "color": "#64748B", "size": "sm", "flex": 2},
-            {"type": "text", "text": str(v), "wrap": True, "size": "sm", "color": "#0F172A", "flex": 5},
+    return ds_bubble(
+        theme="money",
+        category_label="คำขอเบิกจ่าย",
+        title=f"คำขออนุมัติเบิกจ่าย #{rid}",
+        status_pill=("รออนุมัติ", "warn"),
+        org_label=org_name or None,
+        body_blocks=[ds_kv_list(rows, label_flex=3, value_flex=5)],
+        footer_actions=[
+            ds_action_row([
+                ds_button(
+                    "ปฏิเสธ",
+                    {"type": "postback", "data": f"action=reject_expense&id={rid}", "displayText": f"ปฏิเสธคำขอ #{rid}"},
+                    variant="danger_soft",
+                ),
+                ds_button(
+                    "อนุมัติ",
+                    {"type": "postback", "data": f"action=approve_expense&id={rid}", "displayText": f"อนุมัติคำขอ #{rid}"},
+                    variant="approve",
+                ),
+            ])
         ],
-    } for k, v in rows]
-    return {
-        "type": "bubble", "size": "mega",
-        "header": {"type": "box", "layout": "vertical", "backgroundColor": "#0F172A", "paddingAll": "18px",
-                   "contents": [
-                       {"type": "text", "text": "คำขออนุมัติเบิกจ่าย", "color": "#FFFFFF", "weight": "bold", "size": "lg"},
-                       {"type": "text", "text": "รอการพิจารณาจากคุณ", "color": "#94A3B8", "size": "xs", "margin": "xs"}]},
-        "body": {"type": "box", "layout": "vertical", "spacing": "sm", "paddingAll": "18px", "contents": body},
-        "footer": {"type": "box", "layout": "horizontal", "spacing": "md", "paddingAll": "14px", "contents": [
-            {"type": "button", "style": "primary", "color": "#10B981", "height": "sm",
-             "action": {"type": "postback", "label": "✅ อนุมัติ", "data": f"action=approve_expense&id={rid}",
-                        "displayText": f"อนุมัติคำขอ #{rid}"}},
-            {"type": "button", "style": "primary", "color": "#EF4444", "height": "sm",
-             "action": {"type": "postback", "label": "❌ ปฏิเสธ", "data": f"action=reject_expense&id={rid}",
-                        "displayText": f"ปฏิเสธคำขอ #{rid}"}},
-        ]},
-    }
+    )
 
 
 def _display(username: str) -> str:
@@ -70,6 +71,21 @@ def _display(username: str) -> str:
     return username
 
 
+def _multi_org_name(username: str, org_id: int) -> str:
+    """Return org name ONLY if username belongs to >= 2 organizations."""
+    try:
+        orgs = database.get_user_orgs(username) or []
+        if len(orgs) <= 1:
+            return ""
+        m = next((o for o in orgs if int(o["id"]) == int(org_id)), None)
+        if m and m.get("name"):
+            return m["name"]
+        info = database.get_org(int(org_id))
+        return info.get("name", "") if info else ""
+    except Exception:
+        return ""
+
+
 def submit_expense(requester: str, org_id: int, amount: float, title: str, push) -> dict:
     """สร้างคำขอ + ส่งการ์ดให้ผู้อนุมัติ  push(line_user_id, message_dict) -> None
     คืน {"ok", "id", "notified": [username...], "no_approver": bool}"""
@@ -79,13 +95,16 @@ def submit_expense(requester: str, org_id: int, amount: float, title: str, push)
         return {"ok": False, "error": str(e)}
     req = org_features.get_request(rid)
     approvers = org_features.find_approvers(org_id, requester)
-    bubble = build_approval_flex(req, _display(requester), org_features.get_user_department(requester))
-    msg = {"type": "flex", "altText": f"คำขออนุมัติเบิก {_money(amount)} จาก {requester}", "contents": bubble}
+    req_dept = database.get_user_profile(requester, org_id=org_id).get("department") or org_features.get_user_department(requester)
     notified = []
     for a in approvers:
         lid = database.get_line_id_by_username(a)
         if not lid:
             continue
+        org_lbl = _multi_org_name(a, org_id)
+        bubble = build_approval_flex(req, _display(requester), req_dept, org_name=org_lbl)
+        alt_prefix = f"[{org_lbl}] " if org_lbl else ""
+        msg = {"type": "flex", "altText": f"{alt_prefix}คำขออนุมัติเบิก {_money(amount)} จาก {requester}"[:400], "contents": bubble}
         try:
             push(lid, msg)
             notified.append(a)
@@ -119,8 +138,10 @@ def handle_decision(action: str, req_id, line_user_id: str, push_text) -> str:
     req = org_features.get_request(req["id"])
     label = org_features.STATUS_LABEL[status]
     try:
+        req_org_lbl = _multi_org_name(req["requester"], req["org_id"])
+        org_prefix = f"[{req_org_lbl}] " if req_org_lbl else ""
         push_text(req["requester"],
-                  f"{'✅' if status == 'approved' else '❌'} คำขอเบิก #{req['id']} ({req['title']} {_money(req['amount'])}) "
+                  f"{org_prefix}{'✅' if status == 'approved' else '❌'} คำขอเบิก #{req['id']} ({req['title']} {_money(req['amount'])}) "
                   f"ได้รับการ{label}โดย {approver}")
     except Exception as e:
         logger.error(f"[approval] notify requester failed: {e}")

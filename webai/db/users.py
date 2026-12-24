@@ -40,11 +40,25 @@ def user_exists(username: str) -> bool:
     return bool(row)
 
 # --- User Profile ---
-def get_user_profile(username):
+def get_user_profile(username, org_id=None):
     conn = _get_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT username, display_name, avatar_url, background_url, department, line_user_id, line_login_id FROM user_profiles WHERE username = ?", (username,))
+    cursor.execute("SELECT username, display_name, avatar_url, background_url, department, line_user_id, line_login_id, position FROM user_profiles WHERE username = ? COLLATE NOCASE", (username,))
     row = cursor.fetchone()
+    oms_dept = None
+    oms_pos = None
+    if org_id is not None:
+        try:
+            cursor.execute(
+                "SELECT department, position FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                (org_id, username)
+            )
+            _oms = cursor.fetchone()
+            if _oms:
+                oms_dept = _oms[0]
+                oms_pos = _oms[1]
+        except Exception:
+            pass
     conn.close()
     if row:
         return {
@@ -52,7 +66,8 @@ def get_user_profile(username):
             "display_name": row[1],
             "avatar_url": row[2],
             "background_url": row[3],
-            "department": row[4] or "General",
+            "department": oms_dept if oms_dept is not None else (row[4] or "General"),
+            "position": oms_pos if oms_pos is not None else (row[7] or ""),
             "line_user_id": row[5] or "",
             "line_login_id": row[6] or ""
         }
@@ -61,11 +76,12 @@ def get_user_profile(username):
         "display_name": username.capitalize(),
         "avatar_url": None,
         "background_url": None,
-        "department": "General",
+        "department": oms_dept or "General",
+        "position": oms_pos or "",
         "line_user_id": ""
     }
 
-def update_user_profile(username, display_name=None, avatar_url=None, background_url=None, department=None):
+def update_user_profile(username, display_name=None, avatar_url=None, background_url=None, department=None, org_id=None):
     from db.sanitize import clean_label
     display_name = clean_label(display_name, 60)
     department = clean_label(department, 60)
@@ -80,13 +96,22 @@ def update_user_profile(username, display_name=None, avatar_url=None, background
             cursor.execute("UPDATE user_profiles SET avatar_url = ? WHERE username = ?", (avatar_url, username))
         if background_url:
             cursor.execute("UPDATE user_profiles SET background_url = ? WHERE username = ?", (background_url, username))
-        if department:
+        if department and org_id is None:
             cursor.execute("UPDATE user_profiles SET department = ? WHERE username = ?", (department, username))
     else:
         cursor.execute("""
             INSERT INTO user_profiles (username, display_name, avatar_url, background_url, department)
             VALUES (?, ?, ?, ?, ?)
         """, (username, display_name or username.capitalize(), avatar_url, background_url, department or "General"))
+    if department and org_id is not None:
+        cursor.execute(
+            "INSERT OR IGNORE INTO org_member_settings (organization_id, username) VALUES (?, ?)",
+            (org_id, username)
+        )
+        cursor.execute(
+            "UPDATE org_member_settings SET department = ?, updated_at = CURRENT_TIMESTAMP WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+            (department, org_id, username)
+        )
     conn.commit()
     conn.close()
 
@@ -135,26 +160,27 @@ def get_user_by_email(email: str) -> dict | None:
     return None
 
 def admin_get_all_users(org_id=1):
-    """Get all users with their profiles and settings, filtered by org."""
+    """Get all users with their profiles and per-org settings, filtered by org."""
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("""
         SELECT p.username, p.display_name, p.avatar_url,
                COALESCE(s.role, 'user') as role,
-               COALESCE(s.is_active, 1) as is_active,
-               COALESCE(s.notes, '') as notes,
-               COALESCE(s.can_view_kb, 0) as can_view_kb,
-               COALESCE(s.can_edit_kb, 0) as can_edit_kb,
-               COALESCE(s.can_delete_kb, 0) as can_delete_kb,
-               p.department,
+               COALESCE(oms.is_active, s.is_active, 1) as is_active,
+               COALESCE(oms.notes, s.notes, '') as notes,
+               COALESCE(oms.can_view_kb, s.can_view_kb, 0) as can_view_kb,
+               COALESCE(oms.can_edit_kb, s.can_edit_kb, 0) as can_edit_kb,
+               COALESCE(oms.can_delete_kb, s.can_delete_kb, 0) as can_delete_kb,
+               COALESCE(oms.department, p.department, 'General') as department,
                om.role as org_role,
-               COALESCE(s.can_view_financial, 0) as can_view_financial,
+               COALESCE(oms.can_view_financial, s.can_view_financial, 0) as can_view_financial,
                p.line_user_id,
-               COALESCE(s.line_permissions, 'report,links,reconcile,search,folder,leave') as line_permissions,
-               COALESCE(s.can_manage_leave, 0) as can_manage_leave
+               COALESCE(oms.line_permissions, s.line_permissions, 'report,links,reconcile,search,folder,leave') as line_permissions,
+               COALESCE(oms.can_manage_leave, s.can_manage_leave, 0) as can_manage_leave
         FROM user_profiles p
         JOIN organization_members om ON p.username = om.username COLLATE NOCASE
         LEFT JOIN user_settings s ON p.username = s.username COLLATE NOCASE
+        LEFT JOIN org_member_settings oms ON oms.organization_id = om.organization_id AND oms.username = p.username COLLATE NOCASE
         WHERE om.organization_id = ?
         ORDER BY role DESC, p.username ASC
     """, (org_id,))
@@ -205,8 +231,8 @@ def set_totp_status(username, enabled):
 
 
 
-def admin_update_user(username, display_name=None, role=None, is_active=None, notes=None, can_view_kb=None, can_edit_kb=None, can_delete_kb=None, department=None, can_view_financial=None, position=None, line_permissions=None, can_manage_leave=None, can_use_ai=None, can_claim_expense=None, can_broadcast_line=None, can_manage_peak=None):
-    """Admin updates a user's profile and settings."""
+def admin_update_user(username, display_name=None, role=None, is_active=None, notes=None, can_view_kb=None, can_edit_kb=None, can_delete_kb=None, department=None, can_view_financial=None, position=None, line_permissions=None, can_manage_leave=None, can_use_ai=None, can_claim_expense=None, can_broadcast_line=None, can_manage_peak=None, can_issue_salary_cert=None, org_id=None):
+    """Admin updates a user's profile and settings. When org_id is provided, org-scoped permissions/dept/position are stored strictly in org_member_settings so other orgs are untouched."""
     conn = _get_conn()
     cursor = conn.cursor()
 
@@ -217,7 +243,65 @@ def admin_update_user(username, display_name=None, role=None, is_active=None, no
         if role is not None and role != "admin":
             role = "admin"
 
-    # Update profile
+    if org_id is not None:
+        # Global display_name only
+        if display_name is not None:
+            cursor.execute("INSERT OR IGNORE INTO user_profiles (username) VALUES (?)", (username,))
+            cursor.execute("UPDATE user_profiles SET display_name = ? WHERE username = ? COLLATE NOCASE", (display_name, username))
+
+        # System-level role change only if explicitly passed
+        if role is not None:
+            cursor.execute("INSERT OR IGNORE INTO user_settings (username) VALUES (?)", (username,))
+            cursor.execute("UPDATE user_settings SET role = ? WHERE username = ? COLLATE NOCASE", (role, username))
+
+        # Per-org isolated member settings
+        oms_updates = {}
+        if department is not None:
+            oms_updates["department"] = department
+        if position is not None:
+            oms_updates["position"] = position
+        if is_active is not None:
+            oms_updates["is_active"] = 1 if is_active else 0
+        if notes is not None:
+            oms_updates["notes"] = notes
+        if can_view_kb is not None:
+            oms_updates["can_view_kb"] = 1 if can_view_kb else 0
+        if can_edit_kb is not None:
+            oms_updates["can_edit_kb"] = 1 if can_edit_kb else 0
+        if can_delete_kb is not None:
+            oms_updates["can_delete_kb"] = 1 if can_delete_kb else 0
+        if can_view_financial is not None:
+            oms_updates["can_view_financial"] = 1 if can_view_financial else 0
+        if line_permissions is not None:
+            oms_updates["line_permissions"] = line_permissions
+        if can_manage_leave is not None:
+            oms_updates["can_manage_leave"] = 1 if can_manage_leave else 0
+        if can_use_ai is not None:
+            oms_updates["can_use_ai"] = 1 if can_use_ai else 0
+        if can_claim_expense is not None:
+            oms_updates["can_claim_expense"] = 1 if can_claim_expense else 0
+        if can_broadcast_line is not None:
+            oms_updates["can_broadcast_line"] = 1 if can_broadcast_line else 0
+        if can_manage_peak is not None:
+            oms_updates["can_manage_peak"] = 1 if can_manage_peak else 0
+        if can_issue_salary_cert is not None:
+            oms_updates["can_issue_salary_cert"] = 1 if can_issue_salary_cert else 0
+
+        if oms_updates:
+            cursor.execute(
+                "INSERT OR IGNORE INTO org_member_settings (organization_id, username) VALUES (?, ?)",
+                (org_id, username)
+            )
+            set_clause = ", ".join(f"{col} = ?" for col in oms_updates) + ", updated_at = CURRENT_TIMESTAMP"
+            cursor.execute(
+                f"UPDATE org_member_settings SET {set_clause} WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                (*oms_updates.values(), org_id, username)
+            )
+        conn.commit()
+        conn.close()
+        return
+
+    # Legacy global update path (when org_id is None)
     profile_updates = {}
     if display_name is not None:
         profile_updates["display_name"] = display_name
@@ -231,7 +315,7 @@ def admin_update_user(username, display_name=None, role=None, is_active=None, no
         for col, val in profile_updates.items():
             cursor.execute(f"UPDATE user_profiles SET {col} = ? WHERE username = ?", (val, username))
     # Upsert settings
-    if any(v is not None for v in [role, is_active, notes, can_view_kb, can_edit_kb, can_delete_kb, can_view_financial, line_permissions, can_manage_leave, can_use_ai, can_claim_expense, can_broadcast_line, can_manage_peak]):
+    if any(v is not None for v in [role, is_active, notes, can_view_kb, can_edit_kb, can_delete_kb, can_view_financial, line_permissions, can_manage_leave, can_use_ai, can_claim_expense, can_broadcast_line, can_manage_peak, can_issue_salary_cert]):
         cursor.execute("INSERT OR IGNORE INTO user_settings (username) VALUES (?)", (username,))
         if role is not None:
             cursor.execute("UPDATE user_settings SET role = ? WHERE username = ?", (role, username))
@@ -257,6 +341,8 @@ def admin_update_user(username, display_name=None, role=None, is_active=None, no
             cursor.execute("UPDATE user_settings SET can_broadcast_line = ? WHERE username = ?", (1 if can_broadcast_line else 0, username))
         if can_manage_peak is not None:
             cursor.execute("UPDATE user_settings SET can_manage_peak = ? WHERE username = ?", (1 if can_manage_peak else 0, username))
+        if can_issue_salary_cert is not None:
+            cursor.execute("UPDATE user_settings SET can_issue_salary_cert = ? WHERE username = ?", (1 if can_issue_salary_cert else 0, username))
         if notes is not None:
             cursor.execute("UPDATE user_settings SET notes = ?, updated_at = CURRENT_TIMESTAMP WHERE username = ?", (notes, username))
     conn.commit()

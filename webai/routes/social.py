@@ -422,28 +422,26 @@ def manage_posts():
                         _base_url = (os.environ.get("BASE_URL") or os.environ.get("PUBLIC_URL") or "https://openchat.sbs").rstrip('/')
                         portal_url = f"{_base_url}/#feed"
 
+                        from routes.line_design_system import (
+                            ds_bubble, ds_button, ds_callout, ds_strip_emojis,
+                            FILL, LINE, TEXT, MUTED, SUBTLE, ACCENT, LINK,
+                        )
                         is_announcement = category and category.lower() in ["announcement", "ประกาศ", "news", "ทั่วไป", "general", "it help"]
-                        # Fetch customized Flex Card settings for this organization
                         _flex_cfg = database.get_org_flex_settings(_oid) if hasattr(database, 'get_org_flex_settings') else {}
+                        theme_name = "admin" if is_announcement else "know"
 
                         if is_announcement:
-                            primary_color = _flex_cfg.get("primary_color") or "#2563EB"
-                            badge_bg = _flex_cfg.get("badge_bg") or "#EFF6FF"
-                            header_bg = _flex_cfg.get("header_bg") or "#1B2838"
-                            header_icon = _flex_cfg.get("header_icon") or "📢"
-                            header_title = _flex_cfg.get("header_title") or "ประกาศใหม่"
-                            header_sub = _flex_cfg.get("header_sub") or "NEW ANNOUNCEMENT"
-                            alt_prefix = f"{header_icon} {header_title}"
+                            primary_color = _flex_cfg.get("primary_color") or ACCENT
+                            header_title = ds_strip_emojis(_flex_cfg.get("header_title")) or "ประกาศองค์กร"
+                            header_sub = ds_strip_emojis(_flex_cfg.get("header_sub")) or "ประกาศใหม่"
                         else:
-                            primary_color = _flex_cfg.get("feed_primary_color") or "#7C3AED"
-                            badge_bg = "#F5F3FF"
-                            header_bg = _flex_cfg.get("feed_header_bg") or "#7C3AED"
-                            header_icon = _flex_cfg.get("feed_header_icon") or "✨"
-                            header_title = _flex_cfg.get("feed_header_title") or "โพสต์ใหม่ใน Feed"
-                            header_sub = _flex_cfg.get("feed_header_sub") or "NEW FEED POST"
-                            alt_prefix = f"{header_icon} {header_title}"
-                        
-                        portal_btn_label = _flex_cfg.get("portal_button_text") or "💬 ดูในระบบ OrgChat"
+                            primary_color = _flex_cfg.get("feed_primary_color") or "#7452D6"
+                            header_title = ds_strip_emojis(_flex_cfg.get("feed_header_title")) or "ฟีดทีม"
+                            header_sub = ds_strip_emojis(_flex_cfg.get("feed_header_sub")) or "โพสต์ใหม่"
+
+                        cat_label = ds_strip_emojis(category) if category else ("ทั่วไป" if is_announcement else "ฟีดทีม")
+                        portal_btn_label = ds_strip_emojis(_flex_cfg.get("portal_button_text")) or "เปิดดูใน OrgChat"
+                        alt_prefix = header_title
 
                         # 1) Parse Attachments (Images and Documents/Files)
                         image_urls = []
@@ -465,40 +463,21 @@ def manage_posts():
                                     else:
                                         ext = att_name_lower.rsplit('.', 1)[-1] if '.' in att_name_lower else ''
                                         if ext == 'pdf':
-                                            file_icon = "📄"
-                                            badge_label = "PDF"
-                                            badge_color = "#DC2626"
-                                            badge_bg = "#FEE2E2"
+                                            badge_label, badge_color, badge_bg = "PDF", "#C62828", "#FDECEC"
                                         elif ext in ['doc', 'docx', 'txt', 'rtf', 'odt']:
-                                            file_icon = "📝"
-                                            badge_label = ext.upper() if ext else "DOC"
-                                            badge_color = "#2563EB"
-                                            badge_bg = "#DBEAFE"
+                                            badge_label, badge_color, badge_bg = (ext.upper() or "DOC"), "#1D5AD8", "#E8EFFD"
                                         elif ext in ['xls', 'xlsx', 'csv']:
-                                            file_icon = "📊"
-                                            badge_label = ext.upper() if ext else "SHEET"
-                                            badge_color = "#059669"
-                                            badge_bg = "#D1FAE5"
+                                            badge_label, badge_color, badge_bg = (ext.upper() or "SHEET"), "#047857", "#ECFDF5"
                                         elif ext in ['ppt', 'pptx']:
-                                            file_icon = "📽️"
-                                            badge_label = ext.upper() if ext else "SLIDE"
-                                            badge_color = "#EA580C"
-                                            badge_bg = "#FFEDD5"
+                                            badge_label, badge_color, badge_bg = (ext.upper() or "SLIDE"), "#B45309", "#FFFBEB"
                                         elif ext in ['zip', 'rar', '7z', 'tar', 'gz']:
-                                            file_icon = "📦"
-                                            badge_label = "ZIP"
-                                            badge_color = "#7C3AED"
-                                            badge_bg = "#EDE9FE"
+                                            badge_label, badge_color, badge_bg = "ZIP", "#4B2AA0", "#E5DCFF"
                                         else:
-                                            file_icon = "📎"
-                                            badge_label = (ext.upper() if ext else "FILE")[:5]
-                                            badge_color = "#475569"
-                                            badge_bg = "#F1F5F9"
+                                            badge_label, badge_color, badge_bg = (ext.upper() if ext else "FILE")[:5], MUTED, FILL
 
                                         doc_files.append({
                                             "name": att_name or "ไฟล์แนบ",
                                             "url": full_url,
-                                            "icon": file_icon,
                                             "badge_label": badge_label,
                                             "badge_color": badge_color,
                                             "badge_bg": badge_bg,
@@ -525,7 +504,6 @@ def manage_posts():
                                 from urllib.parse import urlparse
                                 parsed = urlparse(clean_link)
                                 link_domain = (parsed.netloc or "LINK").upper()
-                                # Fast fetch link title & illustration image for preview
                                 try:
                                     if "youtube.com" in clean_link or "youtu.be" in clean_link:
                                         yt_res = _req.get(f"https://www.youtube.com/oembed?url={clean_link}&format=json", timeout=2.0)
@@ -555,85 +533,39 @@ def manage_posts():
                             if not link_title:
                                 link_title = clean_link
 
-                        # If post has NO image attachments, but the link HAS a preview image:
-                        # Automatically use the link preview image as the illustration image!
                         if not image_urls and link_image:
                             image_urls.append(link_image)
 
-                        # Determine display text
+                        # Determine display text (clean Thai, no emoji prefix)
                         raw_content = (content or "").strip()
                         if not raw_content:
                             if doc_files:
-                                display_text = f"📎 มีไฟล์แนบ {len(doc_files)} รายการ (แตะเพื่อเปิดดูหรือดาวน์โหลดได้ทันที)"
+                                display_text = f"แนบไฟล์เอกสาร {len(doc_files)} รายการ"
                             elif image_urls:
-                                display_text = f"📷 มีรูปภาพแนบ {len(image_urls)} ภาพ"
+                                display_text = f"แนบรูปภาพ {len(image_urls)} ภาพ"
                             else:
-                                display_text = "ไม่มีเนื้อหา"
+                                display_text = "-"
                         else:
                             display_text = raw_content[:300]
 
-                        # 3) Build Body Contents
+                        # 3) Build clean-ui Body Blocks
                         body_contents = [
-                            {
-                                "type": "box",
-                                "layout": "horizontal",
-                                "contents": [
-                                    {
-                                        "type": "text",
-                                        "text": category.upper() if category else ("GENERAL" if is_announcement else "FEED"),
-                                        "size": "xxs",
-                                        "color": primary_color,
-                                        "weight": "bold"
-                                    }
-                                ],
-                                "backgroundColor": badge_bg,
-                                "cornerRadius": "20px",
-                                "paddingAll": "6px",
-                                "paddingStart": "12px",
-                                "paddingEnd": "12px",
-                                "width": "120px",
-                                "justifyContent": "center"
-                            },
                             {
                                 "type": "text",
                                 "text": display_text,
                                 "wrap": True,
                                 "size": "sm",
-                                "color": "#374151",
-                                "margin": "lg"
+                                "color": TEXT,
                             }
                         ]
 
                         if location_name or (latitude and longitude):
                             loc_disp = location_name or f"{latitude}, {longitude}"
                             map_uri = f"https://www.google.com/maps?q={latitude},{longitude}" if (latitude and longitude) else f"https://www.google.com/maps/search/?api=1&query={urllib.parse.quote(loc_disp)}"
-                            body_contents.append({
-                                "type": "box",
-                                "layout": "horizontal",
-                                "contents": [
-                                    {"type": "text", "text": "📍", "size": "xs", "flex": 0},
-                                    {
-                                        "type": "text",
-                                        "text": f"เช็คอิน: {loc_disp}",
-                                        "size": "xs",
-                                        "color": "#E11D48",
-                                        "weight": "bold",
-                                        "margin": "xs",
-                                        "flex": 1,
-                                        "action": {
-                                            "type": "uri",
-                                            "label": "ดูแผนที่",
-                                            "uri": map_uri
-                                        }
-                                    }
-                                ],
-                                "backgroundColor": "#FFF1F2",
-                                "cornerRadius": "8px",
-                                "paddingAll": "8px",
-                                "margin": "md"
-                            })
+                            loc_box = ds_callout(loc_disp, tone="info", title="ตำแหน่งที่แนบ")
+                            loc_box["action"] = {"type": "uri", "label": "ดูแผนที่", "uri": map_uri}
+                            body_contents.append(loc_box)
 
-                        # Add Image Box if images exist (NOTE: cornerRadius is on box, NOT on image for LINE Flex compliance)
                         if image_urls:
                             primary_img = image_urls[0]
                             img_fn = primary_img.split("/")[-1].split("?")[0]
@@ -646,38 +578,25 @@ def manage_posts():
                                     "size": "full",
                                     "aspectRatio": "16:9",
                                     "aspectMode": "cover",
-                                    "action": {
-                                        "type": "uri",
-                                        "label": "ดูรูปภาพเต็ม",
-                                        "uri": primary_img
-                                    }
+                                    "action": {"type": "uri", "label": "ดูรูปภาพเต็ม", "uri": primary_img},
                                 }
                             ]
                             if len(image_urls) > 1:
                                 img_box_contents.append({
-                                    "type": "box",
-                                    "layout": "horizontal",
-                                    "contents": [
-                                        {
-                                            "type": "text",
-                                            "text": f"📷 แนบทั้งหมด {len(image_urls)} รูป (แตะเพื่อดูรูปภาพ)",
-                                            "size": "xxs",
-                                            "color": "#6B7280",
-                                            "align": "center"
-                                        }
-                                    ],
-                                    "paddingTop": "6px",
-                                    "justifyContent": "center"
+                                    "type": "text",
+                                    "text": f"แนบทั้งหมด {len(image_urls)} รูป (แตะเพื่อเปิดดู)",
+                                    "size": "xxs",
+                                    "color": MUTED,
+                                    "align": "center",
+                                    "margin": "xs",
                                 })
                             body_contents.append({
                                 "type": "box",
                                 "layout": "vertical",
                                 "contents": img_box_contents,
-                                "cornerRadius": "12px",
-                                "margin": "lg"
+                                "cornerRadius": "10px",
                             })
 
-                        # Add Document File Cards if doc_files exist (Users can open/download directly from LINE)
                         if doc_files:
                             for df in doc_files[:3]:
                                 body_contents.append({
@@ -688,249 +607,109 @@ def manage_posts():
                                             "type": "box",
                                             "layout": "vertical",
                                             "contents": [
-                                                {
-                                                    "type": "text",
-                                                    "text": df["icon"],
-                                                    "size": "md",
-                                                    "align": "center"
-                                                }
+                                                {"type": "text", "text": df["badge_label"][:5], "size": "xxs", "weight": "bold", "color": df["badge_color"], "align": "center"}
                                             ],
-                                            "width": "36px",
-                                            "height": "36px",
+                                            "width": "42px",
+                                            "height": "34px",
                                             "backgroundColor": df["badge_bg"],
                                             "cornerRadius": "8px",
                                             "justifyContent": "center",
                                             "alignItems": "center",
-                                            "flex": 0
+                                            "flex": 0,
                                         },
                                         {
                                             "type": "box",
                                             "layout": "vertical",
                                             "contents": [
-                                                {
-                                                    "type": "text",
-                                                    "text": df["name"][:55],
-                                                    "size": "xs",
-                                                    "weight": "bold",
-                                                    "color": "#1E293B",
-                                                    "wrap": True,
-                                                    "maxLines": 2
-                                                },
-                                                {
-                                                    "type": "box",
-                                                    "layout": "horizontal",
-                                                    "contents": [
-                                                        {
-                                                            "type": "text",
-                                                            "text": df["badge_label"],
-                                                            "size": "xxs",
-                                                            "color": df["badge_color"],
-                                                            "weight": "bold",
-                                                            "flex": 0
-                                                        },
-                                                        {
-                                                            "type": "text",
-                                                            "text": "• แตะเพื่อเปิดดูไฟล์",
-                                                            "size": "xxs",
-                                                            "color": "#2563EB",
-                                                            "margin": "xs",
-                                                            "flex": 1
-                                                        }
-                                                    ],
-                                                    "margin": "xs",
-                                                    "alignItems": "center"
-                                                }
+                                                {"type": "text", "text": df["name"][:55], "size": "xs", "weight": "bold", "color": TEXT, "wrap": True, "maxLines": 2},
+                                                {"type": "text", "text": "แตะเพื่อเปิดดูไฟล์", "size": "xxs", "color": LINK, "margin": "xs"},
                                             ],
                                             "paddingStart": "10px",
                                             "flex": 1,
-                                            "justifyContent": "center"
-                                        }
+                                            "justifyContent": "center",
+                                        },
                                     ],
-                                    "backgroundColor": "#F8FAFC",
-                                    "cornerRadius": "10px",
-                                    "borderWidth": "1px",
-                                    "borderColor": "#E2E8F0",
+                                    "backgroundColor": FILL,
+                                    "cornerRadius": "8px",
                                     "paddingAll": "10px",
-                                    "margin": "md",
                                     "alignItems": "center",
-                                    "action": {
-                                        "type": "uri",
-                                        "label": "เปิดดูไฟล์",
-                                        "uri": df["url"]
-                                    }
+                                    "action": {"type": "uri", "label": "เปิดดูไฟล์", "uri": df["url"]},
                                 })
                             if len(doc_files) > 3:
                                 body_contents.append({
                                     "type": "text",
-                                    "text": f"📎 มีไฟล์แนบอีก {len(doc_files) - 3} รายการ (เปิดดูในระบบ)",
+                                    "text": f"และไฟล์แนบอีก {len(doc_files) - 3} รายการในระบบ",
                                     "size": "xxs",
-                                    "color": "#64748B",
+                                    "color": MUTED,
                                     "align": "center",
-                                    "margin": "xs"
                                 })
 
-                        # Add Link Preview Card Box if link exists
                         if clean_link:
                             body_contents.append({
                                 "type": "box",
                                 "layout": "vertical",
                                 "contents": [
-                                    {
-                                        "type": "box",
-                                        "layout": "horizontal",
-                                        "contents": [
-                                            {"type": "text", "text": "🔗", "size": "xs", "flex": 0},
-                                            {
-                                                "type": "text",
-                                                "text": link_domain or "LINK",
-                                                "size": "xxs",
-                                                "weight": "bold",
-                                                "color": primary_color,
-                                                "margin": "xs",
-                                                "flex": 1
-                                            }
-                                        ],
-                                        "alignItems": "center"
-                                    },
-                                    {
-                                        "type": "text",
-                                        "text": (link_title or "เปิดดูเนื้อหาตามลิงก์ที่แนบ")[:80],
-                                        "size": "xs",
-                                        "weight": "bold",
-                                        "color": "#1E293B",
-                                        "wrap": True,
-                                        "maxLines": 2,
-                                        "margin": "xs"
-                                    }
+                                    {"type": "text", "text": link_domain or "LINK", "size": "xxs", "weight": "bold", "color": LINK},
+                                    {"type": "text", "text": (link_title or "เปิดดูลิงก์ที่แนบ")[:80], "size": "xs", "weight": "bold", "color": TEXT, "wrap": True, "maxLines": 2, "margin": "xs"},
                                 ],
-                                "backgroundColor": "#F8FAFC",
-                                "cornerRadius": "10px",
+                                "backgroundColor": FILL,
+                                "cornerRadius": "8px",
                                 "paddingAll": "10px",
-                                "margin": "lg",
-                                "borderWidth": "1px",
-                                "borderColor": "#E2E8F0",
-                                "action": {
-                                    "type": "uri",
-                                    "label": "เปิดลิงก์",
-                                    "uri": clean_link
-                                }
+                                "action": {"type": "uri", "label": "เปิดลิงก์", "uri": clean_link},
                             })
 
-                        # Separator and Author Info
-                        body_contents.append({"type": "separator", "margin": "lg", "color": "#F3F4F6"})
+                        # Separator & Author row
+                        body_contents.append({"type": "separator", "color": LINE})
                         body_contents.append({
                             "type": "box",
                             "layout": "horizontal",
+                            "alignItems": "center",
                             "contents": [
                                 {
                                     "type": "box",
                                     "layout": "vertical",
-                                    "contents": [
-                                        {"type": "text", "text": display_name[:1].upper(), "color": "#ffffff", "size": "xs", "align": "center"}
-                                    ],
-                                    "width": "28px",
-                                    "height": "28px",
+                                    "width": "26px",
+                                    "height": "26px",
                                     "backgroundColor": primary_color,
-                                    "cornerRadius": "14px",
+                                    "cornerRadius": "99px",
                                     "justifyContent": "center",
-                                    "alignItems": "center"
+                                    "alignItems": "center",
+                                    "contents": [
+                                        {"type": "text", "text": (display_name or "U")[:1].upper(), "color": "#FFFFFF", "size": "xs", "weight": "bold", "align": "center"}
+                                    ],
                                 },
                                 {
                                     "type": "box",
                                     "layout": "vertical",
+                                    "paddingStart": "10px",
                                     "contents": [
-                                        {"type": "text", "text": display_name, "size": "xs", "color": "#111827", "weight": "bold"},
-                                        {"type": "text", "text": "เมื่อสักครู่", "size": "xxs", "color": "#9CA3AF"}
+                                        {"type": "text", "text": display_name, "size": "xs", "color": TEXT, "weight": "bold"},
+                                        {"type": "text", "text": "เมื่อสักครู่", "size": "xxs", "color": SUBTLE},
                                     ],
-                                    "paddingStart": "10px"
-                                }
+                                },
                             ],
-                            "alignItems": "center",
-                            "margin": "lg"
                         })
 
-                        # 4) Build Footer Buttons
-                        footer_contents = []
+                        # 4) Clean Footer Actions (Zero Emojis)
+                        footer_actions = []
                         if doc_files:
-                            # Primary button: Direct open file link from LINE!
                             first_doc = doc_files[0]
-                            btn_label = f"📄 เปิดดูไฟล์ ({first_doc['badge_label']})"
-                            if len(btn_label) > 35:
-                                btn_label = "📄 เปิดดูไฟล์แนบ"
-                            footer_contents.append({
-                                "type": "button",
-                                "action": {
-                                    "type": "uri",
-                                    "label": btn_label,
-                                    "uri": first_doc["url"]
-                                },
-                                "style": "primary",
-                                "color": primary_color,
-                                "height": "sm"
-                            })
-                            # Secondary action
+                            btn_label = f"เปิดไฟล์ ({first_doc['badge_label']})"
+                            footer_actions.append(ds_button(btn_label, {"type": "uri", "uri": first_doc["url"]}, variant="primary", color=primary_color))
                             if clean_link:
-                                footer_contents.append({
-                                    "type": "button",
-                                    "action": {"type": "uri", "label": "🌐 เปิดลิงก์ที่แนบ", "uri": clean_link},
-                                    "style": "secondary",
-                                    "height": "sm",
-                                    "margin": "sm"
-                                })
+                                footer_actions.append(ds_button("เปิดลิงก์ที่แนบ", {"type": "uri", "uri": clean_link}, variant="secondary"))
                             else:
-                                footer_contents.append({
-                                    "type": "button",
-                                    "action": {"type": "uri", "label": portal_btn_label, "uri": portal_url},
-                                    "style": "secondary",
-                                    "height": "sm",
-                                    "margin": "sm"
-                                })
+                                footer_actions.append(ds_button(portal_btn_label, {"type": "uri", "uri": portal_url}, variant="secondary"))
                         elif clean_link:
-                            # Primary button: Open attached link directly in LINE In-App Browser
-                            footer_contents.append({
-                                "type": "button",
-                                "action": {"type": "uri", "label": "🌐 เปิดลิงก์ที่แนบ", "uri": clean_link},
-                                "style": "primary",
-                                "color": primary_color,
-                                "height": "sm"
-                            })
-                            # Secondary button: View in OrgChat
-                            footer_contents.append({
-                                "type": "button",
-                                "action": {"type": "uri", "label": portal_btn_label, "uri": portal_url},
-                                "style": "secondary",
-                                "height": "sm",
-                                "margin": "sm"
-                            })
+                            footer_actions.append(ds_button("เปิดลิงก์ที่แนบ", {"type": "uri", "uri": clean_link}, variant="primary", color=primary_color))
+                            footer_actions.append(ds_button(portal_btn_label, {"type": "uri", "uri": portal_url}, variant="secondary"))
                         elif image_urls:
-                            # Primary button: View full size image
-                            footer_contents.append({
-                                "type": "button",
-                                "action": {"type": "uri", "label": "🔍 ดูรูปภาพขนาดเต็ม", "uri": image_urls[0]},
-                                "style": "primary",
-                                "color": primary_color,
-                                "height": "sm"
-                            })
-                            # Secondary button: View in OrgChat
-                            footer_contents.append({
-                                "type": "button",
-                                "action": {"type": "uri", "label": portal_btn_label, "uri": portal_url},
-                                "style": "secondary",
-                                "height": "sm",
-                                "margin": "sm"
-                            })
+                            footer_actions.append(ds_button("ดูรูปภาพขนาดเต็ม", {"type": "uri", "uri": image_urls[0]}, variant="primary", color=primary_color))
+                            footer_actions.append(ds_button(portal_btn_label, {"type": "uri", "uri": portal_url}, variant="secondary"))
                         else:
-                            # Single button: View post in OrgChat
-                            btn_label = "อ่านเพิ่มเติม" if is_announcement else "💬 เข้าดูโพสต์"
-                            footer_contents.append({
-                                "type": "button",
-                                "action": {"type": "uri", "label": btn_label, "uri": portal_url},
-                                "style": "primary",
-                                "color": primary_color,
-                                "height": "sm"
-                            })
+                            footer_actions.append(ds_button(portal_btn_label, {"type": "uri", "uri": portal_url}, variant="primary", color=primary_color))
 
-                        # 5) Alt Text summary
+                        # 5) Clean Alt Text & Bubble via ds_bubble()
                         extras = []
                         if doc_files:
                             extras.append(f"ไฟล์ {doc_files[0]['name']}")
@@ -938,70 +717,19 @@ def manage_posts():
                             extras.append(f"รูปภาพ {len(image_urls)} รูป")
                         if clean_link:
                             extras.append("ลิงก์")
-                        extra_str = f" [แนบ{', '.join(extras)}]" if extras else ""
-                        alt_text = f"{alt_prefix}: {category} — โดย {display_name}{extra_str}"[:400]
+                        extra_str = f" (แนบ{', '.join(extras)})" if extras else ""
+                        alt_text = f"{alt_prefix} · {cat_label} โดย {display_name}{extra_str}"[:400]
 
                         flex_msg = {
                             "type": "flex",
                             "altText": alt_text,
-                            "contents": {
-                                "type": "bubble",
-                                "size": "mega",
-                                "header": {
-                                    "type": "box",
-                                    "layout": "vertical",
-                                    "contents": [
-                                        {
-                                            "type": "box",
-                                            "layout": "horizontal",
-                                            "contents": [
-                                                {
-                                                    "type": "box",
-                                                    "layout": "vertical",
-                                                    "contents": [
-                                                        {"type": "text", "text": header_icon, "size": "xl", "align": "center"}
-                                                    ],
-                                                    "width": "40px",
-                                                    "height": "40px",
-                                                    "backgroundColor": "#ffffff20",
-                                                    "cornerRadius": "12px",
-                                                    "justifyContent": "center",
-                                                    "alignItems": "center"
-                                                },
-                                                {
-                                                    "type": "box",
-                                                    "layout": "vertical",
-                                                    "contents": [
-                                                        {"type": "text", "text": header_title, "color": "#ffffff", "size": "lg", "weight": "bold"},
-                                                        {"type": "text", "text": header_sub, "color": "#ffffff90", "size": "xxs"}
-                                                    ],
-                                                    "paddingStart": "12px"
-                                                }
-                                            ],
-                                            "alignItems": "center"
-                                        }
-                                    ],
-                                    "backgroundColor": header_bg,
-                                    "paddingAll": "16px"
-                                },
-                                "body": {
-                                    "type": "box",
-                                    "layout": "vertical",
-                                    "contents": body_contents,
-                                    "paddingAll": "20px",
-                                    "backgroundColor": "#ffffff"
-                                },
-                                "footer": {
-                                    "type": "box",
-                                    "layout": "vertical",
-                                    "contents": footer_contents,
-                                    "paddingAll": "12px",
-                                    "backgroundColor": "#F9FAFB"
-                                },
-                                "styles": {
-                                    "footer": {"separator": False}
-                                }
-                            }
+                            "contents": ds_bubble(
+                                theme=theme_name,
+                                category_label=f"{header_sub} · {cat_label}",
+                                title=header_title,
+                                body_blocks=body_contents,
+                                footer_actions=footer_actions,
+                            ),
                         }
                         
                         # 1) Push to LINE Groups immediately
@@ -1064,11 +792,12 @@ def manage_posts():
                 'mention',
                 f'{display_name} แท็กคุณในโพสต์',
                 f'"{(content or "")[:60]}..."',
-                link='#feed'
+                link='#feed',
+                org_id=org_id,
             )
             # Push to LINE for mentions
             for target in mention_targets:
-                threading.Thread(target=send_line_push_notification, args=(target, f'{display_name} แท็กคุณในโพสต์', f'"{(content or "")[:60]}..."')).start()
+                threading.Thread(target=send_line_push_notification, args=(target, f'{display_name} แท็กคุณในโพสต์', f'"{(content or "")[:60]}..."'), kwargs={"org_id": org_id}).start()
             batch_send_push_notification(mention_targets, f'{display_name} แท็กคุณในโพสต์', f'"{(content or "")[:40]}..."', url='#feed')
         
         return jsonify({"ok": True, "id": pid})
@@ -1148,13 +877,12 @@ def update_delete_post(pid):
             _base_url = (os.environ.get("BASE_URL") or os.environ.get("PUBLIC_URL") or "https://openchat.sbs").rstrip('/')
             portal_url = f"{_base_url}/#feed"
 
+            from routes.line_design_system import ds_bubble, ds_button, ds_strip_emojis, TEXT, SUBTLE, LINE, ACCENT
             _flex_cfg = database.get_org_flex_settings(_oid) if hasattr(database, 'get_org_flex_settings') else {}
-            primary_color = _flex_cfg.get("primary_color") or "#2563EB"
-            header_bg = _flex_cfg.get("header_bg") or "#1B2838"
-            header_title = _flex_cfg.get("header_title") or "ประกาศ / โพสต์"
-            portal_btn_label = _flex_cfg.get("portal_button_text") or "💬 ดูในระบบ OrgChat"
+            primary_color = _flex_cfg.get("primary_color") or ACCENT
+            header_title = ds_strip_emojis(_flex_cfg.get("header_title")) or "ประกาศ / โพสต์"
+            portal_btn_label = ds_strip_emojis(_flex_cfg.get("portal_button_text")) or "เปิดดูใน OrgChat"
 
-            # Parse images from post if any
             attachments = post.get("attachments") or []
             image_urls = []
             for att in attachments:
@@ -1169,36 +897,8 @@ def update_delete_post(pid):
             display_text = raw_content[:300] if raw_content else "มีการแก้ไขเนื้อหาโพสต์"
 
             body_contents = [
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": f"✏️ [แก้ไขแล้ว] {(category or 'GENERAL').upper()}",
-                            "size": "xxs",
-                            "color": "#D97706",
-                            "weight": "bold"
-                        }
-                    ],
-                    "backgroundColor": "#FEF3C7",
-                    "cornerRadius": "20px",
-                    "paddingAll": "6px",
-                    "paddingStart": "12px",
-                    "paddingEnd": "12px",
-                    "width": "180px",
-                    "justifyContent": "center"
-                },
-                {
-                    "type": "text",
-                    "text": display_text,
-                    "wrap": True,
-                    "size": "sm",
-                    "color": "#374151",
-                    "margin": "lg"
-                }
+                {"type": "text", "text": display_text, "wrap": True, "size": "sm", "color": TEXT},
             ]
-
             if image_urls:
                 primary_img = image_urls[0]
                 img_fn = primary_img.split("/")[-1].split("?")[0]
@@ -1207,151 +907,60 @@ def update_delete_post(pid):
                 body_contents.append({
                     "type": "box",
                     "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "image",
-                            "url": preview_img_url,
-                            "size": "full",
-                            "aspectRatio": "16:9",
-                            "aspectMode": "cover",
-                            "action": {
-                                "type": "uri",
-                                "label": "ดูรูปภาพเต็ม",
-                                "uri": primary_img
-                            }
-                        }
-                    ],
-                    "cornerRadius": "12px",
-                    "margin": "lg"
+                    "cornerRadius": "10px",
+                    "contents": [{
+                        "type": "image",
+                        "url": preview_img_url,
+                        "size": "full",
+                        "aspectRatio": "16:9",
+                        "aspectMode": "cover",
+                        "action": {"type": "uri", "label": "ดูรูปภาพเต็ม", "uri": primary_img},
+                    }],
                 })
 
-            # Author & Timestamp Footer
+            body_contents.append({"type": "separator", "color": LINE})
             body_contents.append({
                 "type": "box",
                 "layout": "horizontal",
+                "alignItems": "center",
                 "contents": [
                     {
                         "type": "box",
                         "layout": "vertical",
-                        "contents": [
-                            {
-                                "type": "text",
-                                "text": (display_name or user or "U")[:2].upper(),
-                                "size": "xxs",
-                                "color": "#FFFFFF",
-                                "weight": "bold",
-                                "align": "center"
-                            }
-                        ],
+                        "width": "24px",
+                        "height": "24px",
                         "backgroundColor": primary_color,
-                        "cornerRadius": "100px",
-                        "width": "22px",
-                        "height": "22px",
-                        "justifyContent": "center"
+                        "cornerRadius": "99px",
+                        "justifyContent": "center",
+                        "alignItems": "center",
+                        "contents": [{"type": "text", "text": (display_name or user or "U")[:1].upper(), "size": "xxs", "color": "#FFFFFF", "weight": "bold", "align": "center"}],
                     },
                     {
                         "type": "box",
                         "layout": "vertical",
+                        "paddingStart": "10px",
                         "contents": [
-                            {
-                                "type": "text",
-                                "text": f"แก้ไขโดย: {display_name or user}",
-                                "size": "xs",
-                                "color": "#1F2937",
-                                "weight": "bold"
-                            },
-                            {
-                                "type": "text",
-                                "text": "อัปเดตล่าสุดเมื่อสักครู่",
-                                "size": "xxs",
-                                "color": "#9CA3AF"
-                            }
+                            {"type": "text", "text": f"แก้ไขโดย {display_name or user}", "size": "xs", "color": TEXT, "weight": "bold"},
+                            {"type": "text", "text": "อัปเดตล่าสุดเมื่อสักครู่", "size": "xxs", "color": SUBTLE},
                         ],
-                        "margin": "sm"
-                    }
+                    },
                 ],
-                "margin": "xl",
-                "alignItems": "center"
             })
 
-            bubble = {
-                "type": "bubble",
-                "size": "mega",
-                "header": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "contents": [
-                                {
-                                    "type": "text",
-                                    "text": "📝",
-                                    "size": "xl",
-                                    "flex": 0
-                                },
-                                {
-                                    "type": "box",
-                                    "layout": "vertical",
-                                    "contents": [
-                                        {
-                                            "type": "text",
-                                            "text": f"แก้ไข{header_title}",
-                                            "weight": "bold",
-                                            "color": "#FFFFFF",
-                                            "size": "lg"
-                                        },
-                                        {
-                                            "type": "text",
-                                            "text": "POST UPDATED",
-                                            "size": "xxs",
-                                            "color": "#94A3B8",
-                                            "weight": "bold"
-                                        }
-                                    ],
-                                    "margin": "md",
-                                    "flex": 1
-                                }
-                            ],
-                            "alignItems": "center"
-                        }
-                    ],
-                    "backgroundColor": header_bg,
-                    "paddingAll": "20px"
-                },
-                "body": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": body_contents,
-                    "paddingAll": "20px"
-                },
-                "footer": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "button",
-                            "style": "secondary",
-                            "action": {
-                                "type": "uri",
-                                "label": portal_btn_label,
-                                "uri": portal_url
-                            },
-                            "color": "#E5E7EB",
-                            "height": "sm"
-                        }
-                    ],
-                    "paddingAll": "16px",
-                    "paddingTop": "0px"
-                }
-            }
-
-            from routes.line_webhook import clean_flex_payload
+            bubble = ds_bubble(
+                theme="admin",
+                category_label=f"{ds_strip_emojis(category) or 'ทั่วไป'}",
+                title=f"แก้ไข{header_title}",
+                status_pill=("อัปเดตแล้ว", "warn"),
+                body_blocks=body_contents,
+                footer_actions=[
+                    ds_button(portal_btn_label, {"type": "uri", "uri": portal_url}, variant="secondary"),
+                ],
+            )
             flex_msg = {
                 "type": "flex",
-                "altText": f"📝 มีการแก้ไขประกาศ/โพสต์: {display_text[:40]}",
-                "contents": clean_flex_payload(bubble)
+                "altText": f"แก้ไข{header_title}: {display_text[:40]}",
+                "contents": bubble,
             }
             headers = {"Content-Type": "application/json", "Authorization": f"Bearer {_tok}"}
             for g in _groups:
@@ -1423,10 +1032,11 @@ def manage_comments(pid):
                 'comment',
                 'มีคนแสดงความคิดเห็น',
                 f'{display_name} แสดงความคิดเห็นในโพสต์ของคุณ: "{content[:30]}..."',
-                link=f'#post-{pid}'
+                link=f'#post-{pid}',
+                org_id=org_id,
             )
             # Push to LINE
-            threading.Thread(target=send_line_push_notification, args=(post["author"], 'มีคนแสดงความคิดเห็น', f'{display_name} แสดงความคิดเห็นในโพสต์: "{content[:30]}..."')).start()
+            threading.Thread(target=send_line_push_notification, args=(post["author"], 'มีคนแสดงความคิดเห็น', f'{display_name} แสดงความคิดเห็นในโพสต์: "{content[:30]}..."'), kwargs={"org_id": org_id}).start()
             send_push_notification(post["author"], 'มีคนแสดงความคิดเห็น', f'{display_name} แสดงความคิดเห็นในโพสต์ของคุณ', url='#feed')
         
         # --- @Mentions in comment ---
@@ -1439,13 +1049,14 @@ def manage_comments(pid):
                 'mention',
                 f'{display_name} แท็กคุณในคอมเมนต์',
                 f'"{(content or "")[:60]}..."',
-                link=f'#post-{pid}'
+                link=f'#post-{pid}',
+                org_id=org_id,
             )
             batch_send_push_notification(mention_targets, f'{display_name} แท็กคุณในคอมเมนต์', f'"{(content or "")[:40]}..."', url=f'#feed')
             
             # --- LINE Push for Mentions in Comment ---
             for target in mention_targets:
-                threading.Thread(target=send_line_push_notification, args=(target, f'{display_name} แท็กคุณในคอมเมนต์', f'"{(content or "")[:60]}..."')).start()
+                threading.Thread(target=send_line_push_notification, args=(target, f'{display_name} แท็กคุณในคอมเมนต์', f'"{(content or "")[:60]}..."'), kwargs={"org_id": org_id}).start()
         
         return jsonify({"ok": True})
     
@@ -1505,10 +1116,11 @@ def post_like(pid):
                 'like',
                 'มีคนถูกใจโพสต์ของคุณ',
                 f'{user} ถูกใจโพสต์ของคุณ',
-                link=f'#post-{pid}'
+                link=f'#post-{pid}',
+                org_id=org_id,
             )
             send_push_notification(post["author"], 'มีคนถูกใจโพสต์ของคุณ', f'{user} ถูกใจโพสต์ของคุณ', url='#feed')
-            threading.Thread(target=send_line_push_notification, args=(post["author"], 'มีคนถูกใจโพสต์ของคุณ', f'{user} ถูกใจโพสต์ของคุณ')).start()
+            threading.Thread(target=send_line_push_notification, args=(post["author"], 'มีคนถูกใจโพสต์ของคุณ', f'{user} ถูกใจโพสต์ของคุณ'), kwargs={"org_id": org_id}).start()
     return jsonify({"ok": True, "liked": liked})
 
 
@@ -1547,10 +1159,11 @@ def post_react(pid):
                 'like',
                 'มีการแสดงความรู้สึกต่อโพสต์ของคุณ',
                 f'{user} ได้ {REACTION_LABELS.get(reaction_type, reaction_type)} ต่อโพสต์ของคุณ',
-                link=f'#post-{pid}'
+                link=f'#post-{pid}',
+                org_id=org_id,
             )
             label = REACTION_LABELS.get(reaction_type, reaction_type)
-            threading.Thread(target=send_line_push_notification, args=(post["author"], 'ความเคลื่อนไหวต่อโพสต์', f'{user} ได้ {label} ต่อโพสต์ของคุณ')).start()
+            threading.Thread(target=send_line_push_notification, args=(post["author"], 'ความเคลื่อนไหวต่อโพสต์', f'{user} ได้ {label} ต่อโพสต์ของคุณ'), kwargs={"org_id": org_id}).start()
 
     reactions = database.get_post_reactions(pid)
     counts = {}
@@ -1977,7 +1590,8 @@ def kanban_add_card():
                         "kanban",
                         "มอบหมายงานใหม่ / Kanban",
                         f"{current_user} ได้มอบหมายงาน '{title}' ให้กับคุณ",
-                        link="#view=kanban"
+                        link="#view=kanban",
+                        org_id=org_id,
                     )
                     batch_send_push_notification([a], "มอบหมายงานใหม่ / Kanban", f"{current_user}: {title}", url="#view=kanban")
                     # --- Send to LINE ---
@@ -1990,7 +1604,8 @@ def kanban_add_card():
                             "งาน": title,
                             "ผู้มอบหมาย": current_user,
                             "สถานะ": "รอดำเนินการ (To Do)"
-                        }
+                        },
+                        "org_id": org_id,
                     }).start()
                 except Exception as e:
                     logger.error(f"Error sending kanban notification to {a}: {e}")
@@ -2044,7 +1659,8 @@ def kanban_update_card(card_id):
                 "kanban",
                 "มอบหมายงาน / Kanban",
                 f"{current_user} ได้มอบหมายงาน '{data.get('title', old_card['title'])}' ให้กับคุณ",
-                link="#view=kanban"
+                link="#view=kanban",
+                org_id=org_id,
             )
             batch_send_push_notification([a], "มอบหมายงาน / Kanban", f"{current_user}: {data.get('title', old_card['title'])}", url="#view=kanban")
             # --- Send to LINE ---
@@ -2057,7 +1673,8 @@ def kanban_update_card(card_id):
                     "งาน": data.get('title', old_card['title']),
                     "แจ้งเตือน": f"{current_user} มอบหมายงานให้คุณ",
                     "ดูที่หน้าเว็บ": "เมนู Kanban"
-                }
+                },
+                "org_id": org_id,
             }).start()
         except Exception as e:
             logger.error(f"Error sending kanban update notification to {a}: {e}")

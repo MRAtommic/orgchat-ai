@@ -1079,6 +1079,95 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 .paper .sign > div { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
 .paper .sign .line { width: 100%; height: 1px; margin: 8px 0; background: #000; }
 
+@font-face { font-family: 'THSarabunNew'; font-weight: 400; font-style: normal; font-display: swap; src: url('../fonts/THSarabunNew.ttf') format('truetype'); }
+@font-face { font-family: 'THSarabunNew'; font-weight: 700; font-style: normal; font-display: swap; src: url('../fonts/THSarabunNew-Bold.ttf') format('truetype'); }
+@font-face { font-family: 'THSarabunNew'; font-weight: 400; font-style: italic; font-display: swap; src: url('../fonts/THSarabunNew-Italic.ttf') format('truetype'); }
+@font-face { font-family: 'THSarabunNew'; font-weight: 700; font-style: italic; font-display: swap; src: url('../fonts/THSarabunNew-BoldItalic.ttf') format('truetype'); }
+
+/* ── หนังสือรับรองเงินเดือน (A4 มาตรฐานไทยสารบัญนิว 16pt) ───── */
+.sc-seg { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill); }
+.sc-seg > button { min-height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-family: inherit; font-weight: 500; cursor: pointer; }
+.sc-seg > button.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.paper.sc-paper {
+  --fs: 21px;
+  box-sizing: border-box;
+  width: 794px;
+  min-height: 1123px;
+  padding: 56px 72px 54px 84px;
+  background: #fff;
+  color: #000;
+  font-family: 'THSarabunNew', 'Sarabun', serif;
+  line-height: 1.45;
+}
+.paper.sc-paper.sc-en {
+  --fs: 19px;
+  line-height: 1.5;
+}
+.paper.sc-paper .sc-letterhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid #000;
+}
+.paper.sc-paper .sc-lh-logo img { max-width: 155px; max-height: 62px; object-fit: contain; display: block; }
+.paper.sc-paper .sc-lh-info { text-align: right; flex: 1; }
+.paper.sc-paper .sc-lh-info .name { --fs: 25px; font-weight: 700; color: #000; line-height: 1.25; }
+.paper.sc-paper .sc-lh-info .sub { --fs: 18px; color: #111; line-height: 1.35; }
+.paper.sc-paper .sc-meta-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 16px 0 6px;
+  color: #000;
+}
+.paper.sc-paper .sc-heading { text-align: center; padding: 26px 0 22px; }
+.paper.sc-paper .sc-title { --fs: 28px; font-weight: 700; color: #000; line-height: 1.25; }
+.paper.sc-paper.sc-en .sc-title { --fs: 23px; letter-spacing: .03em; }
+.paper.sc-paper .sc-addressee { margin: 0 0 14px; }
+.paper.sc-paper .sc-p { margin: 0 0 14px; text-align: left; text-indent: 56px; }
+.paper.sc-paper.sc-en .sc-p { text-indent: 0; margin-bottom: 14px; }
+.paper.sc-paper .sc-income-list {
+  width: 78%;
+  margin: 4px auto 16px;
+  border-collapse: collapse;
+}
+.paper.sc-paper .sc-income-list td {
+  padding: 3px 6px;
+  border: 0;
+  color: #000;
+}
+.paper.sc-paper .sc-income-list td.amt { text-align: right; white-space: nowrap; width: 145px; }
+.paper.sc-paper .sc-income-list td.unit { text-align: left; white-space: nowrap; width: 52px; padding-left: 8px; }
+.paper.sc-paper .sc-income-list tr.sc-total td {
+  padding-top: 6px;
+  border-top: 1px solid #000;
+  font-weight: 700;
+}
+.paper.sc-paper .sc-income-list tr.sc-total td.amt {
+  border-bottom: 3px double #000;
+}
+.paper.sc-paper .sc-words-row {
+  text-align: center;
+  margin: -8px 0 18px;
+  font-weight: 700;
+}
+.paper.sc-paper .sc-sign-area {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 44px;
+}
+.paper.sc-paper .sc-sign-block { width: 320px; text-align: center; }
+.paper.sc-paper .sc-sig-space { height: 54px; }
+.paper.sc-paper .sc-sig-img { height: 54px; max-width: 180px; object-fit: contain; margin: 0 auto; display: block; }
+.paper.sc-paper .sc-sig-dotted { margin: 2px 0 4px; white-space: nowrap; }
+.paper.sc-paper .sc-hr-note {
+  margin-top: 28px;
+  --fs: 17px;
+  color: #222;
+}
+
 /* ── ชิ้นส่วนของหน้าความรู้และทีมงาน ───────────────────────── */
 .ui-card > header:has(> .ui-search) { margin-bottom: 8px; }
 .ui-stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }

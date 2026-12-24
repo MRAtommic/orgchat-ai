@@ -200,12 +200,12 @@ def get_executive_summary_data(org_id=1):
 
 
 
-def get_user_setting(username, default=True):
-    """Get user_settings for a user, returns defaults if not set and default=True. Case-insensitive."""
+def get_user_setting(username, default=True, org_id=None):
+    """Get user_settings for a user, overlaid with org_member_settings when org_id is provided. Case-insensitive."""
     if not username:
         if not default:
             return None
-        return {"username_original": "", "role": "user", "is_active": 1, "custom_password": None, "notes": "", "can_view_kb": False, "can_edit_kb": False, "can_delete_kb": False, "can_view_financial": False, "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": False, "can_broadcast_line": False, "can_manage_peak": False, "can_use_ai": True, "can_claim_expense": True}
+        return {"username_original": "", "role": "user", "is_active": 1, "custom_password": None, "notes": "", "can_view_kb": False, "can_edit_kb": False, "can_delete_kb": False, "can_view_financial": False, "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": False, "can_broadcast_line": False, "can_manage_peak": False, "can_issue_salary_cert": False, "can_use_ai": True, "can_claim_expense": True}
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("""
@@ -216,9 +216,33 @@ def get_user_setting(username, default=True):
         FROM user_settings WHERE username = ? COLLATE NOCASE
     """, (username,))
     row = cursor.fetchone()
+
+    oms_row = None
+    om_role = None
+    if org_id is not None:
+        try:
+            cursor.execute("""
+                SELECT is_active, notes, can_view_kb, can_edit_kb, can_delete_kb,
+                       can_view_financial, can_manage_leave, can_broadcast_line,
+                       can_manage_peak, can_use_ai, can_claim_expense,
+                       department, position, line_permissions, clearance_level,
+                       COALESCE(can_issue_salary_cert, 0)
+                FROM org_member_settings
+                WHERE organization_id = ? AND username = ? COLLATE NOCASE
+            """, (org_id, username))
+            oms_row = cursor.fetchone()
+            cursor.execute(
+                "SELECT role FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                (org_id, username)
+            )
+            _r = cursor.fetchone()
+            om_role = _r[0] if _r else None
+        except Exception:
+            oms_row = None
     conn.close()
+
     if row:
-        return {
+        res = {
             "username_original": row[0],
             "role": row[1],
             "is_active": row[2],
@@ -235,10 +259,31 @@ def get_user_setting(username, default=True):
             "can_manage_leave": bool(row[13]) if row[13] is not None else False,
             "can_broadcast_line": bool(row[14]) if row[14] is not None else False,
             "can_manage_peak": bool(row[15]) if row[15] is not None else False,
+            "can_issue_salary_cert": False,
             "can_use_ai": bool(row[16]) if row[16] is not None else True,
             "can_claim_expense": bool(row[17]) if row[17] is not None else True,
             "totp_type": (row[18] or "authenticator"),
         }
+        if oms_row:
+            res["is_active"] = 1 if (bool(row[2]) and bool(oms_row[0])) else 0
+            res["notes"] = oms_row[1] if oms_row[1] is not None else res["notes"]
+            res["can_view_kb"] = bool(oms_row[2])
+            res["can_edit_kb"] = bool(oms_row[3])
+            res["can_delete_kb"] = bool(oms_row[4])
+            res["can_view_financial"] = bool(oms_row[5])
+            res["can_manage_leave"] = bool(oms_row[6])
+            res["can_broadcast_line"] = bool(oms_row[7])
+            res["can_manage_peak"] = bool(oms_row[8])
+            res["can_use_ai"] = bool(oms_row[9])
+            res["can_claim_expense"] = bool(oms_row[10])
+            res["can_issue_salary_cert"] = bool(oms_row[15]) if len(oms_row) > 15 else False
+            res["department"] = oms_row[11] or "General"
+            res["position"] = oms_row[12] or ""
+            res["line_permissions"] = oms_row[13] or "report,links,reconcile,search,folder,leave"
+            res["clearance_level"] = oms_row[14] or "employee"
+        if om_role:
+            res["org_role"] = om_role
+        return res
 
     if not default:
         return None
@@ -249,13 +294,13 @@ def get_user_setting(username, default=True):
             "username_original": "Admin", "role": "admin", "is_active": 1, "custom_password": None, "notes": "Default Admin",
             "can_view_kb": True, "can_edit_kb": True, "can_delete_kb": True, "can_view_financial": True,
             "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": True,
-            "can_broadcast_line": True, "can_manage_peak": True, "can_use_ai": True, "can_claim_expense": True
+            "can_broadcast_line": True, "can_manage_peak": True, "can_issue_salary_cert": True, "can_use_ai": True, "can_claim_expense": True
         }
     return {
         "username_original": username, "role": "user", "is_active": 1, "custom_password": None, "notes": "",
         "can_view_kb": False, "can_edit_kb": False, "can_delete_kb": False, "can_view_financial": False,
         "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": False,
-        "can_broadcast_line": False, "can_manage_peak": False, "can_use_ai": True, "can_claim_expense": True
+        "can_broadcast_line": False, "can_manage_peak": False, "can_issue_salary_cert": False, "can_use_ai": True, "can_claim_expense": True
     }
 
 
@@ -290,11 +335,20 @@ def get_all_app_settings():
     conn.close()
     return {r[0]: r[1] for r in rows}
 
-def get_line_permissions(username: str) -> str:
-    """Retrieve the LINE permissions string for a user."""
+def get_line_permissions(username: str, org_id: int = None) -> str:
+    """Retrieve the LINE permissions string for a user (per-org when org_id is given)."""
     try:
         conn = _get_conn()
         cursor = conn.cursor()
+        if org_id is not None:
+            cursor.execute(
+                "SELECT line_permissions FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                (org_id, username)
+            )
+            oms_row = cursor.fetchone()
+            if oms_row and oms_row[0] is not None:
+                conn.close()
+                return oms_row[0]
         cursor.execute("SELECT line_permissions FROM user_settings WHERE username = ? COLLATE NOCASE", (username,))
         row = cursor.fetchone()
         conn.close()

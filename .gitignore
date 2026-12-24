@@ -125,6 +125,9 @@ docs/thesis/latex-updated/
 docs/thesis/latex-draft/
 docs/thesis/poster-aucc2027/
 docs/thesis/screenshots/
+webai/static/docs/OrgChat_User_Manual_TH.html
+webai/static/docs/manual_shots/
+!webai/static/docs/OrgChat_User_Manual_TH.pdf
 *.stale
 
 # Playwright runtime artifacts

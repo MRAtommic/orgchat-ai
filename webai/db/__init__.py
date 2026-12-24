@@ -22,6 +22,7 @@ from .users import (
 from .orgs import *
 from .chat import *
 from .leave import *
+from .hr_docs import *
 from .finance import *
 from .social import *
 from .social import _kanban_seed_defaults

@@ -280,6 +280,7 @@ class GoogleWorkspaceManager:
         self._local.creds = None
         self._cached_creds = None
         self._creds_lock = threading.Lock()
+        self._folder_create_lock = threading.Lock()
         self._auth_failures = {}
         self._auth_failure_lock = threading.Lock()
         self._last_auth_errors = {}
@@ -639,7 +640,19 @@ class GoogleWorkspaceManager:
                 "peak": "peak",
                 "Import_Expenses": "peak",
                 "General_Expense": "บันทึกค่าใช้จ่าย",
-                "Expense": "บันทึกค่าใช้จ่าย"
+                "Expense": "บันทึกค่าใช้จ่าย",
+                "Quotation": "ใบเสนอราคา",
+                "ใบเสนอราคา": "ใบเสนอราคา",
+                "PaymentVoucher": "ใบเสร็จ/ใบกำกับภาษี",
+                "ใบสำคัญจ่าย": "ใบเสร็จ/ใบกำกับภาษี",
+                "Petty_Cash": "Petty Cash",
+                "Petty Cash": "Petty Cash",
+                "เงินยืมกรรมการ": "บันทึกค่าใช้จ่าย",
+                "Other": "บันทึกค่าใช้จ่าย",
+                "Unknown": "บันทึกค่าใช้จ่าย",
+                "เอกสารอื่นๆ": "บันทึกค่าใช้จ่าย",
+                "อื่นๆ": "บันทึกค่าใช้จ่าย",
+                "ทั่วไป": "บันทึกค่าใช้จ่าย"
             },
             "schemas": {
                 "บันทึกค่าใช้จ่าย": {
@@ -1608,23 +1621,192 @@ class GoogleWorkspaceManager:
 
     @thread_safe
     def _get_or_create_folder(self, folder_name, parent_id):
-        query = f"name = '{folder_name}' and '{parent_id}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
-        results = self.drive_service.files().list(q=query, fields="files(id)", supportsAllDrives=True).execute()
-        files = results.get('files', [])
-        if files: return files[0]['id']
-        
-        metadata = {'name': folder_name, 'mimeType': 'application/vnd.google-apps.folder', 'parents': [parent_id]}
-        folder = self.drive_service.files().create(body=metadata, fields='id', supportsAllDrives=True).execute()
-        folder_id = folder.get('id')
+        lock = getattr(self, "_folder_create_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._folder_create_lock = lock
+        safe_name = str(folder_name).replace("'", "\\'")
+        with lock:
+            query = f"name = '{safe_name}' and '{parent_id}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            results = self.drive_service.files().list(q=query, fields="files(id)", supportsAllDrives=True).execute()
+            files = results.get('files', [])
+            if files:
+                return files[0]['id']
+
+            metadata = {'name': folder_name, 'mimeType': 'application/vnd.google-apps.folder', 'parents': [parent_id]}
+            folder = self.drive_service.files().create(body=metadata, fields='id', supportsAllDrives=True).execute()
+            folder_id = folder.get('id')
+            try:
+                self.drive_service.permissions().create(
+                    fileId=folder_id,
+                    body={'role': 'reader', 'type': 'anyone'},
+                    supportsAllDrives=True
+                ).execute()
+            except Exception:
+                pass
+            return folder_id
+
+    CATEGORY_TO_DRIVE_FOLDER = {
+        "Slip": "สลิปโอนเงิน",
+        "Transfer": "สลิปโอนเงิน",
+        "Receipt": "ใบเสร็จ_ใบกำกับ",
+        "Invoice": "ใบเสร็จ_ใบกำกับ",
+        "Voucher": "ใบสำคัญจ่าย",
+        "PaymentVoucher": "ใบสำคัญจ่าย",
+        "WHT": "ใบหัก ณ ที่จ่าย",
+        "Withholding_Tax": "ใบหัก ณ ที่จ่าย",
+        "Statement": "สเตตเมนต์",
+        "Quotation": "ใบเสนอราคา",
+        "ID_Card": "บัตรประชาชน",
+        "Petty_Cash": "Petty Cash",
+        "General_Expense": "เอกสารอื่นๆ",
+        "Other": "เอกสารอื่นๆ",
+        "Unknown": "เอกสารอื่นๆ",
+    }
+
+    DRIVE_FOLDER_ALIASES = {
+        "ใบเสร็จ_ใบกำกับ": ("ใบเสร็จ_ใบกำกับ", "ใบเสร็จ/ใบกำกับภาษี", "ใบเสร็จรับเงิน - ใบกำกับภาษี"),
+        "สเตตเมนต์": ("สเตตเมนต์", "statement"),
+        "สลิปโอนเงิน": ("สลิปโอนเงิน", "slip"),
+        "ใบหัก ณ ที่จ่าย": ("ใบหัก ณ ที่จ่าย", "ใบหักณที่จ่าย"),
+        "ใบเสนอราคา": ("ใบเสนอราคา", "quotation"),
+        "ใบสำคัญจ่าย": ("ใบสำคัญจ่าย", "payment voucher"),
+        "บัตรประชาชน": ("บัตรประชาชน", "id card"),
+        "Petty Cash": ("Petty Cash", "petty cash", "เงินสดย่อย"),
+        "เอกสารอื่นๆ": ("เอกสารอื่นๆ", "อื่นๆ", "ทั่วไป"),
+    }
+
+    @staticmethod
+    def extract_drive_file_id(file_link: str) -> str | None:
+        """Extract Google Drive file ID from a webViewLink URL."""
+        if not file_link or not isinstance(file_link, str):
+            return None
+        m = re.search(r"/file/d/([a-zA-Z0-9_-]{10,})", file_link)
+        if m:
+            return m.group(1)
+        m2 = re.search(r"[?&]id=([a-zA-Z0-9_-]{10,})", file_link)
+        return m2.group(1) if m2 else None
+
+    def ensure_default_folders(self, org_id=None, username=None) -> dict[str, str]:
+        """Ensure standard category subfolders exist under the active parent Drive folder."""
+        if org_id or username:
+            self.set_context(username=username, org_id=org_id)
+        if not self.drive_service:
+            return {}
+        p_id = self.parent_folder_id
+        if not p_id:
+            return {}
         try:
-            self.drive_service.permissions().create(
-                fileId=folder_id,
-                body={'role': 'reader', 'type': 'anyone'},
-                supportsAllDrives=True
+            p_id = self._verify_or_recreate_parent(p_id)
+        except Exception as e:
+            logger.warning(f"⚠️ ensure_default_folders parent check failed: {e}")
+            return {}
+        try:
+            from oauth2_service import oauth2_service
+            created_map = oauth2_service._init_default_drive_folders(self.drive_service, p_id)
+            cur_org = getattr(self._local, 'org_id', None)
+            cur_user = getattr(self._local, 'username', None)
+            GoogleWorkspaceManager._subfolder_cache = {
+                k: v for k, v in GoogleWorkspaceManager._subfolder_cache.items()
+                if not k.startswith(f"{cur_org}:{cur_user}:")
+            }
+            return created_map
+        except Exception as e:
+            logger.error(f"❌ ensure_default_folders error: {e}")
+            return {}
+
+    def resolve_auto_folder(self, ai_category: str, org_id=None, username=None) -> tuple[str | None, str]:
+        """Resolve (folder_id, folder_name) for an AI document category, reusing existing alias folders or creating one."""
+        if org_id or username:
+            self.set_context(username=username, org_id=org_id)
+        cat_raw = str(ai_category or "Other").strip()
+        target_name = self.CATEGORY_TO_DRIVE_FOLDER.get(cat_raw)
+        if not target_name:
+            # Case-insensitive lookup on category enum or direct Thai folder name
+            for k, v in self.CATEGORY_TO_DRIVE_FOLDER.items():
+                if k.lower() == cat_raw.lower():
+                    target_name = v
+                    break
+        if not target_name:
+            target_name = cat_raw if cat_raw in self.DRIVE_FOLDER_ALIASES else "เอกสารอื่นๆ"
+
+        if not self.drive_service:
+            return None, target_name
+        p_id = self.parent_folder_id
+        if not p_id:
+            return None, target_name
+
+        existing = [
+            f for f in self.list_subfolders(p_id)
+            if f.get("mimeType") == "application/vnd.google-apps.folder"
+        ]
+        aliases = {a.lower() for a in self.DRIVE_FOLDER_ALIASES.get(target_name, (target_name,))}
+        aliases.add(target_name.lower())
+        for f in existing:
+            fname = (f.get("name") or "").strip()
+            if fname.lower() in aliases:
+                return f["id"], fname
+
+        # Create missing folder cleanly under parent
+        try:
+            fid = self._get_or_create_folder(target_name, p_id)
+            cur_org = getattr(self._local, 'org_id', None)
+            cur_user = getattr(self._local, 'username', None)
+            GoogleWorkspaceManager._subfolder_cache = {
+                k: v for k, v in GoogleWorkspaceManager._subfolder_cache.items()
+                if not k.startswith(f"{cur_org}:{cur_user}:")
+            }
+            return fid, target_name
+        except Exception as e:
+            logger.error(f"❌ resolve_auto_folder failed for '{target_name}': {e}")
+            return None, target_name
+
+    def get_folder_name_by_id(self, folder_id: str, org_id=None, username=None) -> str | None:
+        """Resolve human-readable folder name for a Drive folder ID."""
+        if org_id or username:
+            self.set_context(username=username, org_id=org_id)
+        if not folder_id or not self.drive_service:
+            return None
+        try:
+            for f in self.list_subfolders():
+                if f.get("id") == folder_id:
+                    return f.get("name")
+            meta = self.drive_service.files().get(
+                fileId=folder_id, fields="id, name", supportsAllDrives=True
             ).execute()
-        except Exception:
-            pass
-        return folder_id
+            return meta.get("name")
+        except Exception as e:
+            logger.warning(f"⚠️ get_folder_name_by_id({folder_id}) failed: {e}")
+            return None
+
+    def move_file_to_folder(self, file_id: str, target_folder_id: str, org_id=None, username=None) -> tuple[bool, str | None]:
+        """Atomically move an existing Drive file into <target_folder_id>/YYYY/MM/DD while keeping its file_id & URL intact."""
+        if org_id or username:
+            self.set_context(username=username, org_id=org_id)
+        if not self.drive_service or not file_id or not target_folder_id:
+            return False, "Drive service or folder/file ID unavailable"
+        try:
+            now = get_bangkok_now()
+            dest_id = target_folder_id
+            for part in (now.strftime("%Y"), now.strftime("%m"), now.strftime("%d")):
+                dest_id = self._get_or_create_folder(part, dest_id)
+            info = self.drive_service.files().get(
+                fileId=file_id, fields="parents", supportsAllDrives=True
+            ).execute()
+            old_parents = ",".join(info.get("parents", []))
+            if dest_id in info.get("parents", []):
+                return True, None
+            self.drive_service.files().update(
+                fileId=file_id,
+                addParents=dest_id,
+                removeParents=old_parents,
+                fields="id, parents",
+                supportsAllDrives=True,
+            ).execute()
+            return True, None
+        except Exception as e:
+            logger.error(f"❌ move_file_to_folder({file_id} -> {target_folder_id}) error: {e}")
+            return False, str(e)
 
     # Short-lived cache: {cache_key: {"folders": [...], "ts": float}}
     # Avoids redundant Drive API calls when multiple uploads arrive close together
@@ -3538,19 +3720,42 @@ class GoogleWorkspaceManager:
             return False, str(e)
 
     @thread_safe
-    def move_row_between_sheets(self, from_sheet, row_index, to_sheet):
-        """Moves a specific row from one sheet to another, adjusting headers appropriately and deleting from source."""
+    def move_row_between_sheets(self, from_sheet, row_index, to_sheet, match_file_link=None):
+        """Moves a specific row from one sheet to another, locating by file_link first to avoid Row Shift bugs."""
         if not self.sheets_service or not self.spreadsheet_id or 'global' in getattr(self, '_last_auth_errors', {}):
             return False, "Google Sheets service not initialized or credentials expired"
             
         try:
+            # 0. Verify exact row by match_file_link if provided (immune to row insertion/deletion shifts)
+            resolved_row = int(row_index) if row_index else 0
+            if match_file_link:
+                try:
+                    all_res = self.sheets_service.spreadsheets().values().get(
+                        spreadsheetId=self.spreadsheet_id, range=f"'{from_sheet}'!A1:Z2000"
+                    ).execute()
+                    all_rows = all_res.get("values", [])
+                    found_idx = None
+                    needle_id = self.extract_drive_file_id(match_file_link)
+                    for idx, rvals in enumerate(all_rows[1:], start=2):
+                        joined = " ".join(str(c) for c in rvals)
+                        if match_file_link in joined or (needle_id and needle_id in joined):
+                            found_idx = idx
+                            break
+                    if found_idx is not None:
+                        resolved_row = found_idx
+                except Exception as _scan_e:
+                    logger.warning(f"⚠️ Row lookup by file_link in '{from_sheet}' failed: {_scan_e}")
+
+            if resolved_row < 2:
+                return False, f"ไม่พบแถวรายการต้นทางในชีต '{from_sheet}'"
+
             # 1. Get source row values
             source_res = self.sheets_service.spreadsheets().values().get(
-                spreadsheetId=self.spreadsheet_id, range=f"'{from_sheet}'!A{row_index}:Z{row_index}"
+                spreadsheetId=self.spreadsheet_id, range=f"'{from_sheet}'!A{resolved_row}:Z{resolved_row}"
             ).execute()
             source_vals = source_res.get('values', [])
             if not source_vals:
-                return False, f"Row {row_index} in sheet '{from_sheet}' is empty or not found"
+                return False, f"Row {resolved_row} in sheet '{from_sheet}' is empty or not found"
             row_data = source_vals[0]
             
             # Get source headers
@@ -3564,6 +3769,16 @@ class GoogleWorkspaceManager:
             for i, val in enumerate(row_data):
                 if i < len(source_headers):
                     row_dict[source_headers[i]] = val
+
+            # Ensure target sheet exists before reading/appending
+            spreadsheet_meta = self.sheets_service.spreadsheets().get(spreadsheetId=self.spreadsheet_id).execute()
+            existing_titles = [s['properties']['title'] for s in spreadsheet_meta.get('sheets', [])]
+            if to_sheet not in existing_titles:
+                self.sheets_service.spreadsheets().batchUpdate(
+                    spreadsheetId=self.spreadsheet_id,
+                    body={"requests": [{"addSheet": {"properties": {"title": to_sheet}}}]}
+                ).execute()
+                spreadsheet_meta = self.sheets_service.spreadsheets().get(spreadsheetId=self.spreadsheet_id).execute()
             
             # 2. Get target headers to align the values correctly
             target_headers_res = self.sheets_service.spreadsheets().values().get(
@@ -3571,10 +3786,10 @@ class GoogleWorkspaceManager:
             ).execute()
             target_headers = target_headers_res.get('values', [[]])[0]
             
-            # If target sheet has no headers, just append the raw row
+            # If target sheet has no headers, initialize from schema registry or source headers
             if not target_headers:
-                target_headers = source_headers
-                # Write headers to target sheet first
+                schema_reg = self._load_sheet_schema().get("schemas", {})
+                target_headers = schema_reg.get(to_sheet, {}).get("headers") or source_headers
                 self.sheets_service.spreadsheets().values().update(
                     spreadsheetId=self.spreadsheet_id,
                     range=f"'{to_sheet}'!A1",
@@ -3606,16 +3821,14 @@ class GoogleWorkspaceManager:
                 body={"values": [new_row_values]}
             ).execute()
             
-            # Get target sheetId and from_sheet sheetId for row deletion
-            spreadsheet = self.sheets_service.spreadsheets().get(spreadsheetId=self.spreadsheet_id).execute()
+            # Delete row from source sheet using resolved_row
             from_sheet_id = None
-            for s in spreadsheet.get('sheets', []):
+            for s in spreadsheet_meta.get('sheets', []):
                 if s['properties']['title'] == from_sheet:
                     from_sheet_id = s['properties']['sheetId']
                     break
                     
             if from_sheet_id is not None:
-                # Delete row from source sheet using batchUpdate
                 delete_req = {
                     "requests": [
                         {
@@ -3623,8 +3836,8 @@ class GoogleWorkspaceManager:
                                 "range": {
                                     "sheetId": from_sheet_id,
                                     "dimension": "ROWS",
-                                    "startIndex": row_index - 1,
-                                    "endIndex": row_index
+                                    "startIndex": resolved_row - 1,
+                                    "endIndex": resolved_row
                                 }
                             }
                         }

@@ -132,15 +132,72 @@ def get_org_id_by_line_group(group_id: str) -> int | None:
 
 
 def get_org_id_by_line_user(line_user_id: str) -> int | None:
-    """Multi-tenant: map LINE user_id → org_id via linked username (checks bot ID or login ID)"""
+    """Multi-tenant: map LINE user_id → active org_id (honors user_profiles.active_line_org_id if still a member)."""
     conn = _get_conn()
     cur = conn.cursor()
-    cur.execute("SELECT username FROM user_profiles WHERE line_user_id = ? OR line_login_id = ?", (line_user_id, line_user_id))
+    cur.execute(
+        "SELECT username, active_line_org_id FROM user_profiles WHERE line_user_id = ? OR line_login_id = ?",
+        (line_user_id, line_user_id)
+    )
     row = cur.fetchone()
-    conn.close()
     if not row:
+        conn.close()
         return None
-    return get_user_primary_org_id(row[0])
+    username = row[0]
+    active_org = row[1]
+    if active_org is not None:
+        cur.execute(
+            "SELECT 1 FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+            (int(active_org), username)
+        )
+        if cur.fetchone():
+            conn.close()
+            return int(active_org)
+    conn.close()
+    return get_user_primary_org_id(username)
+
+
+def set_user_active_line_org(username: str, org_id: int) -> bool:
+    """Persist the active organization for 1-on-1 LINE DM commands/uploads."""
+    if not username or not org_id:
+        return False
+    conn = _get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT 1 FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+            (int(org_id), username)
+        )
+        if not cur.fetchone():
+            return False
+        cur.execute("INSERT OR IGNORE INTO user_profiles (username) VALUES (?)", (username,))
+        cur.execute(
+            "UPDATE user_profiles SET active_line_org_id = ? WHERE username = ? COLLATE NOCASE",
+            (int(org_id), username)
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def count_orgs_owned_by(username: str) -> int:
+    """Count organizations where the user is owner (or earliest admin if owner_username is NULL)."""
+    if not username:
+        return 0
+    conn = _get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT COUNT(*) FROM organizations
+            WHERE owner_username = ? COLLATE NOCASE
+        """, (username,))
+        row = cur.fetchone()
+        return int(row[0]) if row else 0
+    except Exception:
+        return 0
+    finally:
+        conn.close()
 
 
 def get_user_primary_org_id(username: str) -> int | None:
@@ -359,7 +416,7 @@ def create_organization(name: str, owner_username: str) -> tuple:
             break
         slug = f"{base_slug}-{suffix}"
         suffix += 1
-    cursor.execute("INSERT INTO organizations (name, slug) VALUES (?, ?)", (name, slug))
+    cursor.execute("INSERT INTO organizations (name, slug, owner_username) VALUES (?, ?, ?)", (name, slug, owner_username))
     org_id = cursor.lastrowid
     cursor.execute("""
         INSERT OR IGNORE INTO organization_members (organization_id, username, role)
@@ -369,6 +426,14 @@ def create_organization(name: str, owner_username: str) -> tuple:
         INSERT OR IGNORE INTO user_settings (username, role, is_active)
         VALUES (?, 'user', 1)
     """, (owner_username,))
+    cursor.execute("""
+        INSERT OR REPLACE INTO org_member_settings (
+            organization_id, username, department, position, is_active,
+            can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
+            can_manage_leave, can_use_ai, can_claim_expense,
+            can_broadcast_line, can_manage_peak, line_permissions
+        ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
+    """, (org_id, owner_username))
     
     # Create default room for this organization and add the owner
     cursor.execute(
@@ -388,7 +453,7 @@ def create_organization(name: str, owner_username: str) -> tuple:
 create_org = create_organization
 
 
-def add_org_member(org_id: int, username: str, role: str = 'member', invited_by: str = None):
+def add_org_member(org_id: int, username: str, role: str = 'member', invited_by: str = None, department: str = None):
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("""
@@ -399,6 +464,15 @@ def add_org_member(org_id: int, username: str, role: str = 'member', invited_by:
         INSERT OR IGNORE INTO user_settings (username, role, is_active)
         VALUES (?, 'user', 1)
     """, (username,))
+    is_adm = 1 if role == 'admin' else 0
+    cursor.execute("""
+        INSERT OR IGNORE INTO org_member_settings (
+            organization_id, username, department, is_active,
+            can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
+            can_manage_leave, can_use_ai, can_claim_expense,
+            can_broadcast_line, can_manage_peak
+        ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+    """, (org_id, username, department or 'General', is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
     conn.commit()
     conn.close()
 
@@ -430,6 +504,15 @@ def add_org_member_with_quota(org_id: int, username: str, role: str,
             "INSERT OR IGNORE INTO user_settings (username, role, is_active) VALUES (?, 'user', 1)",
             (username,),
         )
+        is_adm = 1 if role == 'admin' else 0
+        cur.execute("""
+            INSERT OR IGNORE INTO org_member_settings (
+                organization_id, username, department, is_active,
+                can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
+                can_manage_leave, can_use_ai, can_claim_expense,
+                can_broadcast_line, can_manage_peak
+            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
         # Auto-add to the org's default chat room (matches signup_create_user_and_join_org behavior)
         default_room = cur.execute(
             "SELECT id FROM chat_rooms WHERE organization_id = ? ORDER BY id ASC LIMIT 1",
@@ -459,24 +542,29 @@ def get_org_members(org_id: int) -> list:
     cursor.execute("""
         SELECT om.username, om.role, om.joined_at,
                COALESCE(up.display_name, om.username) as display_name,
-               up.avatar_url, up.department, up.position, om.invited_by,
-               COALESCE(s.is_active, 1) as is_active,
-               COALESCE(s.can_view_financial, 0) as can_view_financial,
+               up.avatar_url,
+               COALESCE(oms.department, up.department, '') as department,
+               COALESCE(oms.position, up.position, '') as position,
+               om.invited_by,
+               COALESCE(oms.is_active, s.is_active, 1) as is_active,
+               COALESCE(oms.can_view_financial, s.can_view_financial, 0) as can_view_financial,
                s.email,
-               COALESCE(s.can_view_kb, 0) as can_view_kb,
-               COALESCE(s.can_edit_kb, 0) as can_edit_kb,
-               COALESCE(s.can_delete_kb, 0) as can_delete_kb,
-               s.notes,
+               COALESCE(oms.can_view_kb, s.can_view_kb, 0) as can_view_kb,
+               COALESCE(oms.can_edit_kb, s.can_edit_kb, 0) as can_edit_kb,
+               COALESCE(oms.can_delete_kb, s.can_delete_kb, 0) as can_delete_kb,
+               COALESCE(oms.notes, s.notes, '') as notes,
                CASE WHEN gt.username IS NOT NULL THEN 1 ELSE 0 END as google_connected,
                gt.google_email,
                om.manager_username,
-               COALESCE(s.can_manage_leave, 0) as can_manage_leave,
-               COALESCE(s.can_broadcast_line, 0) as can_broadcast_line,
-               COALESCE(s.can_manage_peak, 0) as can_manage_peak
+               COALESCE(oms.can_manage_leave, s.can_manage_leave, 0) as can_manage_leave,
+               COALESCE(oms.can_broadcast_line, s.can_broadcast_line, 0) as can_broadcast_line,
+               COALESCE(oms.can_manage_peak, s.can_manage_peak, 0) as can_manage_peak,
+               COALESCE(oms.can_issue_salary_cert, 0) as can_issue_salary_cert
         FROM organization_members om
-        LEFT JOIN user_profiles up ON om.username = up.username
-        LEFT JOIN user_settings s ON om.username = s.username
-        LEFT JOIN user_google_tokens gt ON om.username = gt.username
+        LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
+        LEFT JOIN user_settings s ON om.username = s.username COLLATE NOCASE
+        LEFT JOIN org_member_settings oms ON oms.organization_id = om.organization_id AND oms.username = om.username COLLATE NOCASE
+        LEFT JOIN user_google_tokens gt ON om.username = gt.username COLLATE NOCASE
         WHERE om.organization_id = ?
         ORDER BY CASE om.role WHEN 'admin' THEN 0 ELSE 1 END, om.joined_at
     """, (org_id,))
@@ -506,6 +594,7 @@ def get_org_members(org_id: int) -> list:
              "can_manage_leave": bool(r[18]),
              "can_broadcast_line": bool(r[19]),
              "can_manage_peak": bool(r[20]),
+             "can_issue_salary_cert": bool(r[21]),
              "is_owner": (r[0].lower() == (owner_username or "").lower())} for r in rows]
 
 
@@ -717,7 +806,7 @@ def update_org_member_permissions(org_id: int, username: str, perms: dict) -> bo
     try:
         fields = []
         values = []
-        for key in ["can_view_financial", "can_manage_leave", "can_view_kb", "can_edit_kb", "can_delete_kb", "can_broadcast_line", "can_manage_peak"]:
+        for key in ["can_view_financial", "can_manage_leave", "can_view_kb", "can_edit_kb", "can_delete_kb", "can_broadcast_line", "can_manage_peak", "can_issue_salary_cert"]:
             if key in perms:
                 fields.append(f"{key} = ?")
                 values.append(1 if perms[key] else 0)
@@ -792,9 +881,15 @@ def remove_org_member(org_id: int, username: str) -> bool:
             )
         """, (username, org_id))
 
-        # 3. Delete from organization_members
+        # 3. Delete per-org settings & membership
+        cursor.execute("DELETE FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE", (org_id, username))
         cursor.execute("DELETE FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE", (org_id, username))
         affected = cursor.rowcount
+        # Reset active_line_org_id if it was pointing at the removed org
+        cursor.execute(
+            "UPDATE user_profiles SET active_line_org_id = NULL WHERE username = ? COLLATE NOCASE AND active_line_org_id = ?",
+            (username, org_id)
+        )
         conn.commit()
         return affected > 0
     finally:
@@ -1479,22 +1574,22 @@ def delete_org_announcement(ann_id, org_id):
 
 DEFAULT_ORG_FLEX_SETTINGS = {
     "primary_color": "#2563EB",
-    "header_bg": "#1B2838",
-    "header_text_color": "#FFFFFF",
-    "header_icon": "📢",
-    "header_title": "ประกาศใหม่",
-    "header_sub": "NEW ANNOUNCEMENT",
-    "badge_text": "GENERAL",
-    "badge_bg": "#EFF6FF",
-    "badge_color": "#2563EB",
+    "header_bg": "#DDE3EC",
+    "header_text_color": "#2F3C52",
+    "header_icon": "",
+    "header_title": "ประกาศองค์กร",
+    "header_sub": "ประกาศใหม่",
+    "badge_text": "ทั่วไป",
+    "badge_bg": "#F2F4F7",
+    "badge_color": "#2F3C52",
     "button_style": "primary",
     "button_color": "#2563EB",
-    "portal_button_text": "💬 ดูในระบบ OrgChat",
-    "feed_primary_color": "#7C3AED",
-    "feed_header_bg": "#7C3AED",
-    "feed_header_icon": "✨",
-    "feed_header_title": "โพสต์ใหม่ใน Feed",
-    "feed_header_sub": "NEW FEED POST",
+    "portal_button_text": "เปิดดูใน OrgChat",
+    "feed_primary_color": "#7452D6",
+    "feed_header_bg": "#E5DCFF",
+    "feed_header_icon": "",
+    "feed_header_title": "ฟีดทีม",
+    "feed_header_sub": "โพสต์ใหม่",
     "card_style": "modern",
     "show_avatar": 1,
     "custom_json_template": ""
@@ -1620,22 +1715,22 @@ def save_org_flex_settings(org_id: int, settings: dict) -> bool:
         """, (
             org_id,
             settings.get("primary_color", "#2563EB"),
-            settings.get("header_bg", "#1B2838"),
-            settings.get("header_text_color", "#FFFFFF"),
-            settings.get("header_icon", "📢"),
-            settings.get("header_title", "ประกาศใหม่"),
-            settings.get("header_sub", "NEW ANNOUNCEMENT"),
-            settings.get("badge_text", "GENERAL"),
-            settings.get("badge_bg", "#EFF6FF"),
-            settings.get("badge_color", "#2563EB"),
+            settings.get("header_bg", "#DDE3EC"),
+            settings.get("header_text_color", "#2F3C52"),
+            settings.get("header_icon", ""),
+            settings.get("header_title", "ประกาศองค์กร"),
+            settings.get("header_sub", "ประกาศใหม่"),
+            settings.get("badge_text", "ทั่วไป"),
+            settings.get("badge_bg", "#F2F4F7"),
+            settings.get("badge_color", "#2F3C52"),
             settings.get("button_style", "primary"),
             settings.get("button_color", "#2563EB"),
-            settings.get("portal_button_text", "💬 ดูในระบบ OrgChat"),
-            settings.get("feed_primary_color", "#7C3AED"),
-            settings.get("feed_header_bg", "#7C3AED"),
-            settings.get("feed_header_icon", "✨"),
-            settings.get("feed_header_title", "โพสต์ใหม่ใน Feed"),
-            settings.get("feed_header_sub", "NEW FEED POST"),
+            settings.get("portal_button_text", "เปิดดูใน OrgChat"),
+            settings.get("feed_primary_color", "#7452D6"),
+            settings.get("feed_header_bg", "#E5DCFF"),
+            settings.get("feed_header_icon", ""),
+            settings.get("feed_header_title", "ฟีดทีม"),
+            settings.get("feed_header_sub", "โพสต์ใหม่"),
             settings.get("card_style", "modern"),
             int(settings.get("show_avatar", 1)),
             settings.get("custom_json_template", "")

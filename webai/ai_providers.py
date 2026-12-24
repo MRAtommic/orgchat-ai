@@ -593,47 +593,390 @@ class GroqProvider(AIProvider):
         yield from filter_think_stream(_stream())
 
 
+DOC_CATEGORIES = (
+    "Slip",
+    "Receipt",
+    "Invoice",
+    "WHT",
+    "Statement",
+    "Quotation",
+    "PaymentVoucher",
+    "ID_Card",
+    "Petty_Cash",
+    "General_Expense",
+    "Other",
+)
+
+_CATEGORY_CANONICAL_ALIASES = {
+    "slip": "Slip",
+    "transfer": "Slip",
+    "bank_slip": "Slip",
+    "สลิปโอนเงิน": "Slip",
+    "receipt": "Receipt",
+    "tax_invoice": "Receipt",
+    "ใบเสร็จ": "Receipt",
+    "ใบเสร็จรับเงิน": "Receipt",
+    "ใบเสร็จ/ใบกำกับภาษี": "Receipt",
+    "ใบเสร็จ_ใบกำกับ": "Receipt",
+    "invoice": "Invoice",
+    "ใบแจ้งหนี้": "Invoice",
+    "wht": "WHT",
+    "withholding_tax": "WHT",
+    "50tawi": "WHT",
+    "ใบหัก ณ ที่จ่าย": "WHT",
+    "ใบหักณที่จ่าย": "WHT",
+    "statement": "Statement",
+    "สเตตเมนต์": "Statement",
+    "quotation": "Quotation",
+    "ใบเสนอราคา": "Quotation",
+    "paymentvoucher": "PaymentVoucher",
+    "payment_voucher": "PaymentVoucher",
+    "voucher": "PaymentVoucher",
+    "ใบสำคัญจ่าย": "PaymentVoucher",
+    "id_card": "ID_Card",
+    "idcard": "ID_Card",
+    "บัตรประชาชน": "ID_Card",
+    "petty_cash": "Petty_Cash",
+    "petty cash": "Petty_Cash",
+    "เงินสดย่อย": "Petty_Cash",
+    "general_expense": "General_Expense",
+    "expense": "General_Expense",
+    "บันทึกค่าใช้จ่าย": "General_Expense",
+    "other": "Other",
+    "unknown": "Other",
+    "เอกสารอื่นๆ": "Other",
+}
+
+AUTO_FILE_CONFIDENCE_THRESHOLD = 0.55
+
+
+def _build_ocr_response_schema() -> dict:
+    """Strict JSON schema for Gemini Structured Output — locks category to DOC_CATEGORIES enum."""
+    return {
+        "type": "object",
+        "required": ["category", "confidence", "doc_title_seen", "reason", "smart_name", "extracted_data", "summary"],
+        "properties": {
+            "category": {
+                "type": "string",
+                "enum": list(DOC_CATEGORIES),
+                "description": "Strict document category from the closed enum only.",
+            },
+            "confidence": {
+                "type": "number",
+                "description": "Classification confidence score between 0.0 and 1.0.",
+            },
+            "doc_title_seen": {
+                "type": "string",
+                "description": "Exact Thai/English document header printed on the document, or '-' if none.",
+            },
+            "reason": {
+                "type": "string",
+                "description": "Short Thai explanation of visual/text evidence used to classify the document.",
+            },
+            "is_suspicious": {
+                "type": "boolean",
+                "description": "True only if slip shows signs of tampering, parody, or meme/fake names.",
+            },
+            "smart_name": {"type": "string"},
+            "summary": {"type": "string"},
+            "extracted_data": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string"},
+                    "time": {"type": "string"},
+                    "sender": {"type": "string"},
+                    "receiver": {"type": "string"},
+                    "sender_bank": {"type": "string"},
+                    "receiver_bank": {"type": "string"},
+                    "gross_amount": {"type": "number"},
+                    "discount_amount": {"type": "number"},
+                    "vat_amount": {"type": "number"},
+                    "wht_amount": {"type": "number"},
+                    "net_amount": {"type": "number"},
+                    "total_amount": {"type": "number"},
+                    "wht_rate": {"type": "number"},
+                    "vendor_tax_id": {"type": "string"},
+                    "tax_id": {"type": "string"},
+                    "memo": {"type": "string"},
+                    "ref_number": {"type": "string"},
+                    "appr_code": {"type": "string"},
+                    "qr_payload": {"type": "string"},
+                    "branch": {"type": "string"},
+                    "sender_address": {"type": "string"},
+                    "receiver_address": {"type": "string"},
+                    "contact": {"type": "string"},
+                    "phone": {"type": "string"},
+                    "email": {"type": "string"},
+                    "id_number": {"type": "string"},
+                    "first_name_th": {"type": "string"},
+                    "last_name_th": {"type": "string"},
+                    "first_name_en": {"type": "string"},
+                    "last_name_en": {"type": "string"},
+                    "birth_date": {"type": "string"},
+                    "gender": {"type": "string"},
+                    "expiry_date": {"type": "string"},
+                    "address": {"type": "string"},
+                    "laser_id": {"type": "string"},
+                    "income_type": {"type": "string"},
+                    "wht_type": {"type": "string"},
+                    "is_etax": {"type": "boolean"},
+                    "transactions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "date": {"type": "string"},
+                                "time": {"type": "string"},
+                                "description": {"type": "string"},
+                                "details": {"type": "string"},
+                                "withdrawal": {"type": "number"},
+                                "deposit": {"type": "number"},
+                                "balance": {"type": "number"},
+                                "channel": {"type": "string"},
+                                "ref_number": {"type": "string"},
+                                "counterparty": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+
+
+def _extract_pdf_text_preview(content_data: bytes, max_pages: int = 3, max_chars: int = 3500) -> str:
+    """Extract embedded text from digital PDFs via PyMuPDF to boost classification & number accuracy."""
+    if not content_data:
+        return ""
+    try:
+        import fitz
+        doc = fitz.open(stream=content_data, filetype="pdf")
+        parts = []
+        for i in range(min(max_pages, len(doc))):
+            txt = (doc[i].get_text("text") or "").strip()
+            if txt:
+                parts.append(txt)
+        doc.close()
+        return "\n".join(parts)[:max_chars].strip()
+    except Exception:
+        return ""
+
+
+def _keyword_classify_text(text: str) -> tuple[str, float, str]:
+    """Deterministic Thai/English header & keyword classifier for fallback and cross-verification."""
+    low = (text or "").lower()
+    if not low.strip():
+        return "Other", 0.2, "ไม่พบข้อความในเอกสาร"
+
+    if any(k in low for k in ("หนังสือรับรองการหักภาษี", "มาตรา 50 ทวิ", "50 ทวิ", "withholding tax certificate", "ภ.ง.ด.3", "ภ.ง.ด.53")):
+        return "WHT", 0.92, "พบข้อความหนังสือรับรองการหักภาษี ณ ที่จ่าย / 50 ทวิ"
+    if any(k in low for k in ("บัตรประจำตัวประชาชน", "identification card", "กรมการปกครอง")):
+        return "ID_Card", 0.90, "พบหัวข้อบัตรประจำตัวประชาชน"
+    if any(k in low for k in ("ใบสำคัญจ่าย", "payment voucher")):
+        return "PaymentVoucher", 0.88, "พบหัวเอกสารใบสำคัญจ่าย"
+    if any(k in low for k in ("ใบเสนอราคา", "quotation")) and not any(k in low for k in ("ใบเสร็จรับเงิน", "ใบกำกับภาษี", "tax invoice")):
+        return "Quotation", 0.88, "พบหัวเอกสารใบเสนอราคา"
+    if any(k in low for k in ("statement", "รายการเดินบัญชี", "บัญชีออมทรัพย์", "account statement")) and any(k in low for k in ("ถอน", "ฝาก", "คงเหลือ", "withdrawal", "deposit", "balance")):
+        return "Statement", 0.88, "พบโครงสร้างรายการเดินบัญชี (Statement)"
+    if any(k in low for k in ("ใบกำกับภาษี", "ใบเสร็จรับเงิน", "tax invoice", "receipt")):
+        return "Receipt", 0.85, "พบหัวเอกสารใบเสร็จรับเงิน/ใบกำกับภาษี"
+    if any(k in low for k in ("ใบแจ้งหนี้", "ใบวางบิล", "billing note")):
+        return "Invoice", 0.82, "พบหัวเอกสารใบแจ้งหนี้/ใบวางบิล"
+    if any(k in low for k in ("โอนเงินสำเร็จ", "ชำระบิลสำเร็จ", "เติมเงินสำเร็จ", "รหัสอ้างอิง", "ค่าธรรมเนียม")) and any(k in low for k in ("กสิกร", "ไทยพาณิชย์", "กรุงไทย", "กรุงเทพ", "กรุงศรี", "ttb", "scb", "kbank", "ktb", "promptpay", "พร้อมเพย์")):
+        return "Slip", 0.82, "พบข้อความยืนยันการโอนเงินและชื่อธนาคาร"
+    if any(k in low for k in ("petty cash", "เงินสดย่อย")):
+        return "Petty_Cash", 0.82, "พบข้อความเงินสดย่อย (Petty Cash)"
+    return "Other", 0.35, "ไม่พบคำสำคัญชี้ขาดประเภทเอกสาร"
+
+
+def verify_and_normalize_classification(
+    result: dict,
+    raw_text: str = "",
+    qr_decoded: dict | None = None,
+    custom_rules: list | None = None,
+) -> dict:
+    """Enforce closed-enum category, apply deterministic QR/header/org-rule verification, and compute manual-review gate."""
+    if not isinstance(result, dict):
+        result = {"category": "Other", "extracted_data": {}, "summary": "ไม่สามารถวิเคราะห์เอกสารได้"}
+
+    ext = result.get("extracted_data")
+    if not isinstance(ext, dict):
+        ext = {}
+        result["extracted_data"] = ext
+
+    raw_cat = str(result.get("category") or "Other").strip()
+    if raw_cat in DOC_CATEGORIES:
+        cat = raw_cat
+    else:
+        mapped = _CATEGORY_CANONICAL_ALIASES.get(raw_cat.lower())
+        cat = mapped if mapped in DOC_CATEGORIES else "Other"
+
+    # Parse and clamp confidence
+    try:
+        conf = float(result.get("confidence")) if result.get("confidence") is not None else (0.75 if cat != "Other" else 0.30)
+    except (ValueError, TypeError):
+        conf = 0.70 if cat != "Other" else 0.30
+    conf = max(0.0, min(1.0, conf))
+    if raw_cat not in DOC_CATEGORIES and raw_cat.lower() not in _CATEGORY_CANONICAL_ALIASES:
+        # AI hallucinated an out-of-enum category -> force low confidence so user confirms
+        conf = min(conf, 0.35)
+
+    doc_title = str(result.get("doc_title_seen") or "").strip()
+    reason = str(result.get("reason") or "").strip()
+    is_suspicious = bool(result.get("is_suspicious"))
+
+    # 1. Valid QR slip verification (strongest deterministic signal for Thai bank slips)
+    has_valid_slip_qr = bool(
+        isinstance(qr_decoded, dict) and (
+            qr_decoded.get("is_valid_emvco")
+            or qr_decoded.get("is_valid_slip")
+            or qr_decoded.get("transaction_id")
+            or qr_decoded.get("sending_bank_id")
+        )
+    )
+    if has_valid_slip_qr and not is_suspicious:
+        if cat in ("Other", "Receipt", "Invoice", "General_Expense"):
+            cat = "Slip"
+            reason = reason or "ตรวจพบ Thai Mini QR / PromptPay ของสลิปโอนเงิน"
+        conf = max(conf, 0.92)
+
+    # 2. Deterministic legal document header cross-check (title + PDF/OCR text)
+    combined_signal_text = " ".join(
+        p for p in [doc_title, raw_text, str(result.get("summary") or "")] if p and p != "-"
+    )
+    kw_cat, kw_conf, kw_reason = _keyword_classify_text(combined_signal_text)
+    if kw_cat == "WHT" and not has_valid_slip_qr:
+        cat = "WHT"
+        conf = max(conf, kw_conf)
+        reason = kw_reason
+    elif kw_cat == "Quotation" and cat in ("Invoice", "Receipt", "Other") and not has_valid_slip_qr:
+        cat = "Quotation"
+        conf = max(conf, kw_conf)
+        reason = reason or kw_reason
+    elif kw_cat == "PaymentVoucher" and cat in ("Receipt", "Invoice", "Other") and not has_valid_slip_qr:
+        cat = "PaymentVoucher"
+        conf = max(conf, kw_conf)
+        reason = reason or kw_reason
+    elif cat == "Other" and kw_cat != "Other" and kw_conf >= 0.82:
+        cat = kw_cat
+        conf = max(conf, kw_conf)
+        reason = kw_reason
+
+    # 3. Organization custom category rules (deterministic keyword match)
+    if custom_rules:
+        haystack = " ".join([
+            combined_signal_text,
+            str(ext.get("sender") or ""),
+            str(ext.get("receiver") or ""),
+            str(ext.get("memo") or ""),
+        ]).lower()
+        for rule in custom_rules:
+            kw = str(rule.get("keyword") or "").strip().lower()
+            target_rule_cat = str(rule.get("category_name") or "").strip()
+            if kw and target_rule_cat and kw in haystack:
+                mapped_rule = _CATEGORY_CANONICAL_ALIASES.get(target_rule_cat.lower())
+                if mapped_rule in DOC_CATEGORIES:
+                    cat = mapped_rule
+                else:
+                    result["custom_folder_override"] = target_rule_cat
+                conf = max(conf, 0.90)
+                reason = f"ตรงกฎองค์กร '{rule.get('keyword')}' → {target_rule_cat}"
+                break
+
+    # 4. Consistency guard: reject low-evidence Slip guesses so user picks folder instead of false error
+    if cat == "Slip" and not has_valid_slip_qr and not is_suspicious:
+        amt = 0.0
+        for ak in ("net_amount", "total_amount", "gross_amount"):
+            try:
+                v = float(str(ext.get(ak) or 0).replace(",", "").strip())
+                if v > amt:
+                    amt = v
+            except (ValueError, TypeError):
+                pass
+        has_bank_or_ref = any(
+            str(ext.get(k) or "").strip() not in ("", "-", "None")
+            for k in ("sender_bank", "receiver_bank", "ref_number", "qr_payload")
+        )
+        if amt <= 0 and not has_bank_or_ref:
+            conf = min(conf, 0.45)
+            reason = reason or "ไม่พบยอดเงิน ชื่อธนาคาร หรือ QR สลิปที่ยืนยันได้"
+
+    needs_manual = bool(
+        (cat == "Other" and not result.get("custom_folder_override"))
+        or conf < AUTO_FILE_CONFIDENCE_THRESHOLD
+    )
+
+    result["category"] = cat
+    result["confidence"] = round(conf, 2)
+    result["doc_title_seen"] = doc_title or "-"
+    result["reason"] = reason or "-"
+    result["classification_reason"] = result["reason"]
+    result["needs_manual_folder"] = needs_manual
+    return result
+
+
 def _optimize_image_for_fast_ocr(content_data: bytes, mime_type: str) -> tuple[bytes, str]:
-    """Optimizes smartphone camera photos (5-10MB) to max 1600px JPEG to speed up network upload and Gemini Vision processing by 3x-5x while preserving 100% text accuracy."""
-    if not content_data or len(content_data) < 250 * 1024:
+    """Fix EXIF orientation and optimize large smartphone camera photos to max 1800px JPEG while keeping Thai digits crisp."""
+    if not content_data or not mime_type.startswith("image/"):
         return content_data, mime_type
     try:
         import io
         from PIL import Image, ImageOps
         img = Image.open(io.BytesIO(content_data))
+        exif = img.getexif() if hasattr(img, "getexif") else None
+        orientation = exif.get(274, 1) if exif else 1
+        needs_transpose = orientation != 1
+        if len(content_data) < 250 * 1024 and not needs_transpose:
+            return content_data, mime_type
         img = ImageOps.exif_transpose(img)
         w, h = img.size
-        max_dim = 1600
+        max_dim = 1800
         if max(w, h) > max_dim:
             scale = max_dim / max(w, h)
             img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
         if img.mode != "RGB":
             img = img.convert("RGB")
         out = io.BytesIO()
-        img.save(out, format="JPEG", quality=86, optimize=True)
+        img.save(out, format="JPEG", quality=88, optimize=True)
         opt_bytes = out.getvalue()
-        if len(opt_bytes) < len(content_data):
-            logger.info(f"⚡ [Fast-OCR] Image optimized from {len(content_data)/1024:.1f}KB to {len(opt_bytes)/1024:.1f}KB for instant AI processing")
+        if needs_transpose or len(opt_bytes) < len(content_data):
+            logger.info(f"⚡ [Fast-OCR] Image prepared ({len(content_data)/1024:.1f}KB -> {len(opt_bytes)/1024:.1f}KB, rot={orientation})")
             return opt_bytes, "image/jpeg"
     except Exception as e_opt:
         logger.debug(f"Image optimization skipped: {e_opt}")
     return content_data, mime_type
 
 
-def analyze_media_contents(content_data: bytes, mime_type: str = "image/jpeg"):
-    """ใช้ AI วิเคราะห์เนื้อหา (OCR สำหรับรูปภาพ หรือ STT สำหรับเสียง)"""
+def analyze_media_contents(
+    content_data: bytes,
+    mime_type: str = "image/jpeg",
+    org_id: int | None = None,
+    qr_decoded: dict | None = None,
+):
+    """ใช้ AI วิเคราะห์เนื้อหา (OCR สำหรับรูปภาพ/PDF หรือ STT สำหรับเสียง) พร้อม Structured Output ล็อก Enum และ Hybrid Verification"""
     
     is_audio = mime_type.startswith("audio/")
+    is_pdf = mime_type == "application/pdf"
     if not is_audio and content_data:
         content_data, mime_type = _optimize_image_for_fast_ocr(content_data, mime_type)
+
+    pdf_text = _extract_pdf_text_preview(content_data) if is_pdf else ""
     
+    # Resolve org_id explicitly (safe in background threads without Flask session)
+    effective_org_id = org_id
+    if not effective_org_id:
+        try:
+            from routes.shared import get_current_org_id
+            effective_org_id = get_current_org_id() or 1
+        except Exception:
+            effective_org_id = 1
+
     # Load organization custom category rules if available
+    custom_rules = []
     custom_rules_str = ""
     try:
         import database
-        from routes.shared import get_current_org_id
-        org_id = get_current_org_id() or 1
-        custom_rules = database.get_ai_category_rules(org_id)
+        custom_rules = database.get_ai_category_rules(effective_org_id) or []
         if custom_rules:
             rule_texts = "\n".join([f"- If text/merchant contains '{r['keyword']}', categorize as '{r['category_name']}'" for r in custom_rules])
             custom_rules_str = f"\n\nORGANIZATION CUSTOM CATEGORY RULES:\n{rule_texts}\n"
@@ -660,36 +1003,22 @@ RULES:
 2. Extract exact amount mentioned.
 3. Use "-" for missing string, 0 for missing numbers. No conversational text.""" + custom_rules_str
     else:
-        prompt = """คุณคือ 'พั้น' ผู้ช่วยอัจฉริยะ สกัดข้อมูลจากเอกสารด้วยความแม่นยำ
-EXTRACT JSON ONLY.
-{
-  "category": "Receipt | Slip | Statement | ID_Card | Invoice | Quotation | PaymentVoucher | Other",
-  "smart_name": "ประเภท_วันที่_ผู้ส่ง_ยอดเงิน.jpg",
-  "extracted_data": {
-  "date": "DD/MM/YYYY", "time": "HH:MM",
-  "sender": "FULL OFFICIAL VENDOR NAME exactly as printed (e.g. บริษัท บอกบุญ 888 จำกัด / ห้างหุ้นส่วนจำกัด ... / นาย/นาง/นางสาว ... — รวม คำนำหน้า+ชื่อกลาง+คำลงท้าย ครบถ้วน ห้ามตัดทอน)", "receiver": "FULL OFFICIAL BUYER NAME exactly as printed (รวม บริษัท/จำกัด ครบถ้วน)",
-  "sender_bank": "Full English Bank Name (e.g. Kasikornbank, SCB)",
-  "receiver_bank": "Full English Bank Name",
-  "gross_amount": 0.00, "discount_amount": 0.00, "vat_amount": 0.00, "wht_amount": 0.00,
-  "net_amount": 0.00,
-  "total_amount": 0.00,
-  "wht_rate": 0.00,
-  "vendor_tax_id": "13_DIGIT_OF_VENDOR/SELLER (เลขที่ภาษีของผู้ขาย/ร้านค้า ไม่ใช่ผู้ซื้อ)",
-  "tax_id": "13_DIGIT_OF_VENDOR/SELLER (same as vendor_tax_id)",
-  "memo": "MEMO", "ref_number": "REF_NO", "appr_code": "APPROVAL_CODE",
-  "qr_payload": "000201...",
-  "branch": "BRANCH",
-  "sender_address": "VENDOR PHYSICAL ADDRESS ONLY (ที่อยู่จดทะเบียนของผู้ขาย — ถนน/ตำบล/จังหวัด/รหัสไปรษณีย์ เท่านั้น ห้ามใส่ชื่อคน/เบอร์โทร/อีเมล)",
-  "receiver_address": "BUYER PHYSICAL ADDRESS ONLY (ที่อยู่ผู้ซื้อ — ถนน/ตำบล/จังหวัด เท่านั้น)",
-  "contact": "ชื่อผู้ติดต่อ (บุคคล ไม่ใช่ที่อยู่)", "phone": "Phone No", "email": "Email",
-  "first_name_th": "ชื่อ", "last_name_th": "นามสกุล",
-  "first_name_en": "First Name", "last_name_en": "Last Name",
-  "birth_date": "DD/MM/YYYY", "gender": "Male/Female", "expiry_date": "DD/MM/YYYY",
-  "address": "Full Address", "laser_id": "Laser Code",
-  "income_type": "Income Type", "wht_type": "WHT Type", "is_etax": false,
-  "transactions": [{"date": "DD/MM/YYYY", "time": "HH:MM", "description": "...", "details": "...", "withdrawal": 0.00, "deposit": 0.00, "balance": 0.00, "channel": "...", "ref_number": "...", "counterparty": "..."}]
-  },  "summary": "Thai summary"
-}
+        prompt = """คุณคือ 'พั้น' ผู้ช่วยอัจฉริยะ สกัดข้อมูลและจำแนกประเภทเอกสารด้วยความแม่นยำสูง
+เลือก category จากรายการปิดเท่านั้น: Slip | Receipt | Invoice | WHT | Statement | Quotation | PaymentVoucher | ID_Card | Petty_Cash | General_Expense | Other
+ให้ระบุ confidence (0.0-1.0), doc_title_seen (หัวเอกสารที่เห็นจริงบนภาพ), reason (เหตุผลสั้นๆ ภาษาไทย), smart_name (ประเภท_วันที่_ผู้ส่ง_ยอดเงิน.jpg), summary และ extracted_data
+
+DISAMBIGUATION RULES (ห้ามมั่วหมวดหมู่เด็ดขาด):
+- Slip: สลิปโอนเงิน/เติมเงิน/ชำระบิลจากแอปธนาคารหรือ E-Wallet ที่มีโลโก้ธนาคาร/คำว่าโอนเงินสำเร็จ/QR ตรวจสอบสลิป
+- WHT: หนังสือรับรองการหักภาษี ณ ที่จ่าย (มาตรา 50 ทวิ / ภ.ง.ด.3 / ภ.ง.ด.53) มีตารางประเภทเงินได้พึงประเมิน
+- Receipt: ใบเสร็จรับเงิน / ใบกำกับภาษี / Tax Invoice / ใบเสร็จรับเงินอย่างย่อที่มีการรับชำระเงินแล้ว
+- Invoice: ใบแจ้งหนี้ / ใบวางบิล (ยังไม่มีหลักฐานการรับชำระเงิน)
+- Quotation: ใบเสนอราคา (Quotation) ยังไม่มีการจ่ายเงิน
+- PaymentVoucher: ใบสำคัญจ่าย (PV / Payment Voucher)
+- Statement: รายการเดินบัญชีธนาคาร (มีหลายบรรทัด ถอน/ฝาก/ยอดคงเหลือ)
+- ID_Card: บัตรประจำตัวประชาชนไทย
+- Petty_Cash: ใบเบิกเงินสดย่อย / ใบสำคัญรับเงินสดย่อย
+- Other: ภาพถ่ายทั่วไป แคปหน้าจอแชท/เว็บ โบรชัวร์ หรือเอกสารที่ไม่ใช่เอกสารการเงิน/ไม่แน่ใจ ให้ตั้ง confidence ต่ำ (< 0.50)
+
 RULES:
 0. COMPANY NAME RULE (CRITICAL — applies to ALL document types):
    - `sender` and `receiver` MUST be the FULL OFFICIAL registered name exactly as it appears on the document.
@@ -702,7 +1031,7 @@ RULES:
    - CRITICAL: Extract the EXACT transfer/payment amount into BOTH `net_amount` AND `total_amount` (e.g. 50.00).
    - If the slip is for a top-up, promptpay, wallet (G-Wallet/TrueMoney), or bill payment, extract the transaction amount into `net_amount` and `total_amount`. NEVER leave `net_amount` as 0 if an amount is shown.
    - Extract exact sender_bank/receiver_bank in English. Check logos. For Bill Payment, E-Wallet, or PromptPay without receiver bank logo, set receiver_bank="-".
-2. Receipt/Invoice/PaymentVoucher:
+2. Receipt/Invoice/PaymentVoucher/WHT:
    - `vendor_tax_id` and `tax_id` = เลขที่ภาษี 13 หลักของ **ผู้รับเงิน/ผู้ขาย** เท่านั้น (ห้ามใส่เลขของผู้จ่ายเงิน/บริษัทที่ออกเอกสาร).
    - PaymentVoucher (ใบสำคัญจ่าย): ผู้รับเงิน = บุคคลหรือบริษัทที่อยู่ใต้หัวข้อ "ผู้ขาย" หรือ "ผู้รับเงิน" → ใช้เลขภาษีของคนนั้น ไม่ใช่บริษัทที่ออกเอกสาร.
    - บุคคลธรรมดา → ใช้เลขบัตรประชาชน 13 หลัก.
@@ -712,18 +1041,15 @@ RULES:
    - `wht_amount`, `vat_amount` are critical! WHT=หัก ณ ที่จ่าย.
    - `sender_address` = ที่อยู่จริงของผู้ขาย (ถนน/ตำบล/จังหวัด) ONLY — ห้ามใส่ชื่อบุคคล/เบอร์/อีเมล.
    - ชื่อผู้ติดต่อ → `contact`. เบอร์โทร → `phone`. อีเมล → `email`. ห้ามปนกับ address.
-   - Quotation (ใบเสนอราคา): ยังไม่มีการจ่ายเงิน ตั้ง category="Quotation" เสมอ.
-   - PaymentVoucher (ใบสำคัญจ่าย): ตั้ง category="PaymentVoucher".
-3. Statement: Extract ALL rows into `transactions`. For each transaction row, extract date, time, description/รายการ, details/รายละเอียด (CRITICAL: You MUST extract any visible names, account numbers, ATM/branch locations, or bank initials next to or underneath the transaction description. Do NOT lazily use "-"), withdrawal/ถอน, deposit/ฝาก, balance/ยอดคงเหลือ, channel/ช่องทาง, ref_number/เลขที่อ้างอิง, and counterparty/คู่ค้า/ผู้โอน (CRITICAL: Extract the name of the person, company, or merchant who sent or received the money from the transaction text. Do NOT leave as "-" if any name is visible).
+3. Statement: Extract ALL rows into `transactions` (date, time, description, details, withdrawal, deposit, balance, channel, ref_number, counterparty).
 4. ID Card: Extract `id_number`, names (TH/EN), `birth_date`, `gender`, `address`, `laser_id`.
 5. ALWAYS extract `appr_code` (Auth Code/Approval Code) to prevent duplicates.
-6. QR Code Slip Verification: Look for the Thai QR Code payload on the transfer slip (usually begins with '000201' and is a long alphanumeric string) and extract the raw EMVCo string payload into 'qr_payload'. If not found or not visible, use "-".
-7. Use "-" for missing string, 0 for missing numbers. No conversational text.
-8. If the document/image is NOT a financial transaction document (e.g. general photo, screenshot of software/web page, profile picture, non-invoice document), set category to "Other".
-9. SLIP FRAUD & TAMPER DETECTION (สลิปปลอม/ตัดต่อ/มีข้อพิรุธ):
-   - Check if the slip has obvious signs of being a meme slip, joke slip, edited slip, or spoof (e.g. sender/receiver names are celebrities/satirical like 'Warren Buffett', 'Elon Musk', 'Kafaak', 'Batman', or obvious font distortion/misalignment).
-   - If ANY sign of tampering/parody/fake slip is detected: Add "is_suspicious": true inside the JSON response and explain the exact suspicion in "summary" (e.g. "⚠️ ตรวจพบข้อพิรุธ: สลิปต้องสงสัยว่าถูกตัดต่อหรือเป็นสลิปจำลอง/ล้อเลียน เนื่องจากชื่อผู้โอน/ผู้รับไม่สมจริง").
-   - If the slip looks legitimate, set "is_suspicious": false.""" + custom_rules_str
+6. QR Code Slip Verification: Extract raw EMVCo string payload (usually starts with '000201') into 'qr_payload', or '-' if not visible.
+7. Use "-" for missing strings, 0 for missing numbers. Output JSON ONLY.
+8. SLIP FRAUD & TAMPER DETECTION:
+   - If ANY sign of tampering/parody/meme slip (e.g. Warren Buffett, Elon Musk, Batman, edited fonts): set `is_suspicious`: true and explain in `summary`. Otherwise set `is_suspicious`: false.""" + custom_rules_str
+        if pdf_text:
+            prompt += f"\n\nEMBEDDED PDF TEXT (extracted directly from PDF for accuracy):\n{pdf_text}\n"
     
     # 🚀 Prioritize Gemini for Media Analysis
     try:
@@ -735,174 +1061,153 @@ RULES:
     except Exception:
         pass
 
+    # 🚀 Primary: Gemini Structured Output (JSON Schema + Locked Enum, temperature=0.0)
     full_response = ""
-    try:
-        gemini = GeminiProvider()
-        # Using chat_stream which supports image/audio via Part.from_bytes
-        for chunk in gemini.chat_stream(prompt, [], "You are a professional accounting AI.", image_data=content_data, mime_type=mime_type):
-            full_response += chunk
-    except Exception as e:
-        print(f"⚠️ Primary Gemini failed: {e}. Trying fallback...", flush=True)
+    if HAS_NEW_SDK:
+        direct_keys = []
+        for env_k in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY_BACKUP"):
+            k_val = (os.environ.get(env_k) or "").strip()
+            if k_val and k_val not in direct_keys:
+                direct_keys.append(k_val)
 
-    # Robust Fallback: If streaming did not return valid JSON, try non-streaming generate_content directly
-    is_valid_json = "{" in full_response and "}" in full_response
-    if len(full_response) < 50 or not is_valid_json or "⚠️" in full_response:
-        try:
-            if HAS_NEW_SDK:
-                print("🔄 Streaming did not yield valid JSON, attempting direct generate_content fallback...", flush=True)
-                direct_keys = []
-                for env_k in ["GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY_BACKUP"]:
-                    k_val = (os.environ.get(env_k) or "").strip()
-                    if k_val and k_val not in direct_keys:
-                        direct_keys.append(k_val)
-                
-                direct_models = ["gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-flash-lite-latest"]
-                for d_key in direct_keys:
-                    d_client = genai.Client(api_key=d_key)
-                    for d_model in direct_models:
-                        try:
-                            contents_parts = [types.Part.from_text(text=prompt)]
-                            if content_data:
-                                contents_parts.append(types.Part.from_bytes(data=content_data, mime_type=mime_type))
-                            res_obj = d_client.models.generate_content(
-                                model=d_model,
-                                contents=contents_parts,
-                                config=types.GenerateContentConfig(
-                                    system_instruction="You are a professional accounting AI. Output ONLY JSON.",
-                                    temperature=0.2
-                                )
-                            )
-                            if res_obj and res_obj.text and "{" in res_obj.text:
-                                full_response = res_obj.text
-                                print(f"✅ Direct generate_content fallback succeeded with model {d_model}!", flush=True)
-                                break
-                        except Exception as e_direct:
-                            print(f"⚠️ Direct model {d_model} failed: {e_direct}", flush=True)
-                            continue
-                    if "{" in full_response and "}" in full_response:
+        structured_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-3.5-flash"]
+        schema = _build_ocr_response_schema()
+        for d_key in direct_keys:
+            try:
+                d_client = genai.Client(api_key=d_key, http_options=types.HttpOptions(timeout=25000))
+            except Exception:
+                continue
+            for d_model in structured_models:
+                try:
+                    contents_parts = [types.Part.from_text(text=prompt)]
+                    if content_data:
+                        contents_parts.append(types.Part.from_bytes(data=content_data, mime_type=mime_type))
+                    cfg_kwargs = {
+                        "system_instruction": "You are a strict Thai accounting document OCR and classification engine. Follow the JSON schema exactly.",
+                        "temperature": 0.0,
+                        "response_mime_type": "application/json",
+                        "response_json_schema": schema,
+                    }
+                    if "gemini-3" in d_model or "latest" in d_model:
+                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="MINIMAL")
+                    cfg = types.GenerateContentConfig(**cfg_kwargs)
+                    res_obj = d_client.models.generate_content(
+                        model=d_model,
+                        contents=contents_parts,
+                        config=cfg,
+                    )
+                    if res_obj and res_obj.text and "{" in res_obj.text:
+                        full_response = res_obj.text
+                        logger.info(f"✅ Structured OCR succeeded with {d_model}")
                         break
+                except Exception as e_struct:
+                    err_s = str(e_struct).lower()
+                    logger.warning(f"⚠️ Structured OCR {d_model} failed: {e_struct}")
+                    # If this key hit quota/auth failure, rotate immediately to the next API key
+                    if any(tok in err_s for tok in ("429", "resource_exhausted", "quota", "api_key_invalid", "403")):
+                        break
+                    continue
+            if "{" in full_response and "}" in full_response:
+                break
+
+    # Fallback 1: Legacy streaming provider (in case Structured Output failed or SDK unavailable)
+    if not ("{" in full_response and "}" in full_response):
+        try:
+            gemini = GeminiProvider()
+            for chunk in gemini.chat_stream(prompt, [], "You are a professional accounting AI. Output JSON only.", image_data=content_data, mime_type=mime_type):
+                full_response += chunk
         except Exception as e:
-            import traceback
-            logger.error(f"Direct fallback also failed: {e}\n{traceback.format_exc()}")
+            logger.warning(f"⚠️ Streaming Gemini fallback failed: {e}")
 
     logger.debug(f"AI Raw Response ({len(full_response)} chars): {full_response[:500]}...")
-    
+
+    # Helper to attach local OCR text when AI completely failed
+    local_ocr_text = pdf_text
+    if not ("{" in full_response and "}" in full_response) and not is_audio:
+        try:
+            import ocr_service
+            if mime_type.startswith("image/") and content_data:
+                import io
+                from PIL import Image
+                local_ocr_text = ocr_service.ocr_image(Image.open(io.BytesIO(content_data))) or local_ocr_text
+        except Exception as _ocr_e:
+            logger.debug(f"Local Tesseract fallback skipped: {_ocr_e}")
+
     import re
+    parsed_result = None
     try:
-        # Clean response to get JSON
-        full_response = full_response.strip()
-        
-        # Strip outer markdown blocks if present
-        if full_response.startswith("```json"):
-            full_response = full_response[7:].strip()
-        if full_response.endswith("```"):
-            full_response = full_response[:-3].strip()
-            
-        start_idx = full_response.find('{')
-        end_idx = full_response.rfind('}')
-        
-        json_str = ""
-        if start_idx != -1:
-            if end_idx != -1:
-                json_str = full_response[start_idx:end_idx+1]
-            else:
-                json_str = full_response[start_idx:]
-                
+        cleaned_resp = full_response.strip()
+        if cleaned_resp.startswith("```json"):
+            cleaned_resp = cleaned_resp[7:].strip()
+        if cleaned_resp.endswith("```"):
+            cleaned_resp = cleaned_resp[:-3].strip()
+
+        start_idx = cleaned_resp.find('{')
+        end_idx = cleaned_resp.rfind('}')
+        json_str = cleaned_resp[start_idx:end_idx + 1] if (start_idx != -1 and end_idx != -1) else (cleaned_resp[start_idx:] if start_idx != -1 else "")
+
         if json_str:
             try:
-                # Use strict=False to allow control characters (tabs, newlines) inside strings
-                return json.loads(json_str, strict=False)
-            except Exception as e:
-                # Clean nested markdown blocks if any
-                cleaned = json_str
-                cleaned = re.sub(r'```json\s*', '', cleaned)
+                parsed_result = json.loads(json_str, strict=False)
+            except Exception:
+                cleaned = re.sub(r'```json\s*', '', json_str)
                 cleaned = re.sub(r'```\s*', '', cleaned)
                 try:
-                    return json.loads(cleaned, strict=False)
+                    parsed_result = json.loads(cleaned, strict=False)
                 except Exception:
-                    pass
-        
-        # If we reach here, it failed to parse as JSON. Let's do a regex fallback on full_response!
-        result = {
-            "category": "Unknown",
-            "extracted_data": {},
-            "summary": "สแกนเอกสารสำเร็จ (ข้อมูลบางส่วนอาจคลาดเคลื่อน)"
-        }
-        
-        # Use full_response or json_str as search target
-        search_target = json_str or full_response
-        
-        # Extract category
-        cat_match = re.search(r'"category"\s*:\s*"([^"]+)"', search_target)
-        if cat_match:
-            result["category"] = cat_match.group(1)
-        else:
-            # Try parsing from smart_name prefix
-            name_match = re.search(r'"smart_name"\s*:\s*"([^"]+)"', search_target)
-            if name_match:
-                name_val = name_match.group(1)
-                if "_" in name_val:
-                    result["category"] = name_val.split("_")[0]
-            
-        # Extract net_amount with multiple key checks and summary fallback
-        amt_match = re.search(r'"(?:net_amount|total_amount|amount|gross_amount|transfer_amount)"\s*:\s*([\d.]+)', search_target)
-        if amt_match:
-            try:
-                amt_val = float(amt_match.group(1))
-                if amt_val > 0:
-                    result["extracted_data"]["net_amount"] = amt_val
-            except (ValueError, TypeError):
-                pass
-        if not result["extracted_data"].get("net_amount"):
-            sum_text = result.get("summary", "") or search_target
-            sum_m = re.search(r'(?:จำนวน|ยอดเงิน|ยอดโอน|ยอดสุทธิ|ยอดรวม|เป็นเงิน)?\s*([\d,]+(?:\.\d{1,2})?)\s*(?:บาท|THB)', sum_text)
-            if sum_m:
+                    parsed_result = None
+
+        if parsed_result is None:
+            # Regex fallback (never guesses category from smart_name prefix!)
+            parsed_result = {
+                "category": "Other",
+                "confidence": 0.40,
+                "extracted_data": {},
+                "summary": "สแกนเอกสารด้วยโหมดสำรอง (กรุณาตรวจสอบหมวดหมู่และยอดเงิน)",
+            }
+            search_target = json_str or full_response
+            cat_match = re.search(r'"category"\s*:\s*"([^"]+)"', search_target)
+            if cat_match:
+                parsed_result["category"] = cat_match.group(1)
+            amt_match = re.search(r'"(?:net_amount|total_amount|amount|gross_amount|transfer_amount)"\s*:\s*([\d.]+)', search_target)
+            if amt_match:
                 try:
-                    s_amt = float(sum_m.group(1).replace(',', '').strip())
-                    if s_amt > 0:
-                        result["extracted_data"]["net_amount"] = s_amt
+                    amt_val = float(amt_match.group(1))
+                    if amt_val > 0:
+                        parsed_result["extracted_data"]["net_amount"] = amt_val
                 except (ValueError, TypeError):
                     pass
-                
-        # Extract sender
-        sender_match = re.search(r'"sender"\s*:\s*"([^"]+)"', search_target)
-        if sender_match:
-            result["extracted_data"]["sender"] = sender_match.group(1)
-            
-        # Extract receiver
-        receiver_match = re.search(r'"receiver"\s*:\s*"([^"]+)"', search_target)
-        if receiver_match:
-            result["extracted_data"]["receiver"] = receiver_match.group(1)
-
-        # Extract date
-        date_match = re.search(r'"date"\s*:\s*"([^"]+)"', search_target)
-        if date_match:
-            result["extracted_data"]["date"] = date_match.group(1)
-            
-        # Extract ref_number
-        ref_match = re.search(r'"ref_number"\s*:\s*"([^"]+)"', search_target)
-        if ref_match:
-            result["extracted_data"]["ref_number"] = ref_match.group(1)
-
-        # Extract summary
-        sum_match = re.search(r'"summary"\s*:\s*"([^"]+)"', search_target)
-        if sum_match:
-            result["summary"] = sum_match.group(1)
-            
-        # If the category is STILL Unknown, but we see "Slip" or "Receipt" in the text, let's auto-detect it
-        if result["category"] == "Unknown":
-            lower_text = search_target.lower()
-            if "slip" in lower_text or "สลิป" in lower_text:
-                result["category"] = "Slip"
-            elif "receipt" in lower_text or "ใบเสร็จ" in lower_text:
-                result["category"] = "Receipt"
-            elif "invoice" in lower_text or "ใบกำกับ" in lower_text:
-                result["category"] = "Invoice"
-                
-        return result
-
+            if not parsed_result["extracted_data"].get("net_amount"):
+                sum_text = local_ocr_text or search_target
+                sum_m = re.search(r'(?:จำนวน|ยอดเงิน|ยอดโอน|ยอดสุทธิ|ยอดรวม|เป็นเงิน)?\s*([\d,]+(?:\.\d{1,2})?)\s*(?:บาท|THB)', sum_text)
+                if sum_m:
+                    try:
+                        s_amt = float(sum_m.group(1).replace(',', '').strip())
+                        if s_amt > 0:
+                            parsed_result["extracted_data"]["net_amount"] = s_amt
+                    except (ValueError, TypeError):
+                        pass
+            for fld in ("sender", "receiver", "date", "ref_number"):
+                fm = re.search(rf'"{fld}"\s*:\s*"([^"]+)"', search_target)
+                if fm:
+                    parsed_result["extracted_data"][fld] = fm.group(1)
+            sum_match = re.search(r'"summary"\s*:\s*"([^"]+)"', search_target)
+            if sum_match:
+                parsed_result["summary"] = sum_match.group(1)
     except Exception as e:
-        return {"category": "Unknown", "extracted_data": {}, "summary": f"❌ JSON Parse Error: {str(e)} | Raw: {full_response[:100]}"}
+        parsed_result = {
+            "category": "Other",
+            "confidence": 0.0,
+            "extracted_data": {},
+            "summary": f"❌ JSON Parse Error: {str(e)}",
+        }
+
+    return verify_and_normalize_classification(
+        parsed_result,
+        raw_text=local_ocr_text,
+        qr_decoded=qr_decoded,
+        custom_rules=custom_rules,
+    )
 
 
 def get_provider():

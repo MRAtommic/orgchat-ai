@@ -3129,7 +3129,8 @@ def admin_update_user_route(username):
         username, display_name, role, is_active, notes, 
         can_view_kb, can_edit_kb, can_delete_kb, 
         department=department, can_view_financial=can_view_financial,
-        line_permissions=line_permissions, can_manage_leave=can_manage_leave
+        line_permissions=line_permissions, can_manage_leave=can_manage_leave,
+        org_id=org_id,
     )
     if password:
         database.admin_reset_user_password(username, password)
@@ -3812,16 +3813,16 @@ def api_leave_add_comment():
     # Notify other party
     leave = database.get_leave_request(leave_id)
     if leave:
-        target = ""
+        leave_org_id = leave.get("org_id") or get_current_org_id() or 1
         msg = comment if len(comment) <= 80 else comment[:80] + "..."
         if user.lower() == leave["username"].lower():
-            # User commented -> Notify admins
-            admins = database.get_all_admins()
-            for admin in admins:
-                notification_db.add_notification(admin, "leave_comment", "ข้อความใหม่ในคำขอลา", msg, "/#admin")
+            # User commented -> Notify admins of THIS org only
+            org_admins = [m["username"] for m in database.get_org_members(leave_org_id) if m.get("role") == "admin"]
+            for admin in org_admins:
+                notification_db.add_notification(admin, "leave_comment", "ข้อความใหม่ในคำขอลา", msg, "/#admin", org_id=leave_org_id)
         else:
             # Admin commented -> Notify user
-            notification_db.add_notification(leave["username"], "leave_comment", "ผู้ดูแลตอบเรื่องคำขอลาของคุณ", msg, "/#leave")
+            notification_db.add_notification(leave["username"], "leave_comment", "ผู้ดูแลตอบเรื่องคำขอลาของคุณ", msg, "/#leave", org_id=leave_org_id)
             
     return jsonify({"ok": True})
 
@@ -5896,157 +5897,65 @@ def api_reset_org_flex_settings():
 @admin_bp.route("/api/org/flex-settings/preview", methods=["POST"])
 @login_required
 def api_preview_org_flex_settings():
+    from routes.line_design_system import ds_bubble, ds_button, ds_strip_emojis, TEXT, MUTED, SUBTLE, LINE
     data = request.get_json(silent=True) or {}
     card_type = data.get("type", "announcement")
-    
+
     if card_type == "announcement":
+        theme_name = "admin"
         primary = data.get("primary_color") or "#2563EB"
-        header_bg = data.get("header_bg") or "#1B2838"
-        header_icon = data.get("header_icon") or "📢"
-        header_title = data.get("header_title") or "ประกาศใหม่"
-        header_sub = data.get("header_sub") or "NEW ANNOUNCEMENT"
-        badge_bg = data.get("badge_bg") or "#EFF6FF"
-        badge_color = data.get("badge_color") or primary
-        portal_btn = data.get("portal_button_text") or "💬 ดูในระบบ OrgChat"
+        header_title = ds_strip_emojis(data.get("header_title")) or "ประกาศองค์กร"
+        header_sub = ds_strip_emojis(data.get("header_sub")) or "ประกาศใหม่"
+        cat_label = ds_strip_emojis(data.get("badge_text")) or "ทั่วไป"
     else:
-        primary = data.get("feed_primary_color") or "#7C3AED"
-        header_bg = data.get("feed_header_bg") or "#7C3AED"
-        header_icon = data.get("feed_header_icon") or "✨"
-        header_title = data.get("feed_header_title") or "โพสต์ใหม่ใน Feed"
-        header_sub = data.get("feed_header_sub") or "NEW FEED POST"
-        badge_bg = "#F5F3FF"
-        badge_color = primary
-        portal_btn = data.get("portal_button_text") or "💬 ดูในระบบ OrgChat"
+        theme_name = "know"
+        primary = data.get("feed_primary_color") or "#7452D6"
+        header_title = ds_strip_emojis(data.get("feed_header_title")) or "ฟีดทีม"
+        header_sub = ds_strip_emojis(data.get("feed_header_sub")) or "โพสต์ใหม่"
+        cat_label = "ฟีดทีม"
 
+    portal_btn = ds_strip_emojis(data.get("portal_button_text")) or "เปิดดูใน OrgChat"
     sample_title = data.get("sample_title") or "ตัวอย่างประกาศสำคัญประจำสัปดาห์"
-    sample_content = data.get("sample_content") or "ทดสอบการแสดงผล LINE Flex Card ตามธีมและสีที่กำหนดเองขององค์กร สามารถปรับสีหัวการ์ด ไอคอน และปุ่มได้อย่างอิสระ"
+    sample_content = data.get("sample_content") or "ทดสอบการแสดงผล LINE Flex Card ตามธีม clean-ui ของ OrgChat"
 
-    bubble = {
-        "type": "bubble",
-        "size": "mega",
-        "header": {
-            "type": "box",
-            "layout": "vertical",
-            "contents": [
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "contents": [{"type": "text", "text": header_icon, "size": "xl", "align": "center"}],
-                            "width": "40px",
-                            "height": "40px",
-                            "backgroundColor": "#ffffff20",
-                            "cornerRadius": "12px",
-                            "justifyContent": "center",
-                            "alignItems": "center"
-                        },
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "contents": [
-                                {"type": "text", "text": header_title, "color": "#ffffff", "size": "lg", "weight": "bold"},
-                                {"type": "text", "text": header_sub, "color": "#ffffff90", "size": "xxs"}
-                            ],
-                            "paddingStart": "12px"
-                        }
-                    ],
-                    "alignItems": "center"
-                }
-            ],
-            "backgroundColor": header_bg,
-            "paddingAll": "16px"
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "contents": [
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "GENERAL" if card_type == "announcement" else "FEED",
-                            "size": "xxs",
-                            "weight": "bold",
-                            "color": badge_color
-                        }
-                    ],
-                    "backgroundColor": badge_bg,
-                    "cornerRadius": "8px",
-                    "paddingStart": "8px",
-                    "paddingEnd": "8px",
-                    "paddingTop": "3px",
-                    "paddingBottom": "3px",
-                    "alignSelf": "flex-start"
-                },
-                {
-                    "type": "text",
-                    "text": sample_title,
-                    "weight": "bold",
-                    "size": "md",
-                    "color": "#111827",
-                    "margin": "md"
-                },
-                {
-                    "type": "text",
-                    "text": sample_content,
-                    "size": "xs",
-                    "color": "#4B5563",
-                    "wrap": True,
-                    "maxLines": 4,
-                    "margin": "sm"
-                },
-                {"type": "separator", "margin": "lg", "color": "#F3F4F6"},
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "contents": [{"type": "text", "text": "A", "color": "#ffffff", "size": "xs", "align": "center"}],
-                            "width": "28px",
-                            "height": "28px",
-                            "backgroundColor": primary,
-                            "cornerRadius": "14px",
-                            "justifyContent": "center",
-                            "alignItems": "center"
-                        },
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "contents": [
-                                {"type": "text", "text": "ผู้ดูแลระบบองค์กร", "size": "xs", "color": "#111827", "weight": "bold"},
-                                {"type": "text", "text": "เมื่อสักครู่", "size": "xxs", "color": "#9CA3AF"}
-                            ],
-                            "paddingStart": "10px"
-                        }
-                    ],
-                    "alignItems": "center",
-                    "margin": "lg"
-                }
-            ],
-            "paddingAll": "20px",
-            "backgroundColor": "#ffffff"
-        },
-        "footer": {
-            "type": "box",
-            "layout": "vertical",
-            "contents": [
-                {
-                    "type": "button",
-                    "action": {"type": "uri", "label": portal_btn, "uri": "https://openchat.sbs/#feed"},
-                    "style": "primary",
-                    "color": primary,
-                    "height": "sm"
-                }
-            ],
-            "paddingAll": "12px",
-            "backgroundColor": "#ffffff"
-        }
-    }
+    bubble = ds_bubble(
+        theme=theme_name,
+        category_label=f"{header_title} · {cat_label}",
+        title=sample_title,
+        subtitle=header_sub,
+        body_blocks=[
+            {"type": "text", "text": sample_content, "size": "xs", "color": TEXT, "wrap": True, "maxLines": 4},
+            {"type": "separator", "color": LINE},
+            {
+                "type": "box",
+                "layout": "horizontal",
+                "alignItems": "center",
+                "contents": [
+                    {
+                        "type": "box",
+                        "layout": "vertical",
+                        "width": "26px",
+                        "height": "26px",
+                        "backgroundColor": primary,
+                        "cornerRadius": "99px",
+                        "justifyContent": "center",
+                        "alignItems": "center",
+                        "contents": [{"type": "text", "text": "A", "color": "#FFFFFF", "size": "xs", "weight": "bold", "align": "center"}],
+                    },
+                    {
+                        "type": "box",
+                        "layout": "vertical",
+                        "paddingStart": "10px",
+                        "contents": [
+                            {"type": "text", "text": "ผู้ดูแลระบบองค์กร", "size": "xs", "color": TEXT, "weight": "bold"},
+                            {"type": "text", "text": "เมื่อสักครู่", "size": "xxs", "color": SUBTLE},
+                        ],
+                    },
+                ],
+            },
+        ],
+        footer_actions=[
+            ds_button(portal_btn, {"type": "uri", "uri": "https://openchat.sbs/#feed"}, variant="primary", color=primary),
+        ],
+    )
     return jsonify({"ok": True, "bubble": bubble})

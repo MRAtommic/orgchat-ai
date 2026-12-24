@@ -11,92 +11,241 @@ const IC={
   check:'<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
 };
 
-// ── ทัวร์แนะนำ: [หัวข้อ, คำอธิบาย, เมนูที่ชี้] ─────────────────
-const TOUR = [
-  ['ยินดีต้อนรับ', 'มาดูเมนูหลักกัน ใช้เวลาไม่ถึงนาที'],
-  ['แชทกับ AI', 'ถามเรื่องงานหรือเอกสารของบริษัทได้ทุกเรื่อง', '#nav-chat'],
-  ['ข้อความทีม', 'คุย ส่งไฟล์ และโทรหาเพื่อนร่วมงาน', '#nav-messages'],
-  ['ปฏิทิน', 'ดูนัดหมาย วันหยุด และวันลาของทีม', '#nav-calendar'],
-  ['คลังความรู้', 'ใส่เอกสารไว้ที่นี่ แล้ว AI จะใช้ตอบคำถาม', '#nav-kb'],
-  ['รายจ่ายองค์กร', 'บันทึกรายจ่ายจากรูปใบเสร็จ และดูสรุปแต่ละเดือน', '#nav-dashboard'],
-  ['พร้อมใช้งานแล้ว', 'เปิดดูอีกครั้งได้จากศูนย์ช่วยเหลือ'],
-];
+// ── ทัวร์แนะนำระบบแบบมืออาชีพ (Interactive Guided Tour พาเปิดหน้าจริงทีละขั้น) ──
+function _buildTourSteps() {
+  const isMob = window.innerWidth < 1024;
+  const canAdmin = !!(window.state && (state.isAdmin || state.isSuperAdmin || state.isOrgAdmin || state.canIssueSalaryCert));
+  const steps = [
+    {
+      title: 'ยินดีต้อนรับสู่ OrgChat AI',
+      text: 'ระบบจะพาคุณดูจุดสำคัญทั้งหมดทีละขั้น ตั้งแต่การสลับองค์กร เชื่อมต่อ LINE เปิดล็อก 2 ชั้น ไปจนถึงการอ่านเอกสารและใช้งานฟีเจอร์หลัก (ใช้เวลาประมาณ 1 นาที)',
+      tip: 'คุณสามารถกดข้ามหรือเปิดดูซ้ำได้ทุกเมื่อ พร้อมดาวน์โหลดหนังสือคู่มือ PDF ฉบับเต็มได้ใน "ศูนย์ช่วยเหลือ"',
+    },
+    {
+      title: '1. สลับองค์กร / สร้างองค์กรใหม่',
+      text: isMob
+        ? 'บนมือถือแตะที่ชื่อองค์กรตรงแถบด้านบนสุด หรือเปิดเมนู "เพิ่มเติม" มุมขวาล่าง เพื่อสลับระหว่างหลายองค์กรหรือสร้างองค์กรใหม่ด้วยอีเมลเดิม'
+        : 'คลิกที่ชื่อองค์กรมุมซ้ายบน เพื่อสลับพื้นที่ทำงานระหว่างหลายบริษัท (ข้อมูลและสิทธิ์แยกขาดกัน 100%) หรือกด "+ สร้างองค์กรใหม่" ได้ทันที',
+      target: isMob ? '#mobileOrgSwitcherBtn' : '#orgSwitcherBtn',
+      action: () => { if (typeof showView === 'function') showView('home'); },
+    },
+    {
+      title: '2. เชื่อมต่อบัญชี LINE ส่วนตัว',
+      text: 'เข้ามาที่ "การตั้งค่า → แท็บ บัญชีที่เชื่อม" เพื่อเชื่อมต่อ 2 ส่วน: (1) "รับแจ้งเตือนทาง LINE" สำหรับรับการ์ดอนุมัติลา/นัดประชุมและส่งสลิปผ่านบอท และ (2) "เข้าสู่ระบบด้วย LINE" สำหรับล็อกอินครั้งถัดไปในคลิกเดียว',
+      tip: 'วิธีเชื่อมบอท: กด "เชื่อมต่อ" ที่รับแจ้งเตือนทาง LINE → ทักบอท @905gsngi พิมพ์ "ผูกบัญชี" → นำรหัส 8 ตัวมากรอก',
+      target: '#btnMyBindLine',
+      action: () => {
+        if (typeof showView === 'function') showView('settings');
+        if (typeof showPane === 'function') showPane('setConnect');
+        else { const tab = document.querySelector('#view-settings [data-pane="setConnect"]'); if (tab) tab.click(); }
+      },
+    },
+    {
+      title: '3. เปิดล็อก 2 ชั้น (2FA) และความปลอดภัย',
+      text: 'ที่แท็บ "ความปลอดภัย" แนะนำให้เปิดการยืนยันตัวตนสองชั้น (2FA) ผ่านแอป Authenticator หรือรหัส OTP ทางอีเมล เพื่อปกป้องข้อมูลองค์กรและบัญชีของคุณ',
+      tip: 'อย่าลืมเก็บรหัสสำรอง (Backup Codes) ไว้เผื่อกรณีเปลี่ยนมือถือ',
+      target: '#view-settings [data-pane="setSecurity"]',
+      action: () => {
+        if (typeof showView === 'function') showView('settings');
+        if (typeof showPane === 'function') showPane('setSecurity');
+        else { const tab = document.querySelector('#view-settings [data-pane="setSecurity"]'); if (tab) tab.click(); }
+      },
+    },
+    {
+      title: '4. อ่านและค้นหาเอกสารในคลังความรู้',
+      text: 'เอกสารระเบียบ นโยบาย คู่มือ และไฟล์งานทั้งหมดของบริษัทอยู่ที่ "คลังความรู้" สามารถเลือกตามหมวดหมู่ ค้นหา เปิดอ่าน หรือดาวน์โหลดได้ทันที',
+      tip: 'ไฟล์ที่อัปโหลดในคลังความรู้จะถูกเชื่อมกับ AI ขององค์กรอัตโนมัติ',
+      target: isMob ? '#mobileMoreBtn' : '#nav-kb',
+      action: () => { if (typeof showView === 'function') showView('kb'); },
+    },
+    {
+      title: '5. แชทกับ AI ประจำองค์กร',
+      text: 'พิมพ์ถามเรื่องงาน นโยบายบริษัท หรือให้ AI ช่วยสรุปเอกสารเป็นภาษาไทยได้เลย AI จะอ้างอิงข้อมูลจากคลังความรู้ขององค์กรปัจจุบันเท่านั้น',
+      target: isMob ? '#mobileBottomNav [data-view="chat"]' : '#nav-chat',
+      action: () => { if (typeof showView === 'function') showView('chat'); },
+    },
+    {
+      title: '6. ข้อความทีม ปฏิทิน และฟีดทีม',
+      text: 'คุยงานกลุ่ม/ส่วนตัว ส่งไฟล์ และโทรเสียง-วิดีโอคอลใน "ข้อความทีม", ดูตารางนัดหมายและวันหยุดใน "ปฏิทิน", และติดตามประกาศหรือโพลโหวตใน "ฟีดทีม"',
+      target: isMob ? '#mobileBottomNav [data-view="messages"]' : '#nav-messages',
+      action: () => { if (typeof showView === 'function') showView('messages'); },
+    },
+    {
+      title: '7. ลงเวลาเข้างาน ลางาน และกระดานงาน',
+      text: 'เช็กอิน GPS ที่ "ลงเวลาเข้างาน", ยื่นใบลาแนบไฟล์ที่ "ลางาน", และติดตามงานแบบลากวางใน "กระดานงาน (Kanban)" พร้อมบันทึกประชุมและไวท์บอร์ดในหมวดงานและทีม',
+      target: isMob ? '#mobileMoreBtn' : '#nav-leave',
+      action: () => { if (typeof showView === 'function') showView('leave'); },
+    },
+    {
+      title: '8. วิกิ Google Drive ช่วยตอบลูกค้า และวิเคราะห์ข้อมูล',
+      text: 'ในหมวด "ความรู้และ AI" ยังมีวิกิองค์กร, Google Drive ของบริษัท, ตัวช่วยร่างคำตอบลูกค้าด้วย AI (เลือกโทนภาษาได้ 4 แบบ) และเครื่องมือวิเคราะห์ไฟล์ Excel/CSV เป็นกราฟ',
+      target: isMob ? '#mobileMoreBtn' : '#nav-reply-assistant',
+      action: () => { if (typeof showView === 'function') showView('reply-assistant'); },
+    },
+    {
+      title: '9. รายจ่าย เอกสารการเงิน และลูกค้า (CRM)',
+      text: 'ส่งรูปสลิปให้บอท LINE เพื่อลงบัญชีอัตโนมัติและดูสรุปที่ "รายจ่ายองค์กร", ออกใบเสนอราคา/ใบแจ้งหนี้/ใบแทนใบเสร็จ/ภ.ง.ด. และจัดการฐานลูกค้าใน "ลูกค้า (CRM)"',
+      target: isMob ? '#mobileMoreBtn' : '#nav-quotation',
+      action: () => { if (typeof showView === 'function') showView('quotation'); },
+    },
+  ];
+  if (canAdmin) {
+    steps.push({
+      title: '10. สำหรับผู้ดูแลองค์กรและ HR',
+      text: 'ในหมวด "ผู้ดูแล" สามารถเชิญสมาชิก กำหนดสิทธิ์ 8 รายการรายบุคคลใน "จัดการองค์กร", เชื่อมกลุ่ม LINE & ส่งประกาศใน "LINE", และออก "หนังสือรับรองเงินเดือน" ฟอนต์ TH Sarabun New',
+      target: isMob ? '#mobileMoreBtn' : '#nav-group-admin',
+      action: () => { if (typeof showView === 'function') showView('org'); },
+    });
+  }
+  steps.push({
+    title: 'พร้อมเริ่มใช้งานแล้ว!',
+    text: 'หากลืมขั้นตอนไหน เปิด "ศูนย์ช่วยเหลือ" เพื่อดูเช็กลิสต์ตั้งค่า อ่านวิธีทำทีละขั้น หรือดาวน์โหลดหนังสือคู่มือ PDF (พร้อมภาพประกอบทั้ง PC และมือถือ) ได้ตลอดเวลาครับ',
+    action: () => { if (typeof showView === 'function') showView('home'); },
+  });
+  return steps;
+}
+
+let _tourSteps = [];
 let _tour = -1;
 
-function startTour() { closeHelp(); _tour = 0; showTourStep(); }
+function _tourDoneKey() {
+  const u = (window.state && (state.username || state.user)) || 'user';
+  return `orgchat_tour_done_v2_${u}`;
+}
+
+function startTour() {
+  closeHelp();
+  _tourSteps = _buildTourSteps();
+  _tour = 0;
+  showTourStep();
+}
+
 function endTour() {
   _tour = -1;
-  $('tourSpot').hidden = $('tourCard').hidden = true;
+  const spot = $('tourSpot'), card = $('tourCard');
+  if (spot) spot.hidden = true;
+  if (card) card.hidden = true;
   localStorage.setItem('orgchat_tour_done', '1');
+  localStorage.setItem(_tourDoneKey(), '1');
 }
+
 function tourGo(d) {
   _tour += d;
-  if (_tour >= TOUR.length) endTour(); else showTourStep();
+  if (_tour < 0) _tour = 0;
+  if (_tour >= _tourSteps.length) endTour(); else showTourStep();
 }
+
 function showTourStep() {
-  const [title, text, target] = TOUR[_tour], spot = $('tourSpot'), card = $('tourCard'), last = _tour === TOUR.length - 1;
-  $('tTitle').textContent = title;
-  $('tBody').textContent = text;
-  $('tStep').textContent = `${_tour + 1} จาก ${TOUR.length}`;
+  const step = _tourSteps[_tour];
+  if (!step) return;
+  const spot = $('tourSpot'), card = $('tourCard'), last = _tour === _tourSteps.length - 1;
+  if (!spot || !card) return;
+
+  const mm = document.getElementById('mobileMenuModal');
+  if (mm) mm.classList.add('hidden');
+
+  if (typeof step.action === 'function') {
+    try { step.action(); } catch (_) {}
+  }
+  const activeView = document.querySelector('.view:not(.hidden)');
+  if (activeView) activeView.scrollTop = 0;
+
+  $('tTitle').textContent = step.title;
+  const pct = Math.round(((_tour + 1) / _tourSteps.length) * 100);
+  $('tBody').innerHTML =
+    `<div class="tour-progress"><span style="width:${pct}%"></span></div>` +
+    `<div>${escHtml(step.text)}</div>` +
+    (step.tip ? `<div class="tour-tip"><b>คำแนะนำ:</b> ${escHtml(step.tip)}</div>` : '');
+  $('tStep').textContent = `ขั้นตอนที่ ${_tour + 1} จาก ${_tourSteps.length}`;
   $('tPrev').hidden = !_tour;
   $('tNext').textContent = last ? 'เริ่มใช้งาน' : 'ถัดไป';
-  card.querySelector('[onclick="endTour()"]').hidden = last;
+  const skipBtn = card.querySelector('.tour-skip');
+  if (skipBtn) skipBtn.hidden = last;
   spot.hidden = card.hidden = false;
-  $('tNext').focus();
 
-  const el = target && document.querySelector(target), group = el && el.closest('details');
-  if (group) group.open = true;
-  if (el) el.scrollIntoView({ block: 'nearest' });
-  const r = el && el.getBoundingClientRect();
-  const seen = r && r.width && r.left >= 0; // บนมือถือเมนูซ่อนอยู่นอกจอ จึงแสดงการ์ดกลางจอแทน
-  const box = seen ? [r.left - 4, r.top - 4, r.width + 8, r.height + 8] : [innerWidth / 2, innerHeight / 2, 0, 0];
-  ['left', 'top', 'width', 'height'].forEach((k, i) => { spot.style[k] = `${box[i]}px`; });
-  const x = seen ? r.right + 20 : (innerWidth - card.offsetWidth) / 2, y = (seen ? r.top + r.height / 2 : innerHeight / 2) - card.offsetHeight / 2;
-  card.style.left = `${x}px`;
-  card.style.top = `${Math.max(16, Math.min(y, innerHeight - card.offsetHeight - 16))}px`;
+  setTimeout(() => {
+    if (_tour < 0) return;
+    const el = step.target && document.querySelector(step.target);
+    const group = el && el.closest('details');
+    if (group) group.open = true;
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const r = el && el.getBoundingClientRect();
+    const seen = r && r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth;
+    const box = seen ? [r.left - 4, r.top - 4, r.width + 8, r.height + 8] : [innerWidth / 2, innerHeight / 2, 0, 0];
+    ['left', 'top', 'width', 'height'].forEach((k, i) => { spot.style[k] = `${box[i]}px`; });
+
+    if (innerWidth <= 640) {
+      // ถ้าปุ่มเป้าหมายอยู่ครึ่งล่างของจอ (เช่น แถบเมนูล่าง) ให้ย้ายการ์ดไปด้านบน จะได้ไม่บังจุดที่ชี้
+      const targetAtBottom = seen && r.top > innerHeight * 0.55;
+      card.classList.toggle('tour-dock-top', !!targetAtBottom);
+    } else {
+      card.classList.remove('tour-dock-top');
+      let x = seen ? r.right + 18 : (innerWidth - card.offsetWidth) / 2;
+      if (x + card.offsetWidth > innerWidth - 16) x = Math.max(16, (seen ? r.left - card.offsetWidth - 18 : (innerWidth - card.offsetWidth) / 2));
+      const y = (seen ? r.top + r.height / 2 : innerHeight / 2) - card.offsetHeight / 2;
+      card.style.left = `${Math.max(16, Math.min(x, innerWidth - card.offsetWidth - 16))}px`;
+      card.style.top = `${Math.max(16, Math.min(y, innerHeight - card.offsetHeight - 16))}px`;
+    }
+  }, 160);
 }
 addEventListener('keydown', e => { if (e.key === 'Escape' && _tour >= 0) endTour(); });
 addEventListener('resize', () => { if (_tour >= 0) showTourStep(); });
 
-// ── HELP CENTER ───────────────────────────────────────────────────
-const _go = (view, label) => `<button type="button" onclick="closeHelp();showView('${view}')" class="help-go">${label}</button>`;
+// เปิดทัวร์/เช็กลิสต์ต้อนรับอัตโนมัติสำหรับผู้ใช้ที่เข้าใช้งานครั้งแรก
+function maybeAutoStartOnboarding() {
+  if (!window._userAuthed || !window.state || !state.username || !state.hasOrg) return;
+  const login = document.getElementById('loginOverlay');
+  if (login && !login.classList.contains('hidden')) return;
+  if (localStorage.getItem(_tourDoneKey()) || localStorage.getItem('orgchat_tour_done')) return;
+  if (_tour >= 0 || _helpOpen()) return;
+  setTimeout(() => {
+    if (!localStorage.getItem(_tourDoneKey()) && _tour < 0) {
+      startTour();
+    }
+  }, 1200);
+}
+window.maybeAutoStartOnboarding = maybeAutoStartOnboarding;
+
+// ── HELP CENTER (ละเอียด ครบทุกฟีเจอร์ + เช็กลิสต์ตั้งค่าสด) ─────────
+const _go = (view, label, pane) =>
+  `<button type="button" onclick="closeHelp();showView('${view}');${pane ? `setTimeout(()=>{const t=document.querySelector('#view-${view} [data-pane=\\'${pane}\\']');if(t)t.click();},120);` : ''}" class="help-go">${label}</button>`;
+
 const HCATS = [
-  { id: 'ai', lbl: 'แชทกับ AI', ico: IC.bot, items: [
-    { q: 'ถาม AI อย่างไร', a: `พิมพ์คำถามเป็นภาษาปกติได้เลย เช่น "ลาพักร้อนได้กี่วัน" AI จะค้นคำตอบจากเอกสารขององค์กร${_go('chat', 'เปิดแชทกับ AI')}` },
-    { q: 'AI เอาคำตอบมาจากไหน', a: 'เรื่องในบริษัทตอบจากเอกสารในคลังความรู้ เรื่องทั่วไปตอบจากความรู้ของ AI เอง ซึ่งอาจผิดได้ เรื่องสำคัญควรตรวจอีกครั้ง' },
-    { q: 'ให้ AI สรุปเอกสารได้ไหม', a: `ได้ เปิดคลังความรู้แล้วเลือกแท็บ <strong>สรุปด้วย AI</strong>${_go('kb', 'เปิดคลังความรู้')}` },
-    { q: 'ถาม AI ได้กี่ครั้ง', a: `ขึ้นกับแพ็กเกจขององค์กร ดูจำนวนที่ใช้ไปแล้วได้ในหน้าแพ็กเกจ${_go('plan', 'เปิดหน้าแพ็กเกจ')}` },
+  { id: 'start', lbl: 'เริ่มต้นใช้งาน', ico: IC.check, items: [
+    { q: 'เพิ่งเข้ามาครั้งแรก ควรตั้งค่าอะไรก่อนบ้าง?', a: `<ol><li><strong>เชื่อมบอท LINE:</strong> เพื่อรับแจ้งเตือนอนุมัติลา นัดประชุม และส่งสลิปผ่าน LINE</li><li><strong>เปิดล็อก 2 ชั้น (2FA):</strong> ป้องกันการแอบอ้างเข้าใช้งานบัญชี</li><li><strong>ตรวจโปรไฟล์และองค์กร:</strong> กดที่ชื่อองค์กรมุมซ้ายบน (หรือแถบหัวบนมือถือ) เพื่อสลับองค์กร</li><li><strong>ทดลองอ่านเอกสาร &amp; ถาม AI:</strong> เปิดคลังความรู้และแชทกับ AI</li></ol>${_go('settings', 'ไปหน้าตั้งค่าบัญชี', 'setConnect')}` },
+    { q: 'อยากอ่านหรือดาวน์โหลดคู่มือการใช้งานฉบับเต็ม (PDF)', a: 'กดปุ่ม <strong>เปิดอ่านคู่มือ (PDF)</strong> ด้านบนของหน้าต่างนี้ได้เลย (สามารถกดบันทึกหรือสั่งพิมพ์จากหน้า PDF ได้ทันที) มีภาพประกอบครบทั้งเวอร์ชันคอมพิวเตอร์และมือถือ เหมาะสำหรับอ่านเองหรือส่งให้พนักงานใหม่ในบริษัท' },
+    { q: 'อยู่หลายองค์กรด้วยอีเมลเดียว สลับองค์กรตรงไหน?', a: '<strong>บนคอมพิวเตอร์:</strong> กดที่ชื่อองค์กรมุมซ้ายบนของแถบเมนู<br><strong>บนมือถือ:</strong> กดชื่อองค์กรตรงแถบด้านบนสุด หรือเปิดเมนู <strong>เพิ่มเติม</strong> มุมขวาล่าง แล้วกดปุ่ม <strong>สลับองค์กร / + สร้าง</strong> ด้านบนสุดของเมนู ข้อมูลและสิทธิ์ของแต่ละองค์กรแยกขาดจากกัน 100%' },
   ] },
-  { id: 'kb', lbl: 'คลังความรู้', ico: IC.book, items: [
-    { q: 'เพิ่มเอกสารอย่างไร', a: `เปิดคลังความรู้แล้วกด <strong>เพิ่มไฟล์</strong> AI ใช้เวลาอ่านสักครู่ จากนั้นถามเรื่องในไฟล์ได้เลย${_go('kb', 'เปิดคลังความรู้')}` },
-    { q: 'ใช้ไฟล์แบบไหนได้บ้าง', a: 'PDF, Word, Excel, PowerPoint, CSV, ข้อความ และรูปภาพ ขนาดไม่เกิน 50 MB' },
-    { q: 'เอกสารเก่าเปลี่ยนเป็นฉบับใหม่อย่างไร', a: 'กดปุ่มจุดสามจุดท้ายไฟล์เก่าเพื่อลบ แล้วเพิ่มไฟล์ใหม่ ถ้าเก็บไว้ทั้งสองฉบับ AI อาจตอบจากฉบับเก่า' },
+  { id: 'line', lbl: 'เชื่อมต่อ LINE', ico: IC.msg, items: [
+    { q: 'วิธีเชื่อมต่อ LINE ส่วนตัวเพื่อรับแจ้งเตือนและส่งสลิป (ทีละขั้น)', a: `<ol><li>ไปที่ <strong>การตั้งค่า → แท็บ บัญชีที่เชื่อม</strong></li><li>กดปุ่ม <strong>เชื่อมต่อ</strong> ที่แถว <strong>รับแจ้งเตือนทาง LINE</strong></li><li>เพิ่มเพื่อนบอท <strong>@905gsngi</strong> แล้วพิมพ์คำว่า <strong>ผูกบัญชี</strong> หรือ <strong>/link</strong> ในแชทบอท</li><li>นำรหัส 8 ตัวที่บอทตอบกลับมากรอกลงบนหน้าเว็บ (รหัสใช้ได้ 10 นาที)</li></ol>${_go('settings', 'ไปหน้าเชื่อมต่อ LINE', 'setConnect')}` },
+    { q: 'วิธีเชื่อมต่อ "เข้าสู่ระบบด้วย LINE" (LINE Login)', a: `ไปที่ <strong>การตั้งค่า → แท็บ บัญชีที่เชื่อม</strong> แล้วกด <strong>เชื่อมต่อ</strong> ที่แถว <strong>เข้าสู่ระบบด้วย LINE</strong> หลังจากผูกแล้ว ครั้งต่อไปสามารถกดปุ่ม LINE ที่หน้าเข้าสู่ระบบเพื่อล็อกอินได้ทันที${_go('settings', 'ไปหน้าบัญชีที่เชื่อม', 'setConnect')}` },
+    { q: 'คำสั่งลัดที่พิมพ์สั่งบอท LINE ได้มีอะไรบ้าง?', a: '• <strong>ส่งรูปสลิป/ใบเสร็จ:</strong> AI อ่านยอดและจัดเก็บลงโฟลเดอร์ Google Drive + Sheets อัตโนมัติ<br>• <strong>สรุปยอดวันนี้ / รายจ่ายวันนี้:</strong> ดูสรุปรายจ่ายประจำวัน<br>• <strong>สรุปรายจ่ายเดือนนี้:</strong> ดูสรุปรายจ่ายประจำเดือน<br>• <strong>สลับองค์กร:</strong> สลับบริษัทที่ต้องการส่งสลิปหรือถาม AI (เฉพาะคนที่มี ≥ 2 องค์กร)<br>• <strong>ผูกบัญชี / /link:</strong> ขอรหัส 8 ตัวเชื่อมต่อบัญชี' },
+    { q: 'ใช้บอทในกลุ่ม LINE ของบริษัทอย่างไร', a: 'ให้ผู้ดูแลเปิดหมวด <strong>ผู้ดูแล → LINE</strong> แล้วกดเพิ่มกลุ่มและทำตามขั้นตอนในหน้าจอ จากนั้นทุกคนในกลุ่มจะส่งสลิปและรับประกาศร่วมกันได้' },
   ] },
-  { id: 'cal', lbl: 'ปฏิทินและการลา', ico: IC.cal, items: [
-    { q: 'ขอลาอย่างไร', a: `เปิดหน้าลางาน เลือกประเภทและวันที่ แล้วกด <strong>ส่งคำขอลา</strong> หัวหน้าจะได้รับแจ้งทันที${_go('leave', 'เปิดหน้าลางาน')}` },
-    { q: 'อนุมัติการลาที่ไหน', a: 'ผู้ดูแลเปิด <strong>จัดการองค์กร</strong> แล้วเลือก <strong>การลา</strong> ผลจะแจ้งกลับไปที่ผู้ขอ' },
-    { q: 'เพิ่มนัดหมายอย่างไร', a: `กดวันที่ในปฏิทิน หรือกด <strong>เพิ่มกิจกรรม</strong>${_go('calendar', 'เปิดปฏิทิน')}` },
+  { id: 'sec', lbl: 'ความปลอดภัย 2FA', ico: IC.cog, items: [
+    { q: 'วิธีเปิดการยืนยันตัวตน 2 ชั้น (2FA) ทีละขั้น', a: `<ol><li>ไปที่ <strong>การตั้งค่า → แท็บ ความปลอดภัย</strong></li><li>ในหัวข้อ <strong>การยืนยันตัวตนสองชั้น (2FA)</strong> เลือกวิธีที่ต้องการ: <strong>แอป Authenticator</strong> (สแกน QR ด้วย Google/Microsoft Authenticator) หรือ <strong>รหัส OTP ทางอีเมล</strong></li><li>กรอกรหัส 6 หลักเพื่อยืนยันการเปิดใช้งาน</li><li>บันทึกรหัสสำรอง (Backup Codes) เก็บไว้ในที่ปลอดภัย</li></ol>${_go('settings', 'ไปเปิดล็อก 2 ชั้น (2FA)', 'setSecurity')}` },
+    { q: 'เปลี่ยนรหัสผ่าน หรือลืมรหัสผ่านทำอย่างไร?', a: `<strong>เปลี่ยนรหัสผ่าน:</strong> ไปที่ <strong>การตั้งค่า → ความปลอดภัย</strong><br><strong>ลืมรหัสผ่าน:</strong> กด <strong>ลืมรหัสผ่าน?</strong> ที่หน้าเข้าสู่ระบบ ระบบจะส่งรหัส 6 หลักไปยังอีเมลหรือ LINE ที่เชื่อมต่อไว้${_go('settings', 'ไปหน้าความปลอดภัย', 'setSecurity')}` },
+  ] },
+  { id: 'kb', lbl: 'เอกสารและ AI', ico: IC.book, items: [
+    { q: 'อ่านและค้นหาเอกสารของบริษัทได้ที่ไหน?', a: `เปิดเมนู <strong>ความรู้และ AI → คลังความรู้</strong> (บนมือถือ: เมนู <strong>เพิ่มเติม → คลังความรู้</strong>) เลือกหมวดหมู่หรือพิมพ์คำค้นหาเพื่อเปิดอ่านและดาวน์โหลดไฟล์ได้ทันที${_go('kb', 'เปิดคลังความรู้')}` },
+    { q: 'อัปโหลดเอกสารให้ AI เรียนรู้อย่างไร?', a: `ผู้ที่มีสิทธิ์แก้ไขกดปุ่ม <strong>เพิ่มไฟล์</strong> ในหน้าคลังความรู้ รองรับ PDF, Word, Excel, PowerPoint, CSV, ข้อความ และรูปภาพ (สูงสุด 50 MB) จากนั้น AI จะนำเนื้อหามาตอบคำถามได้ทันที${_go('kb', 'เปิดคลังความรู้')}` },
+    { q: 'ถาม AI, ใช้ช่วยตอบลูกค้า และวิเคราะห์ข้อมูล Excel/CSV อย่างไร?', a: `• <strong>แชทกับ AI:</strong> ถามเรื่องงาน/นโยบายจากคลังความรู้ขององค์กรปัจจุบัน<br>• <strong>ช่วยตอบแชทลูกค้า:</strong> วางคำถามลูกค้าแล้วให้ AI ร่างคำตอบเลือกโทนได้ 4 แบบ (เป็นกันเอง/ทางการ/ขาย/กระชับ)<br>• <strong>วิเคราะห์ข้อมูล:</strong> อัปโหลด CSV/Excel ให้ AI สร้างกราฟและสรุปอัตโนมัติ<br>• <strong>วิกิองค์กร &amp; Google Drive:</strong> เขียนคู่มือภายในร่วมกันและเปิดดูไฟล์ Drive ขององค์กร${_go('reply-assistant', 'เปิดช่วยตอบแชทลูกค้า')}` },
+  ] },
+  { id: 'work', lbl: 'งานประจำวัน', ico: IC.cal, items: [
+    { q: 'แชททีม โทรเสียง/วิดีโอคอล และฟีดทีมใช้งานอย่างไร?', a: `• <strong>ข้อความทีม:</strong> แชทกลุ่ม/ส่วนตัว ส่งไฟล์ ปักหมุด และกดไอคอนโทร/วิดีโอคอลมุมขวาบนห้องแชท<br>• <strong>ฟีดทีม:</strong> โพสต์ประกาศ สร้างโพลโหวต และส่งการ์ดประกาศเข้ากลุ่ม LINE อัตโนมัติ<br>• <strong>ปฏิทิน:</strong> ดูนัดหมาย วันหยุดไทย และวันลาทีม${_go('messages', 'เปิดข้อความทีม')}` },
+    { q: 'ลงเวลาเข้างาน (GPS) และขอลางานอย่างไร?', a: `<strong>ลงเวลา:</strong> เปิดหน้า <strong>ลงเวลาเข้างาน</strong> และอนุญาตพิกัด GPS เพื่อเช็กอิน/เช็กเอาต์<br><strong>ขอลางาน:</strong> เปิด <strong>งานและทีม → ลางาน</strong> เลือกประเภท วันลา แนบใบรับรองแพทย์ แล้วกดส่งคำขอ${_go('leave', 'เปิดหน้าลางาน')}` },
+    { q: 'ใช้งานกระดานงาน (Kanban), บันทึกประชุม และไวท์บอร์ดอย่างไร?', a: `• <strong>กระดานงาน:</strong> สร้างการ์ด มอบหมายงาน ตั้งวันครบกำหนด และลากเปลี่ยนสถานะ<br>• <strong>บันทึกประชุม:</strong> จดบันทึกและให้ AI สรุป Action Items<br>• <strong>ไวท์บอร์ด:</strong> กระดานวาดและระดมสมองร่วมกันแบบเรียลไทม์${_go('kanban', 'เปิดกระดานงาน')}` },
   ] },
   { id: 'fin', lbl: 'รายจ่ายและเอกสาร', ico: IC.money, items: [
-    { q: 'บันทึกรายจ่ายอย่างไร', a: `ส่งรูปใบเสร็จหรือสลิปให้ AI ในแชท AI จะอ่านยอด วันที่ และชื่อร้านให้${_go('chat', 'ส่งรูปใบเสร็จ')}` },
-    { q: 'ดูภาษีหัก ณ ที่จ่ายที่ไหน', a: `หน้ารายจ่ายองค์กร แท็บ <strong>ภ.ง.ด. รายเดือน</strong> ส่วนหนังสือรับรองดาวน์โหลดได้ที่หน้าหัก ณ ที่จ่าย${_go('dashboard', 'เปิดรายจ่ายองค์กร')}` },
-    { q: 'ส่งข้อมูลให้สำนักงานบัญชีอย่างไร', a: 'เปิดหน้ารายจ่ายองค์กร แล้วกด <strong>ดาวน์โหลด Excel</strong>' },
-    { q: 'ใบเสร็จหายทำอย่างไร', a: `ออกใบแทนใบเสร็จได้ กรอกข้อมูลแล้วดาวน์โหลดเป็น PDF${_go('receipt-replacement', 'เปิดใบแทนใบเสร็จ')}` },
+    { q: 'บันทึกรายจ่ายและส่งสลิปอัตโนมัติทำอย่างไร?', a: `ส่งรูปสลิปหรือใบเสร็จในแชทบอท LINE ได้เลย ระบบ AI OCR จะอ่านยอดเงิน วันที่ และจัดเก็บเข้าโฟลเดอร์ Google Drive + Sheets อัตโนมัติ พร้อม Export Excel ส่งบัญชีได้ที่หน้า <strong>รายจ่ายองค์กร</strong>${_go('dashboard', 'เปิดรายจ่ายองค์กร')}` },
+    { q: 'ออกใบเสนอราคา / หัก ณ ที่จ่าย / ใบแทนใบเสร็จ และจัดการลูกค้า CRM ที่ไหน?', a: `เปิดหมวด <strong>เงินและลูกค้า</strong>:<br>• <strong>ใบเสนอราคา:</strong> ออกใบเสนอราคา/ใบแจ้งหนี้/ใบเสร็จ A4 พร้อมโลโก้และเก็บลง Drive<br>• <strong>หัก ณ ที่จ่าย (ภ.ง.ด.):</strong> ดูสรุปรายเดือนและดาวน์โหลด PDF<br>• <strong>ใบแทนใบเสร็จ:</strong> สแกนรูปใบเสร็จเดิมด้วย AI แล้วออกใบแทน PDF<br>• <strong>ลูกค้า (CRM):</strong> เก็บข้อมูลลูกค้าและติดตามดีลการขาย${_go('quotation', 'เปิดใบเสนอราคา')}` },
   ] },
-  { id: 'line', lbl: 'LINE', ico: IC.msg, items: [
-    { q: 'รับแจ้งเตือนทาง LINE อย่างไร', a: `เปิด <strong>การตั้งค่า</strong> แท็บ <strong>บัญชีที่เชื่อม</strong> แล้วกดเชื่อมต่อที่ "รับแจ้งเตือนทาง LINE"${_go('settings', 'เปิดการตั้งค่า')}` },
-    { q: 'ใช้บอทในกลุ่ม LINE อย่างไร', a: 'ผู้ดูแลเปิดเมนู <strong>LINE</strong> แล้วกด <strong>เพิ่มกลุ่ม</strong> จะมีขั้นตอนบอกให้' },
-    { q: 'สั่งอะไรบอทได้บ้าง', a: 'ถามเรื่องในเอกสารบริษัท ส่งรูปใบเสร็จเพื่อบันทึกรายจ่าย และขอลา' },
-    { q: 'บอทไม่ตอบ', a: 'ให้ผู้ดูแลเปิดเมนู <strong>LINE</strong> แท็บ <strong>บอทและ AI</strong> แล้วตรวจว่าเชื่อมต่อบอทไว้ถูกต้อง' },
-  ] },
-  { id: 'acc', lbl: 'บัญชีและแพ็กเกจ', ico: IC.cog, items: [
-    { q: 'ลืมรหัสผ่าน', a: 'กด <strong>ลืมรหัสผ่าน</strong> ที่หน้าเข้าสู่ระบบ แล้วกรอกชื่อผู้ใช้หรืออีเมล ระบบจะส่งรหัส 6 หลักไปที่อีเมลหรือ LINE ของคุณ' },
-    { q: 'เปลี่ยนรหัสผ่าน', a: `เปิด <strong>การตั้งค่า</strong> แท็บ <strong>ความปลอดภัย</strong>${_go('settings', 'เปิดการตั้งค่า')}` },
-    { q: 'เชิญคนเข้าองค์กร', a: 'ผู้ดูแลเปิด <strong>จัดการองค์กร</strong> แล้วกด <strong>เชิญสมาชิก</strong> ส่งได้ทั้งอีเมล ลิงก์ และ QR' },
-    { q: 'เปลี่ยนหรือยกเลิกแพ็กเกจ', a: `ทำได้ในหน้าแพ็กเกจ${_go('plan', 'เปิดหน้าแพ็กเกจ')}` },
+  { id: 'admin', lbl: 'ผู้ดูแลและ HR', ico: IC.bot, items: [
+    { q: 'เชิญพนักงานเข้าองค์กรและกำหนดสิทธิ์อย่างไร?', a: `เปิดหมวด <strong>ผู้ดูแล → จัดการองค์กร</strong> กด <strong>เชิญสมาชิก</strong> (อีเมล/ลิงก์/QR) และคลิกชื่อสมาชิกเพื่อกำหนดตำแหน่ง แผนก หัวหน้างาน และเปิด-ปิดสิทธิ์รายบุคคล (เช่น ดูรายจ่าย, อนุมัติการลา, ออกหนังสือรับรองเงินเดือน)${_go('org', 'เปิดจัดการองค์กร')}` },
+    { q: 'ออกหนังสือรับรองเงินเดือนมาตรฐานบริษัทที่ไหน?', a: `เปิดหมวด <strong>ผู้ดูแล → หนังสือรับรองเงินเดือน</strong> (เฉพาะ Admin หรือผู้ที่ได้รับสิทธิ์ <strong>ออกหนังสือรับรองเงินเดือน</strong>) รองรับทั้งภาษาไทย (ฟอนต์ TH Sarabun New) และภาษาอังกฤษ สำหรับยื่นธนาคารและขอวีซ่า${_go('salary-cert', 'เปิดหนังสือรับรองเงินเดือน')}` },
   ] },
 ];
-let _hc='ai';
+let _hc='start';
 
 function _initHelpModal() {
   const m = document.getElementById('helpModal');
@@ -118,8 +267,7 @@ function openHelp(){
   const m=document.getElementById('helpModal');if(!m)return;
   const login=document.getElementById('loginOverlay');
   const guest=!!login&&!login.classList.contains('hidden');
-  // ยังไม่เข้าสู่ระบบ คำถามที่ตรงที่สุดคือเรื่องบัญชีและรหัสผ่าน
-  if(guest)_hc='acc';
+  if(guest)_hc='sec';
   m.classList.toggle('guest',guest);
   m.classList.add('open');
   _hOpener=document.activeElement;
@@ -135,16 +283,59 @@ function closeHelp(){
 
 function _hn(active){
   document.getElementById('helpNav').innerHTML=
-    HCATS.map(c=>'<button type="button" class="hnav-item'+(c.id===active?' active':'')+'" onclick="_hw(\''+c.id+'\')">'+c.ico+c.lbl+'</button>').join('')+
-    '<button type="button" class="hnav-item hnav-tour" onclick="startTour()">'+IC.play+'แนะนำการใช้งาน</button>';
+    HCATS.map(c=>'<button type="button" class="hnav-item'+(c.id===active?' active':'')+'" onclick="_hw(\''+c.id+'\')">'+c.ico+'<span>'+c.lbl+'</span></button>').join('');
 }
 function _hw(id){_hc=id;document.getElementById('helpSearch').value='';_hn(id);_hb(id);}
 const _HMORE='<p class="help-more">ยังหาคำตอบไม่ได้? <a href="mailto:mxmm2547@gmail.com">ติดต่อทีมงาน</a></p>';
+
+async function _renderSetupChecklistInto(container) {
+  if (!container || !window._userAuthed) return;
+  try {
+    const [meRes, tfaRes] = await Promise.all([
+      apiFetch('/api/user/my-settings').catch(() => null),
+      apiFetch('/api/2fa/status').catch(() => null),
+    ]);
+    const hasLineBot = !!(meRes && meRes.line_user_id);
+    const hasLineLogin = !!(meRes && meRes.line_login_id);
+    const hasGoogle = !!(meRes && meRes.google_email);
+    const has2FA = !!(tfaRes && (tfaRes.enabled || tfaRes.totp_enabled));
+    const items = [
+      { done: hasLineBot, title: 'เชื่อมต่อบอท LINE (รับแจ้งเตือนและส่งสลิป)', desc: 'รับการ์ดอนุมัติลา นัดประชุม และส่งสลิปบัญชีอัตโนมัติ', view: 'settings', pane: 'setConnect' },
+      { done: hasLineLogin, title: 'เชื่อมต่อเข้าสู่ระบบด้วย LINE (LINE Login)', desc: 'ล็อกอินเข้าเว็บครั้งต่อไปด้วยปุ่ม LINE ในคลิกเดียว', view: 'settings', pane: 'setConnect' },
+      { done: has2FA, title: 'เปิดการยืนยันตัวตน 2 ชั้น (2FA)', desc: 'เพิ่มความปลอดภัยด้วย Authenticator หรือ OTP ทางอีเมล', view: 'settings', pane: 'setSecurity' },
+      { done: hasGoogle, title: 'เชื่อมต่อบัญชี Google', desc: 'ใช้ล็อกอินเร็วและเชื่อมต่อ Google Drive / Sheets', view: 'settings', pane: 'setConnect' },
+    ];
+    const doneCnt = items.filter(x => x.done).length;
+    const pct = Math.round((doneCnt / items.length) * 100);
+    container.innerHTML = `
+      <div class="help-checklist">
+        <div class="help-cl-head">
+          <b>เช็กลิสต์ตั้งค่าบัญชีของคุณ</b>
+          <small>เสร็จแล้ว ${doneCnt} / ${items.length} รายการ (${pct}%)</small>
+        </div>
+        <div class="help-cl-bar"><span style="width:${pct}%"></span></div>
+        ${items.map(it => `
+          <div class="help-cl-item${it.done ? ' done' : ''}">
+            <span class="help-cl-dot">${it.done ? '✓' : ''}</span>
+            <div class="help-cl-info"><b>${it.title}</b><small>${it.desc}</small></div>
+            ${it.done
+              ? '<span class="help-cl-done-tag">เรียบร้อยแล้ว</span>'
+              : `<button type="button" class="help-cl-go" onclick="closeHelp();showView('${it.view}');setTimeout(()=>{const t=document.querySelector('#view-${it.view} [data-pane=\\'${it.pane}\\']');if(t)t.click();},120);">ตั้งค่าเลย</button>`}
+          </div>
+        `).join('')}
+      </div>`;
+  } catch (_) {}
+}
+
 function _hb(id){
   const c=HCATS.find(x=>x.id===id);if(!c)return;
   const body=document.getElementById('helpBody');
-  body.innerHTML='<h3>'+c.lbl+'</h3>'+c.items.map(it=>_fq(it)).join('')+_HMORE;
+  const clHolder = (id === 'start' && window._userAuthed) ? '<div id="helpChecklistHost"></div>' : '';
+  body.innerHTML='<h3>'+c.lbl+'</h3>'+clHolder+c.items.map(it=>_fq(it)).join('')+_HMORE;
   body.scrollTop=0;
+  if (id === 'start' && window._userAuthed) {
+    _renderSetupChecklistInto(document.getElementById('helpChecklistHost'));
+  }
 }
 function _fq(it,lbl){return '<div class="hfaq"><button type="button" class="hfaq-q" aria-expanded="false" onclick="_ft(this)"><span>'+it.q+(lbl?'<small>'+lbl+'</small>':'')+'</span>'+IC.chev+'</button><div class="hfaq-a" hidden>'+it.a+'</div></div>';}
 function _ft(btn){const a=btn.nextElementSibling;a.hidden=!a.hidden;btn.setAttribute('aria-expanded',String(!a.hidden));}

@@ -121,12 +121,13 @@ body:has(#loginOverlay:not(.hidden)) #helpFab { bottom: 1.5rem; }
   flex-direction: column;
   gap: 2px;
   flex: none;
-  width: 208px;
+  width: 220px;
   padding: 12px;
   overflow-y: auto;
+  overflow-x: hidden;
   border-right: 1px solid var(--line);
 }
-#helpModal .hnav-item { display: flex; align-items: center; gap: 12px; flex: none; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--muted); white-space: nowrap; }
+#helpModal .hnav-item { display: flex; align-items: center; gap: 10px; flex: none; width: 100%; min-height: 40px; padding: 0 12px; border-radius: 8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
 #helpModal .hnav-item:hover { background: var(--fill); color: var(--text); }
 #helpModal .hnav-item.active { background: var(--active); color: var(--link); font-weight: 500; }
 #helpModal .hnav-item svg { flex: none; width: 18px; height: 18px; }
@@ -149,14 +150,201 @@ body:has(#loginOverlay:not(.hidden)) #helpFab { bottom: 1.5rem; }
 /* ยังไม่เข้าสู่ระบบ: ซ่อนปุ่มที่พาไปหน้าในแอปและทัวร์ */
 #helpModal.guest :is(.help-go, .hnav-tour) { display: none; }
 
-/* ── จอแคบ: หมวดเป็นแถบเลื่อนด้านบน ──────────────────────── */
+/* ── แถบคู่มือ PDF + ทัวร์แนะนำระบบ + เช็กลิสต์เริ่มต้น ─────── */
+#helpModal .help-box { max-width: 860px; height: min(620px, calc(100dvh - 32px)); }
+#helpModal .help-head { padding: 16px 16px 14px 24px; gap: 10px; }
+#helpModal .help-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-right: 8px;
+}
+#helpModal .help-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text) !important;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none !important;
+  transition: border-color .15s, background .15s;
+}
+#helpModal .help-act-btn:hover { border-color: var(--field-line); background: var(--active); color: var(--link) !important; }
+#helpModal .help-act-btn.primary { border-color: var(--link); background: var(--link); color: #fff !important; }
+#helpModal .help-act-btn.primary:hover { filter: brightness(1.06); color: #fff !important; }
+#helpModal.guest .help-act-tour { display: none; }
+
+#helpModal .help-checklist {
+  margin: 8px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--fill);
+}
+#helpModal .help-cl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+#helpModal .help-cl-head b { font-size: 15px; }
+#helpModal .help-cl-head small { color: var(--muted); font-size: 13px; }
+#helpModal .help-cl-bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-bottom: 12px; }
+#helpModal .help-cl-bar > span { display: block; height: 100%; background: var(--link); border-radius: 99px; transition: width .25s; }
+#helpModal .help-cl-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+#helpModal .help-cl-item:last-child { margin-bottom: 0; }
+#helpModal .help-cl-dot {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--field-line);
+  color: transparent;
+  font-size: 12px;
+  font-weight: 700;
+}
+#helpModal .help-cl-item.done .help-cl-dot { border-color: #059669; background: #059669; color: #fff; }
+#helpModal .help-cl-info { flex: 1; min-width: 0; }
+#helpModal .help-cl-info b { display: block; font-size: 14px; font-weight: 600; line-height: 1.35; }
+#helpModal .help-cl-info small { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+#helpModal .help-cl-go {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--fill);
+  color: var(--link) !important;
+  font-size: 13px;
+  font-weight: 500;
+}
+#helpModal .help-cl-go:hover { background: var(--active); border-color: var(--link); text-decoration: none !important; }
+#helpModal .help-cl-done-tag { font-size: 12.5px; color: #059669; font-weight: 600; white-space: nowrap; }
+#helpModal .hfaq-a ol { margin: 6px 0 6px 18px; padding: 0; }
+#helpModal .hfaq-a li { margin-bottom: 4px; }
+
+/* ── การ์ดทัวร์แนะนำระบบแบบมืออาชีพ ───────────────────────── */
+#tourCard {
+  width: min(420px, calc(100vw - 32px)) !important;
+  max-width: none;
+  padding: 18px 20px 16px !important;
+  border: 1px solid var(--line, #dfe2e8);
+  border-radius: 14px !important;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .18) !important;
+  z-index: 9500 !important;
+}
+#tourCard .tour-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+#tourCard .tour-top small {
+  font-size: 12.5px !important;
+  font-weight: 600;
+  color: var(--link, #1d5ad8);
+  white-space: nowrap;
+}
+#tourCard .tour-close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: -4px -6px 0 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted, #586071);
+  cursor: pointer;
+}
+#tourCard .tour-close:hover { background: var(--fill, #f2f4f7); color: var(--text, #1b1f27); }
+#tourCard h2 { margin: 0 0 8px !important; font-size: 17px !important; font-weight: 600; line-height: 1.35; }
+#tourCard #tBody { font-size: 14px !important; line-height: 1.6; color: var(--text, #1b1f27); }
+#tourCard .tour-progress { height: 3px; border-radius: 99px; background: var(--line, #dfe2e8); overflow: hidden; margin-bottom: 12px; }
+#tourCard .tour-progress > span { display: block; height: 100%; background: var(--accent, #2563eb); transition: width .2s; }
+#tourCard .tour-tip {
+  margin: 10px 0 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--fill, #f2f4f7);
+  color: var(--muted, #586071);
+  font-size: 13px !important;
+  line-height: 1.5;
+}
+#tourCard footer {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 16px !important;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, #dfe2e8);
+}
+#tourCard .tour-skip {
+  border: 0;
+  background: none;
+  padding: 4px 2px;
+  color: var(--muted, #586071);
+  font-family: inherit;
+  font-size: 13.5px !important;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#tourCard .tour-skip:hover { color: var(--text, #1b1f27); }
+#tourCard .tour-nav-btns { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+#tourCard .tour-nav-btns .ui-btn {
+  min-height: 36px !important;
+  padding: 0 14px !important;
+  font-size: 13.5px !important;
+  white-space: nowrap;
+}
+#tourCard .tour-nav-btns .ui-btn:focus:not(:focus-visible) { outline: none; box-shadow: none; }
 @media (max-width: 640px) {
   #helpModal { padding: 0; }
-  #helpModal .help-box { height: 100%; border: 0; border-radius: 0; }
-  #helpModal .help-head { padding: 12px 8px 12px 16px; }
+  #helpModal .help-box { max-width: 100%; height: 100dvh; border: 0; border-radius: 0; }
+  #helpModal .help-head { padding: 12px 12px 12px 16px; gap: 8px; }
+  #helpModal .help-actions { margin-right: 0; }
+  #helpModal .help-act-btn { flex: 1 1 auto; justify-content: center; font-size: 13px; }
   #helpModal #helpSearch { font-size: 16px !important; }
   #helpModal .help-main { flex-direction: column; }
   #helpModal #helpNav { flex-direction: row; width: 100%; padding: 8px 12px; overflow: auto hidden; scrollbar-width: none; border-right: 0; border-bottom: 1px solid var(--line); }
-  #helpModal .hnav-tour { margin: 0; }
-  #helpModal #helpBody { padding: 16px; }
+  #helpModal .hnav-item { width: auto; flex: none; }
+  #helpModal #helpBody { padding: 14px 16px 24px; }
+  #tourSpot {
+    box-shadow: 0 0 0 9999px rgba(10, 12, 16, .22), 0 0 0 2px #2563eb !important;
+  }
+  #tourCard {
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+    top: auto !important;
+    bottom: calc(10px + env(safe-area-inset-bottom)) !important;
+    padding: 12px 14px 12px !important;
+    max-height: 36dvh;
+    overflow-y: auto;
+  }
+  #tourCard.tour-dock-top {
+    top: 62px !important;
+    bottom: auto !important;
+  }
+  #tourCard .tour-top { margin-bottom: 4px; }
+  #tourCard h2 { font-size: 15px !important; margin-bottom: 6px !important; }
+  #tourCard #tBody { font-size: 13px !important; line-height: 1.5; }
+  #tourCard .tour-progress { margin-bottom: 8px; }
+  #tourCard .tour-tip { margin-top: 6px; padding: 6px 9px; font-size: 12px !important; }
+  #tourCard footer { margin-top: 10px !important; padding-top: 8px; }
+  #tourCard .tour-nav-btns .ui-btn { min-height: 32px !important; padding: 0 12px !important; font-size: 13px !important; }
 }

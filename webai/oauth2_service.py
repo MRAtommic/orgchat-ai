@@ -29,6 +29,20 @@ OAUTH2_SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets'
 ]
 
+# Standard accounting/document subfolders auto-provisioned under each org/user root Drive folder
+DEFAULT_DRIVE_SUBFOLDERS = [
+    "สลิปโอนเงิน",
+    "ใบเสร็จ_ใบกำกับ",
+    "Petty Cash",
+    "ใบหัก ณ ที่จ่าย",
+    "สเตตเมนต์",
+    "ใบเสนอราคา",
+    "ใบสำคัญจ่าย",
+    "บัตรประชาชน",
+    "เงินยืมกรรมการ",
+    "เอกสารอื่นๆ",
+]
+
 
 class GoogleOAuth2Service:
     """Manages per-user Google OAuth2 authorization flows."""
@@ -285,6 +299,7 @@ class GoogleOAuth2Service:
                 logger.info(f"📁 Created Drive folder for {username}: {folder_id}")
                 
             database.set_user_drive_folder_id(username, folder_id)
+            self._init_default_drive_folders(drive_service, folder_id)
 
             # 2. Search for existing Spreadsheet with the same name in user's Drive
             sheet_title = f'OrgChat AI — บัญชีของ {google_email}'
@@ -632,6 +647,7 @@ class GoogleOAuth2Service:
                 logger.info(f"📁 Created org Drive folder for org {org_id}: {folder_id}")
                 
             database.set_org_drive_folder_id(org_id, folder_id)
+            self._init_default_drive_folders(drive_service, folder_id)
 
             # Create Spreadsheet
             sheet_title = f'OrgChat AI — บัญชี {org_name}'
@@ -669,6 +685,88 @@ class GoogleOAuth2Service:
         except Exception as e:
             logger.error(f"❌ Failed to setup org workspace for org {org_id}: {e}")
             return False
+
+    def _init_default_drive_folders(self, drive_service, parent_folder_id: str) -> dict[str, str]:
+        """Ensure standard category subfolders exist under parent_folder_id without duplicates."""
+        if not drive_service or not parent_folder_id:
+            return {}
+        existing_map: dict[str, str] = {}
+        try:
+            q = (
+                f"'{parent_folder_id}' in parents "
+                "and mimeType = 'application/vnd.google-apps.folder' "
+                "and trashed = false"
+            )
+            res = drive_service.files().list(
+                q=q, fields="files(id, name)", pageSize=100, supportsAllDrives=True
+            ).execute()
+            for item in res.get("files", []):
+                name = (item.get("name") or "").strip()
+                if name:
+                    existing_map[name.lower()] = item["id"]
+        except Exception as e:
+            logger.warning(f"⚠️ Failed listing existing Drive subfolders under {parent_folder_id}: {e}")
+
+        # Alias awareness: do not create duplicate if org already has equivalent Thai/English folder
+        alias_groups = [
+            {"ใบเสร็จ_ใบกำกับ", "ใบเสร็จ/ใบกำกับภาษี", "ใบเสร็จรับเงิน - ใบกำกับภาษี"},
+            {"สเตตเมนต์", "statement"},
+            {"เอกสารอื่นๆ", "อื่นๆ", "ทั่วไป"},
+        ]
+
+        def _has_existing(target_name: str) -> str | None:
+            t_low = target_name.lower()
+            if t_low in existing_map:
+                return existing_map[t_low]
+            for grp in alias_groups:
+                if t_low in {g.lower() for g in grp}:
+                    for g in grp:
+                        if g.lower() in existing_map:
+                            return existing_map[g.lower()]
+            return None
+
+        result: dict[str, str] = {}
+        created_count = 0
+        for fname in DEFAULT_DRIVE_SUBFOLDERS:
+            found_id = _has_existing(fname)
+            if found_id:
+                result[fname] = found_id
+                continue
+            try:
+                body = {
+                    "name": fname,
+                    "mimeType": "application/vnd.google-apps.folder",
+                    "parents": [parent_folder_id],
+                }
+                created = drive_service.files().create(
+                    body=body, fields="id", supportsAllDrives=True
+                ).execute()
+                fid = created.get("id")
+                if fid:
+                    result[fname] = fid
+                    existing_map[fname.lower()] = fid
+                    created_count += 1
+            except Exception as ce:
+                logger.warning(f"⚠️ Failed creating default Drive subfolder '{fname}': {ce}")
+
+        if created_count:
+            logger.info(f"📁 Auto-created {created_count} default Drive subfolder(s) under {parent_folder_id}")
+        return result
+
+    def ensure_org_default_folders(self, org_id: int) -> dict[str, str]:
+        """Provision missing default subfolders for an already-connected organization."""
+        token_data = database.get_org_google_token(org_id)
+        if not token_data or not token_data.get("drive_folder_id"):
+            return {}
+        creds = self.build_org_credentials(org_id)
+        if not creds:
+            return {}
+        try:
+            drive_service = build('drive', 'v3', credentials=creds, cache_discovery=False)
+            return self._init_default_drive_folders(drive_service, token_data["drive_folder_id"])
+        except Exception as e:
+            logger.error(f"❌ ensure_org_default_folders failed for org {org_id}: {e}")
+            return {}
 
     def is_org_connected(self, org_id: int) -> bool:
         """Check if an org has a shared Google account connected."""

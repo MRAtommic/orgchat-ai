@@ -17,7 +17,7 @@ var escapeHtml = window.escapeHtml;
 
 async function fetchCsrfToken() {
   try {
-    const res = await fetch('/api/csrf-token');
+    const res = await originalFetch('/api/csrf-token', { credentials: 'same-origin' });
     const data = await res.json();
     if (data && data.csrf_token) {
       window._csrfToken = data.csrf_token;
@@ -29,10 +29,11 @@ async function fetchCsrfToken() {
   }
 }
 
+const originalFetch = window.fetch;
+
 // Fetch initial CSRF token
 fetchCsrfToken();
 
-const originalFetch = window.fetch;
 window.fetch = async function (resource, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
@@ -42,15 +43,37 @@ window.fetch = async function (resource, options = {}) {
     if (window._csrfToken && resource !== '/api/csrf-token') {
       options.headers = options.headers || {};
       if (options.headers instanceof Headers) {
-        options.headers.set('X-CSRF-Token', window._csrfToken);
-      } else {
+        if (!options.headers.has('X-CSRF-Token')) {
+          options.headers.set('X-CSRF-Token', window._csrfToken);
+        }
+      } else if (!options.headers['X-CSRF-Token']) {
         options.headers['X-CSRF-Token'] = window._csrfToken;
       }
     }
   }
-  const _resp = await originalFetch.call(this, resource, options);
-  if (_resp.status === 403 && typeof window.force2FASetup === 'function') {
-    _resp.clone().json().then(d => { if (d && d.error === '2fa_setup_required') window.force2FASetup(); }).catch(() => { });
+  let _resp = await originalFetch.call(this, resource, options);
+  // Auto-recover once if session rotated (e.g. right after login) and CSRF token went stale
+  if (_resp.status === 403 && resource !== '/api/csrf-token' && !options._csrfRetried) {
+    try {
+      const _clone = await _resp.clone().json();
+      if (_clone && _clone.error === 'csrf_invalid') {
+        await fetchCsrfToken();
+        if (window._csrfToken) {
+          const retryOpts = { ...options, _csrfRetried: true };
+          retryOpts.headers = retryOpts.headers instanceof Headers
+            ? new Headers(retryOpts.headers)
+            : { ...(retryOpts.headers || {}) };
+          if (retryOpts.headers instanceof Headers) {
+            retryOpts.headers.set('X-CSRF-Token', window._csrfToken);
+          } else {
+            retryOpts.headers['X-CSRF-Token'] = window._csrfToken;
+          }
+          _resp = await originalFetch.call(this, resource, retryOpts);
+        }
+      } else if (_clone && _clone.error === '2fa_setup_required' && typeof window.force2FASetup === 'function') {
+        window.force2FASetup();
+      }
+    } catch (_) { }
   }
   return _resp;
 };
@@ -554,6 +577,7 @@ async function loadStatus() {
     state.canManageLeave = !!data.can_manage_leave;
     state.canBroadcastLine = !!data.can_broadcast_line;
     state.canManagePeak = !!data.can_manage_peak;
+    state.canIssueSalaryCert = !!data.can_issue_salary_cert;
     state.canUseAI = data.can_use_ai !== false;
     state.canClaimExpense = data.can_claim_expense !== false;
     state.user = data.user;
@@ -619,6 +643,20 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   const navOrg = $('nav-org');
   if (navOrg) {
     navOrg.classList.toggle('hidden', !(state.isOrgAdmin || isAdmin));
+  }
+
+  // nav-salary-cert (หนังสือรับรองเงินเดือน): แสดงเฉพาะ org admin / system admin / หรือสมาชิกที่ได้รับสิทธิ์ can_issue_salary_cert
+  const canSalaryCert = isAdmin || isSuperAdmin || state.isOrgAdmin || state.canIssueSalaryCert;
+  const navSalaryCert = $('nav-salary-cert');
+  if (navSalaryCert) navSalaryCert.classList.toggle('hidden', !canSalaryCert);
+  const navSalaryCertMobile = $('nav-salary-cert-mobile');
+  if (navSalaryCertMobile) navSalaryCertMobile.classList.toggle('hidden', !canSalaryCert);
+
+  // แสดงหมวด "ผู้ดูแล" หากมีสิทธิ์ใดๆ ในหมวดนี้อย่างน้อย 1 เมนู
+  const navGroupAdmin = $('nav-group-admin');
+  if (navGroupAdmin) {
+    const showAdminGroup = isAdmin || isSuperAdmin || state.isOrgAdmin || state.canIssueSalaryCert || state.canBroadcastLine;
+    navGroupAdmin.classList.toggle('hidden', !showAdminGroup);
   }
 
   // Financial nav permissions
@@ -813,7 +851,7 @@ function switchView(viewId) {
     'reply-assistant': 'ช่วยตอบแชทลูกค้า',
     kanban: 'Kanban Board', meetings: 'บันทึกประชุม', viz: 'วิเคราะห์ข้อมูล',
     wiki: 'Internal Wiki', drive: 'Google Drive', search: 'ค้นหา AI',
-    summary: 'สรุป AI', leave: 'ลางาน', settings: 'การตั้งค่า',
+    summary: 'สรุป AI', leave: 'ลางาน', 'salary-cert': 'หนังสือรับรองเงินเดือน', settings: 'การตั้งค่า',
     attendance: 'ลงเวลาเข้างาน',
     profile: 'โปรไฟล์', notifications: 'การแจ้งเตือน', plan: 'จัดการแพ็กเกจ',
     admin: 'แผงควบคุม', 'super-admin': 'Super Admin', whiteboard: 'ไวท์บอร์ด',
@@ -886,6 +924,7 @@ function switchView(viewId) {
   if (viewId === 'meetings') loadMeetings();
   if (viewId === 'org') { loadOrgMembers(); loadOpenPane('view-org'); }
   if (viewId === 'receipt-replacement') docInit($('docReplacement'));
+  if (viewId === 'salary-cert' && typeof initSalaryCertView === 'function') initSalaryCertView();
   if (viewId === 'reply-assistant') initReplyAssistantView();
   if (viewId === 'line-groups') {
     loadOpenPane('view-line-groups');
@@ -4150,6 +4189,186 @@ async function checkServerVersion() {
   }
 }
 
+function _escapeOrgHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function renderOrgSwitcher(orgs, currentOrgId, currentOrgName) {
+  const list = Array.isArray(orgs) ? orgs : [];
+  const activeOrg = list.find(o => Number(o.id) === Number(currentOrgId)) || list[0] || null;
+  const label = currentOrgName || (activeOrg ? activeOrg.name : 'OrgChat');
+
+  const sbNameEl = document.getElementById('sidebarOrgName');
+  if (sbNameEl) sbNameEl.textContent = label;
+  const mobNameEl = document.getElementById('mobileOrgName');
+  if (mobNameEl) mobNameEl.textContent = label;
+  const mobMenuNameEl = document.getElementById('mobileMenuOrgName');
+  if (mobMenuNameEl) mobMenuNameEl.textContent = label;
+
+  const listEl = document.getElementById('orgSwitcherList');
+  if (!listEl) return;
+  if (!list.length) {
+    listEl.innerHTML = '<div style="padding:8px 10px;font-size:13px;color:var(--muted)">ยังไม่มีองค์กร</div>';
+    return;
+  }
+
+  listEl.innerHTML = list.map(o => {
+    const isActive = Number(o.id) === Number(currentOrgId);
+    const initial = (o.name || 'O').trim().charAt(0).toUpperCase();
+    const roleLabel = o.role === 'admin' ? 'Admin' : 'Member';
+    return `
+      <button type="button" class="sb-org-item ${isActive ? 'active' : ''}" onclick="selectOrganization(${Number(o.id)})">
+        <span class="sb-org-avatar">${_escapeOrgHtml(initial)}</span>
+        <span class="sb-org-meta">
+          <b>${_escapeOrgHtml(o.name)}</b>
+          <small>${roleLabel}</small>
+        </span>
+        ${isActive ? '<i data-lucide="check" class="sb-org-check"></i>' : ''}
+      </button>
+    `;
+  }).join('');
+  if (typeof initIcons === 'function') initIcons();
+}
+
+function showOrgSelectionPanel(orgs, accountLabel) {
+  const list = Array.isArray(orgs) ? orgs : [];
+  const loginForm = document.getElementById('loginFormBody');
+  const qrModal = document.getElementById('qrLoginModal');
+  const panel = document.getElementById('orgSelectPanel');
+  const listEl = document.getElementById('orgSelectList');
+  const accEl = document.getElementById('orgSelectAccountLabel');
+  if (!panel || !listEl) return;
+
+  if (loginForm) loginForm.classList.add('hidden');
+  if (qrModal) qrModal.classList.add('hidden');
+  panel.classList.remove('hidden');
+  if (loginOverlay) {
+    loginOverlay.classList.remove('hidden');
+    loginOverlay.classList.add('flex', 'items-center', 'justify-center');
+  }
+  if (accEl) {
+    accEl.textContent = accountLabel
+      ? `เข้าสู่ระบบด้วย ${accountLabel} — เลือกองค์กรที่ต้องการใช้งาน`
+      : 'เลือกพื้นที่ทำงานที่ต้องการเข้าสู่ระบบ';
+  }
+
+  listEl.innerHTML = list.map(o => {
+    const initial = (o.name || 'O').trim().charAt(0).toUpperCase();
+    const roleLabel = o.role === 'admin' ? 'ผู้ดูแล (Admin)' : 'สมาชิก (Member)';
+    return `
+      <button type="button" class="lx-org-card" role="listitem" onclick="selectOrganization(${Number(o.id)})">
+        <span class="lx-org-badge-ic">${_escapeOrgHtml(initial)}</span>
+        <span class="lx-org-info">
+          <b>${_escapeOrgHtml(o.name)}</b>
+          <small>${roleLabel}</small>
+        </span>
+        <i data-lucide="chevron-right" class="lx-org-arrow"></i>
+      </button>
+    `;
+  }).join('');
+  if (typeof initIcons === 'function') initIcons();
+}
+
+async function _getFreshCsrfHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  await fetchCsrfToken();
+  if (window._csrfToken) headers['X-CSRF-Token'] = window._csrfToken;
+  return headers;
+}
+
+async function selectOrganization(orgId) {
+  if (!orgId) return;
+  try {
+    const menu = document.getElementById('orgSwitcherMenu');
+    if (menu && typeof menu.hidePopover === 'function') {
+      try { menu.hidePopover(); } catch (_) {}
+    }
+    const headers = await _getFreshCsrfHeaders();
+    const res = await fetch(`/api/org/switch/${Number(orgId)}`, {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      if (typeof toast === 'function') toast(data.message || data.error || 'ไม่สามารถสลับองค์กรได้', 'error');
+      return;
+    }
+    if (typeof toast === 'function') toast(`กำลังเข้าสู่องค์กร ${data.org_name || ''}...`, 'success');
+    if (typeof socket !== 'undefined' && socket && typeof socket.disconnect === 'function') {
+      try { socket.disconnect(); } catch (_) {}
+    }
+    window.location.href = '/';
+  } catch (e) {
+    if (typeof toast === 'function') toast('เกิดข้อผิดพลาดในการสลับองค์กร', 'error');
+  }
+}
+
+function openCreateOrgModal() {
+  const modal = document.getElementById('createOrgModal');
+  const input = document.getElementById('newOrgNameInput');
+  const err = document.getElementById('createOrgError');
+  if (!modal) return;
+  if (err) { err.textContent = ''; err.classList.add('hidden'); }
+  if (input) input.value = '';
+  modal.classList.remove('hidden');
+  setTimeout(() => input && input.focus(), 50);
+  if (typeof initIcons === 'function') initIcons();
+}
+
+function closeCreateOrgModal() {
+  const modal = document.getElementById('createOrgModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function submitCreateOrgModal() {
+  const input = document.getElementById('newOrgNameInput');
+  const err = document.getElementById('createOrgError');
+  const btn = document.getElementById('submitCreateOrgBtn');
+  const orgName = (input?.value || '').trim();
+  if (!orgName) {
+    if (err) { err.textContent = 'กรุณากรอกชื่อองค์กร'; err.classList.remove('hidden'); }
+    return;
+  }
+  if (err) err.classList.add('hidden');
+  if (btn) { btn.disabled = true; btn.textContent = 'กำลังสร้าง...'; }
+  try {
+    const res = await fetch('/api/org/create-for-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org_name: orgName })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      if (err) { err.textContent = data.error || 'ไม่สามารถสร้างองค์กรได้'; err.classList.remove('hidden'); }
+      return;
+    }
+    closeCreateOrgModal();
+    if (typeof toast === 'function') toast(`สร้างองค์กร "${data.org_name || orgName}" เรียบร้อยแล้ว`, 'success');
+    window.location.href = '/';
+  } catch (e) {
+    if (err) { err.textContent = 'เกิดข้อผิดพลาดในการเชื่อมต่อ'; err.classList.remove('hidden'); }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'สร้างองค์กร'; }
+  }
+}
+
+async function logoutFromOrgPicker() {
+  try {
+    const headers = await _getFreshCsrfHeaders();
+    await fetch('/api/logout', { method: 'POST', headers, credentials: 'same-origin' });
+  } catch (_) {}
+  window.location.href = '/';
+}
+
+window.renderOrgSwitcher = renderOrgSwitcher;
+window.showOrgSelectionPanel = showOrgSelectionPanel;
+window.selectOrganization = selectOrganization;
+window.openCreateOrgModal = openCreateOrgModal;
+window.closeCreateOrgModal = closeCreateOrgModal;
+window.submitCreateOrgModal = submitCreateOrgModal;
+window.logoutFromOrgPicker = logoutFromOrgPicker;
+
 async function checkAuth() {
   try {
     const data = await apiFetch('/api/me');
@@ -4163,12 +4382,22 @@ async function checkAuth() {
       state.canEditKB = !!data.profile?.can_edit_kb;
       state.hasOrg = data.has_org === true;
       state.orgId = data.org_id ?? null;
+      state.orgName = data.org_name || data.profile?.org_name || 'OrgChat';
+      state.orgs = Array.isArray(data.orgs) ? data.orgs : [];
       state.isOrgAdmin = data.org_role === 'admin';
+      renderOrgSwitcher(state.orgs, state.orgId, state.orgName);
       applyProfile(data.profile);
       if (typeof window.syncUIPrefsFromServer === 'function' && data.ui_prefs !== undefined) {
         window.syncUIPrefsFromServer(data.ui_prefs);
       }
       window._sessionExpired = false;
+
+      // หากผู้ใช้อยู่ ≥ 2 องค์กรและเพิ่ง Login ผ่าน (ยังไม่ได้เลือกองค์กร) → แสดงการ์ดเลือกองค์กร
+      if (data.pending_org_select && state.orgs.length >= 2) {
+        showOrgSelectionPanel(state.orgs, data.email || data.user);
+        return false;
+      }
+
       loginOverlay.classList.add('hidden');
 
       const noOrgEl = document.getElementById('noOrgOverlay');
@@ -4183,6 +4412,9 @@ async function checkAuth() {
       if (state.isOrgAdmin || state.isAdmin) {
         loadOrgMembers();
       }
+      if (typeof window.maybeAutoStartOnboarding === 'function') {
+        window.maybeAutoStartOnboarding();
+      }
 
       return true;
     }
@@ -4191,11 +4423,17 @@ async function checkAuth() {
   }
   loginOverlay.classList.remove('hidden');
   loginOverlay.classList.add('flex', 'items-center', 'justify-center');
-  // ถ้า redirect มาจาก session timeout → บอก user ว่าทำไมต้อง login ใหม่
+  // ถ้า redirect มาจาก session timeout / UA mismatch / session revoked → แจ้งสาเหตุชัดเจน
   const _spParam = new URLSearchParams(window.location.search);
   if (_spParam.get('session_expired') === '1') {
     history.replaceState({}, '', '/');
     showLoginError('เซสชันหมดอายุค่ะ กรุณาเข้าสู่ระบบใหม่');
+  } else if (_spParam.get('session_invalid') === '1') {
+    history.replaceState({}, '', '/');
+    showLoginError('เซสชันถูกยกเลิกเนื่องจากอุปกรณ์หรือโหมดเบราว์เซอร์เปลี่ยน (เช่น เปิด/ปิดโหมดจำลองมือถือใน F12) กรุณาเข้าสู่ระบบใหม่');
+  } else if (_spParam.get('session_revoked') === '1') {
+    history.replaceState({}, '', '/');
+    showLoginError('สิทธิ์หรือรหัสผ่านมีการเปลี่ยนแปลง กรุณาเข้าสู่ระบบใหม่');
   }
   return false;
 }
@@ -4236,6 +4474,12 @@ loginBtn.onclick = async () => {
       // ยังไม่มี org → ไปหน้า onboarding เพื่อสร้าง/เข้าร่วมองค์กร
       if (!data.has_org) {
         window.location.href = '/onboarding';
+        return;
+      }
+      // มี ≥ 2 องค์กร → แสดงการ์ดเลือกองค์กรต่อในหน้า Login ทันที
+      if (data.requires_org_selection && Array.isArray(data.orgs) && data.orgs.length >= 2) {
+        window._sessionExpired = false;
+        showOrgSelectionPanel(data.orgs, data.email || state.username);
         return;
       }
       window._sessionExpired = false;
@@ -4296,6 +4540,15 @@ async function handleGoogleLogin(response) {
         window.location.href = '/onboarding';
         return;
       }
+      // มี ≥ 2 องค์กร → แสดงการ์ดเลือกองค์กรต่อในหน้า Login ทันที
+      if (data.requires_org_selection && Array.isArray(data.orgs) && data.orgs.length >= 2) {
+        window._sessionExpired = false;
+        showOrgSelectionPanel(data.orgs, data.email || state.username);
+        loginBtn.disabled = false;
+        loginBtn.innerHTML = 'เข้าสู่ระบบ';
+        initIcons();
+        return;
+      }
       window._sessionExpired = false;
       loginOverlay.classList.add('hidden');
       toast(`ยินดีต้อนรับคุณ ${state.username}`, 'success');
@@ -4329,40 +4582,10 @@ async function handleGoogleLogin(response) {
   }
 }
 
-let _googleSignInInitialized = false;
-window.initGoogleSignIn = function () {
-  if (_googleSignInInitialized) return;
-  const container = document.getElementById('googleSignInBtn');
-  const separator = document.getElementById('googleSignInSeparator');
-  const clientId = window.GOOGLE_CLIENT_ID;
-
-  if (!container || typeof google === 'undefined' || !google.accounts || !google.accounts.id) return;
-  if (!clientId || !clientId.endsWith('.apps.googleusercontent.com')) return;
-
-  _googleSignInInitialized = true;
-  google.accounts.id.initialize({
-    client_id: clientId,
-    callback: handleGoogleLogin
-  });
-
-  container.replaceChildren();
-  google.accounts.id.renderButton(container, { type: 'icon', theme: 'outline', size: 'large', shape: 'rectangular' });
-
-  if (separator) {
-    separator.classList.remove('hidden');
-    separator.classList.add('flex');
-  }
-};
-
-// Check if google is already loaded (in case script async loaded before app.js)
-if (typeof google !== 'undefined' && google.accounts && google.accounts.id) {
+// Google Sign-In is initialized once in index.html (guarded by window._googleSignInInitialized)
+if (typeof window.initGoogleSignIn === 'function' && !window._googleSignInInitialized) {
   window.initGoogleSignIn();
 }
-document.addEventListener('DOMContentLoaded', () => {
-  if (typeof window.initGoogleSignIn === 'function') {
-    window.initGoogleSignIn();
-  }
-});
 
 function showLoginError(msg) {
   loginErrorMsg.textContent = msg;
@@ -7927,7 +8150,7 @@ async function requestPushPermission() {
 
 async function subscribeUserToPush() {
   try {
-    if (!window.VAPID_PUBLIC_KEY) return false;
+    if (!window.VAPID_PUBLIC_KEY || !window._userAuthed) return false;
     const registration = await navigator.serviceWorker.ready;
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
@@ -8422,6 +8645,12 @@ async function initAuth() {
 
       if (!data.has_org) {
         window.location.href = '/onboarding';
+        return;
+      }
+      if (data.requires_org_selection && Array.isArray(data.orgs) && data.orgs.length >= 2) {
+        showOrgSelectionPanel(data.orgs, data.email || state.username);
+        btn.disabled = false;
+        btn.innerHTML = originalText;
         return;
       }
 

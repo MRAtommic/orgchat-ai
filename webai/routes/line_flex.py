@@ -9,10 +9,17 @@ routes/line_webhook.py re-export ชื่อทั้งหมดไว้ เ�
 import re
 import json
 import logging
+import urllib.parse
 from datetime import datetime, timedelta
 
 import database
 from google_drive_service import google_manager, get_bangkok_now
+from routes.line_design_system import (
+    SURFACE, FILL, LINE, TEXT, MUTED, SUBTLE, ACCENT, LINK,
+    ds_bubble, ds_status_pill, ds_kv_row, ds_kv_list, ds_callout,
+    ds_section_title, ds_button, ds_action_row, ds_stat_tiles,
+    ds_strip_emojis, ds_infer_theme_from_text, ds_theme, ds_clean,
+)
 
 logger = logging.getLogger("OrgChatAI.Line")
 
@@ -33,624 +40,203 @@ def clean_flex_payload(obj):
         return obj
 
 def create_magic_link_flex_bubble(magic_link_url, code=None):
-    """Creates a high-fidelity luxury minimal LINE Flex Message for Magic Link account linking in a clean minimalist light style."""
-    bubble = {
-        "type": "bubble",
-        "size": "mega",
-        "header": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#F8FAFC",
-            "paddingAll": "20px",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "LINK ACCOUNT",
-                    "color": "#64748B",
-                    "weight": "bold",
-                    "size": "xs"
-                },
-                {
-                    "type": "text",
-                    "text": "เชื่อมต่อบัญชีผู้ใช้",
-                    "color": "#0F172A",
-                    "weight": "bold",
-                    "size": "lg",
-                    "margin": "sm"
-                }
-            ]
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#FFFFFF",
-            "paddingAll": "24px",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "ยินดีต้อนรับสู่ระบบ OrgChat AI ค่ะ เพื่อเริ่มต้นใช้งานระบบจัดเก็บไฟล์และลงสเปรดชีตแยกบัญชีส่วนตัว กรุณากดปุ่มด้านล่างเพื่อเชื่อมต่อบัญชี LINE ของคุณเข้ากับบัญชีเว็บของระบบค่ะ",
-                    "color": "#475569",
-                    "size": "sm",
-                    "wrap": True
-                },
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "margin": "xxl",
-                    "spacing": "sm",
-                    "contents": [
-                        {
-                            "type": "button",
-                            "action": {
-                                "type": "uri",
-                                "label": "เชื่อมต่อบัญชีทันที",
-                                "uri": magic_link_url
-                            },
-                            "style": "primary",
-                            "color": "#475569"
-                        }
-                    ]
-                },
-                *([{
-                    "type": "box",
-                    "layout": "vertical",
-                    "margin": "lg",
-                    "paddingAll": "12px",
-                    "backgroundColor": "#F1F5F9",
-                    "cornerRadius": "8px",
-                    "contents": [
-                        {"type": "text", "text": "หรือพิมพ์รหัสนี้ในเว็บ", "size": "xs", "color": "#64748B", "align": "center"},
-                        {"type": "text", "text": code, "weight": "bold", "size": "xl", "align": "center", "color": "#0F172A", "margin": "sm"},
-                        {"type": "text", "text": "ตั้งค่า > การเชื่อมต่อ > เชื่อมต่อ LINE ส่วนตัว (ใช้ได้ 10 นาที)", "size": "xxs", "color": "#94A3B8", "align": "center", "wrap": True, "margin": "sm"},
-                    ],
-                }] if code else []),
-                {
-                    "type": "text",
-                    "text": "หมายเหตุ: ลิงก์นี้มีความปลอดภัยสูงและจะหมดอายุภายใน 10 นาทีค่ะ",
-                    "color": "#94A3B8",
-                    "size": "xxs",
-                    "wrap": True,
-                    "margin": "lg",
-                    "align": "center"
-                }
-            ]
-        }
-    }
-    return clean_flex_payload(bubble)
-
-def create_leave_approval_flex_bubble(leave_id, applicant_name, leave_type, start_date, end_date, reason, department=None, position=None):
-    """Creates a high-end 1-Click approval Flex Message for Managers/Admins in LINE."""
-    LEAVE_MAP = {
-        "Sick": "ลาป่วย (Sick Leave)",
-        "Personal": "ลากิจ (Personal Leave)",
-        "Vacation": "ลาพักร้อน (Vacation Leave)",
-        "Military": "ลาเกณฑ์ทหาร",
-        "Maternity": "ลาคลอด",
-        "Other": "อื่นๆ (Other)"
-    }
-    leave_type_display = LEAVE_MAP.get(str(leave_type).strip(), str(leave_type))
-
-    info_items = [
+    """Clean-ui OrgChat Flex bubble for linking a LINE account to a web account (zero emojis)."""
+    body_blocks = [
         {
-            "type": "box",
-            "layout": "baseline",
-            "contents": [
-                {"type": "text", "text": "ผู้ขอลา", "color": "#64748B", "size": "xs", "flex": 3},
-                {"type": "text", "text": str(applicant_name), "color": "#0F172A", "size": "xs", "weight": "bold", "flex": 7}
-            ]
+            "type": "text",
+            "text": "กดปุ่มด้านล่างเพื่อเชื่อมต่อบัญชี LINE เข้ากับบัญชี OrgChat ของคุณสำหรับส่งเอกสาร บันทึกเวลา และรับแจ้งเตือน",
+            "color": MUTED,
+            "size": "xs",
+            "wrap": True,
         }
     ]
-
-    dept_pos_parts = []
-    if position:
-        dept_pos_parts.append(str(position))
-    if department:
-        dept_pos_parts.append(str(department))
-    if dept_pos_parts:
-        info_items.append({
+    if code:
+        body_blocks.append({
             "type": "box",
-            "layout": "baseline",
+            "layout": "vertical",
+            "paddingAll": "14px",
+            "backgroundColor": FILL,
+            "cornerRadius": "8px",
             "contents": [
-                {"type": "text", "text": "ตำแหน่ง/แผนก", "color": "#64748B", "size": "xs", "flex": 3},
-                {"type": "text", "text": " · ".join(dept_pos_parts), "color": "#6366F1", "size": "xs", "weight": "bold", "flex": 7}
-            ]
+                {"type": "text", "text": "หรือกรอกรหัสนี้บนเว็บไซต์", "size": "xxs", "color": MUTED, "align": "center"},
+                {"type": "text", "text": str(code), "weight": "bold", "size": "xxl", "align": "center", "color": TEXT, "margin": "xs"},
+                {"type": "text", "text": "ตั้งค่า > การเชื่อมต่อ > LINE ส่วนตัว (หมดอายุใน 10 นาที)", "size": "xxs", "color": SUBTLE, "align": "center", "wrap": True, "margin": "xs"},
+            ],
         })
+    body_blocks.append(
+        ds_callout("ลิงก์นี้ใช้งานได้ครั้งเดียวและจะหมดอายุภายใน 10 นาทีเพื่อความปลอดภัย", tone="neutral")
+    )
+    return ds_bubble(
+        theme="main",
+        category_label="เชื่อมต่อบัญชี",
+        title="ผูกบัญชี LINE กับ OrgChat",
+        body_blocks=body_blocks,
+        footer_actions=[
+            ds_button("เชื่อมต่อบัญชีทันที", {"type": "uri", "uri": magic_link_url}, variant="primary")
+        ],
+    )
 
-    info_items.extend([
-        {
-            "type": "box",
-            "layout": "baseline",
-            "contents": [
-                {"type": "text", "text": "ประเภทการลา", "color": "#64748B", "size": "xs", "flex": 3},
-                {"type": "text", "text": str(leave_type_display), "color": "#2563EB", "size": "xs", "weight": "bold", "flex": 7}
-            ]
-        },
-        {
-            "type": "box",
-            "layout": "baseline",
-            "contents": [
-                {"type": "text", "text": "ช่วงวันลา", "color": "#64748B", "size": "xs", "flex": 3},
-                {"type": "text", "text": f"{start_date} ถึง {end_date}", "color": "#0F172A", "size": "xs", "weight": "bold", "flex": 7}
-            ]
-        },
-        {
-            "type": "box",
-            "layout": "baseline",
-            "contents": [
-                {"type": "text", "text": "เหตุผล", "color": "#64748B", "size": "xs", "flex": 3},
-                {"type": "text", "text": str(reason or "-"), "color": "#334155", "size": "xs", "wrap": True, "flex": 7}
-            ]
-        }
-    ])
-
-    bubble = {
-        "type": "bubble",
-        "size": "mega",
-        "header": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#0F172A",
-            "paddingAll": "20px",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "HR LEAVE REQUEST",
-                    "color": "#94A3B8",
-                    "weight": "bold",
-                    "size": "xs"
-                },
-                {
-                    "type": "text",
-                    "text": f"คำขออนุมัติการลา #{leave_id}",
-                    "color": "#FFFFFF",
-                    "weight": "bold",
-                    "size": "lg",
-                    "margin": "xs"
-                }
-            ]
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#FFFFFF",
-            "paddingAll": "20px",
-            "contents": [
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "spacing": "sm",
-                    "contents": info_items
-                }
-            ]
-        },
-        "footer": {
-            "type": "box",
-            "layout": "horizontal",
-            "spacing": "md",
-            "paddingAll": "16px",
-            "backgroundColor": "#F8FAFC",
-            "contents": [
-                {
-                    "type": "button",
-                    "style": "primary",
-                    "color": "#10B981",
-                    "height": "sm",
-                    "action": {
-                        "type": "postback",
-                        "label": "✅ อนุมัติ",
-                        "data": f"action=approve_leave&id={leave_id}",
-                        "displayText": f"อนุมัติคำขอลา #{leave_id}"
-                    }
-                },
-                {
-                    "type": "button",
-                    "style": "primary",
-                    "color": "#EF4444",
-                    "height": "sm",
-                    "action": {
-                        "type": "postback",
-                        "label": "❌ ปฏิเสธ",
-                        "data": f"action=reject_leave&id={leave_id}",
-                        "displayText": f"ปฏิเสธคำขอลา #{leave_id}"
-                    }
-                }
-            ]
-        }
+def create_leave_approval_flex_bubble(leave_id, applicant_name, leave_type, start_date, end_date, reason, department=None, position=None):
+    """Clean-ui OrgChat Flex bubble for 1-click Leave Approval (zero emojis)."""
+    LEAVE_MAP = {
+        "Sick": "ลาป่วย",
+        "Personal": "ลากิจ",
+        "Vacation": "ลาพักร้อน",
+        "Military": "ลาเกณฑ์ทหาร",
+        "Maternity": "ลาคลอด",
+        "Other": "อื่นๆ",
     }
-    return clean_flex_payload(bubble)
+    leave_type_display = LEAVE_MAP.get(str(leave_type).strip(), str(leave_type))
+    dept_pos = " · ".join(str(x) for x in (position, department) if x)
+    rows = [
+        ("ผู้ขอลา", str(applicant_name)),
+    ]
+    if dept_pos:
+        rows.append(("ตำแหน่ง / แผนก", dept_pos))
+    rows.extend([
+        ("ประเภทการลา", leave_type_display, ds_theme("work")["ink"]),
+        ("ช่วงวันลา", f"{start_date} ถึง {end_date}"),
+        ("เหตุผล", str(reason or "-")),
+    ])
+    return ds_bubble(
+        theme="work",
+        category_label="คำขอลางาน",
+        title=f"คำขออนุมัติการลา #{leave_id}",
+        status_pill=("รออนุมัติ", "warn"),
+        body_blocks=[ds_kv_list(rows, label_flex=3, value_flex=5)],
+        footer_actions=[
+            ds_action_row([
+                ds_button(
+                    "ปฏิเสธ",
+                    {"type": "postback", "data": f"action=reject_leave&id={leave_id}", "displayText": f"ปฏิเสธคำขอลา #{leave_id}"},
+                    variant="danger_soft",
+                ),
+                ds_button(
+                    "อนุมัติ",
+                    {"type": "postback", "data": f"action=approve_leave&id={leave_id}", "displayText": f"อนุมัติคำขอลา #{leave_id}"},
+                    variant="approve",
+                ),
+            ])
+        ],
+    )
 
 def create_morning_briefing_flex_bubble(org_name, date_str, meetings, leaves_today, expenses_24h, pending_leaves_count=0):
-    """
-    Creates a premium, rich Executive & Team Morning Briefing Flex Card for LINE.
-    Includes:
-      - 📅 Today's Meetings & Schedules
-      - 🏖️ Team Members on Leave Today
-      - 💰 Financial Expenses Summary (Last 24h)
-      - ⏳ Pending Leave Requests requiring Admin approval
-    """
-    # 1. Schedule Items Box
-    schedule_rows = []
+    """Clean-ui Executive & Team Morning Briefing Flex card (zero emojis)."""
+    exp_count = (expenses_24h or {}).get("count", 0)
+    exp_total = (expenses_24h or {}).get("total_amount", 0)
+    meetings = meetings or []
+    leaves_today = leaves_today or []
+
+    blocks = [
+        ds_stat_tiles([
+            ("นัดหมายวันนี้", str(len(meetings)), ds_theme("work")["ink"]),
+            ("ลางานวันนี้", str(len(leaves_today)), "#B45309" if leaves_today else TEXT),
+            ("รายการเบิก 24 ชม.", str(exp_count), ds_theme("money")["ink"]),
+        ]),
+        {"type": "separator", "color": LINE},
+        ds_section_title("กำหนดการและนัดหมายวันนี้", f"{len(meetings)} รายการ" if meetings else None),
+    ]
+
     if meetings:
-        for s in meetings[:4]:
-            t_str = s.get('start_time') or s.get('time') or '09:00'
-            title = s.get('title', 'นัดหมาย')
-            schedule_rows.append({
-                "type": "box",
-                "layout": "baseline",
-                "spacing": "sm",
-                "contents": [
-                    {"type": "text", "text": "•", "color": "#3B82F6", "size": "xs", "flex": 1},
-                    {"type": "text", "text": f"{t_str} น.", "color": "#1D4ED8", "size": "xs", "weight": "bold", "flex": 3},
-                    {"type": "text", "text": title[:30], "color": "#1E293B", "size": "xs", "weight": "bold", "flex": 8, "wrap": False}
-                ]
-            })
+        blocks.append(ds_kv_list([
+            (f"{s.get('start_time') or s.get('time') or '09:00'} น.", str(s.get("title") or "นัดหมาย")[:36])
+            for s in meetings[:4]
+        ], label_flex=2, value_flex=5))
         if len(meetings) > 4:
-            schedule_rows.append({
-                "type": "text",
-                "text": f"+ อีก {len(meetings) - 4} นัดหมายในระบบ...",
-                "size": "xxs",
-                "color": "#64748B",
-                "margin": "xs"
-            })
+            blocks.append({"type": "text", "text": f"และอีก {len(meetings) - 4} นัดหมายในระบบ", "size": "xxs", "color": SUBTLE})
     else:
-        schedule_rows.append({
-            "type": "text",
-            "text": "✨ วันนี้ไม่มีกำหนดการนัดหมาย",
-            "size": "xs",
-            "color": "#94A3B8",
-            "style": "italic"
-        })
+        blocks.append({"type": "text", "text": "ไม่มีกำหนดการนัดหมายวันนี้", "size": "xs", "color": SUBTLE})
 
-    # 2. Leaves Today Box
-    leave_rows = []
+    blocks.append({"type": "separator", "color": LINE})
+    blocks.append(ds_section_title("การลางานของทีมวันนี้", f"{len(leaves_today)} คน" if leaves_today else None))
     if leaves_today:
-        for lv in leaves_today[:3]:
-            name = lv.get('display_name') or lv.get('username') or 'พนักงาน'
-            ltype = lv.get('type') or lv.get('leave_type') or 'ลาหยุด'
-            leave_rows.append({
-                "type": "box",
-                "layout": "baseline",
-                "spacing": "sm",
-                "contents": [
-                    {"type": "text", "text": "🏖️", "size": "xs", "flex": 1},
-                    {"type": "text", "text": name, "color": "#0F172A", "size": "xs", "weight": "bold", "flex": 6},
-                    {"type": "text", "text": f"({ltype})", "color": "#E11D48", "size": "xs", "align": "end", "flex": 4}
-                ]
-            })
+        blocks.append(ds_kv_list([
+            (lv.get("display_name") or lv.get("username") or "พนักงาน", lv.get("type") or lv.get("leave_type") or "ลาหยุด", "#B45309")
+            for lv in leaves_today[:3]
+        ], label_flex=4, value_flex=3))
         if len(leaves_today) > 3:
-            leave_rows.append({
-                "type": "text",
-                "text": f"+ อีก {len(leaves_today) - 3} ท่าน...",
-                "size": "xxs",
-                "color": "#64748B",
-                "margin": "xs"
-            })
+            blocks.append({"type": "text", "text": f"และอีก {len(leaves_today) - 3} ท่าน", "size": "xxs", "color": SUBTLE})
     else:
-        leave_rows.append({
-            "type": "text",
-            "text": "👥 ทุกคนปฏิบัติงานพร้อมเพรียง (ไม่มีใครลา)",
-            "size": "xs",
-            "color": "#10B981"
-        })
+        blocks.append({"type": "text", "text": "ทีมงานปฏิบัติงานครบทุกคน", "size": "xs", "color": "#047857"})
 
-    # 3. Financial Box
-    exp_count = expenses_24h.get('count', 0)
-    exp_total = expenses_24h.get('total_amount', 0)
-    finance_text = f"บันทึก {exp_count} รายการ ({exp_total:,.2f} ฿)" if exp_count > 0 else "ไม่มีรายการใหม่ใน 24 ชม."
-
-    # 4. Pending Approval Banner
-    pending_box = []
-    if pending_leaves_count > 0:
-        pending_box = [
-            {
-                "type": "box",
-                "layout": "vertical",
-                "backgroundColor": "#FEF2F2",
-                "cornerRadius": "12px",
-                "paddingAll": "10px",
-                "margin": "md",
-                "contents": [
-                    {
-                        "type": "box",
-                        "layout": "baseline",
-                        "contents": [
-                            {"type": "text", "text": "⏳", "size": "xs", "flex": 1},
-                            {"type": "text", "text": f"มี {pending_leaves_count} ใบลาค้างรออนุมัติ", "color": "#DC2626", "size": "xs", "weight": "bold", "flex": 10}
-                        ]
-                    }
-                ]
-            }
-        ]
-
-    bubble = {
-        "type": "bubble",
-        "size": "giga",
-        "header": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#1E1B4B",
-            "paddingAll": "20px",
-            "contents": [
-                {
-                    "type": "box",
-                    "layout": "baseline",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "SMART MORNING BRIEFING",
-                            "color": "#A5B4FC",
-                            "size": "xxs",
-                            "weight": "bold",
-                            "flex": 8
-                        },
-                        {
-                            "type": "text",
-                            "text": "🌅 08:30",
-                            "color": "#FBBF24",
-                            "size": "xs",
-                            "weight": "bold",
-                            "align": "end",
-                            "flex": 4
-                        }
-                    ]
-                },
-                {
-                    "type": "text",
-                    "text": f"สวัสดีตอนเช้า 🌿",
-                    "color": "#FFFFFF",
-                    "size": "xl",
-                    "weight": "bold",
-                    "margin": "sm"
-                },
-                {
-                    "type": "text",
-                    "text": f"สรุปภาพรวมประจำวัน • {org_name} ({date_str})",
-                    "color": "#C7D2FE",
-                    "size": "xs",
-                    "margin": "xs"
-                }
-            ]
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "paddingAll": "20px",
-            "backgroundColor": "#FFFFFF",
-            "contents": [
-                # Section: Meetings
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "📅 กำหนดการ & นัดหมายวันนี้",
-                            "size": "xs",
-                            "weight": "bold",
-                            "color": "#334155",
-                            "margin": "none"
-                        },
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "margin": "sm",
-                            "spacing": "xs",
-                            "contents": schedule_rows
-                        }
-                    ]
-                },
-                {"type": "separator", "margin": "lg"},
-                # Section: Team Leaves
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "margin": "md",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "🏖️ การลางานของทีมวันนี้",
-                            "size": "xs",
-                            "weight": "bold",
-                            "color": "#334155"
-                        },
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "margin": "sm",
-                            "spacing": "xs",
-                            "contents": leave_rows
-                        }
-                    ]
-                },
-                {"type": "separator", "margin": "lg"},
-                # Section: Expenses
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "margin": "md",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "💰 บันทึกค่าใช้จ่าย (24 ชม. ที่ผ่านมา)",
-                            "size": "xs",
-                            "weight": "bold",
-                            "color": "#334155"
-                        },
-                        {
-                            "type": "text",
-                            "text": finance_text,
-                            "size": "xs",
-                            "color": "#059669" if exp_count > 0 else "#64748B",
-                            "weight": "bold" if exp_count > 0 else "regular",
-                            "margin": "xs"
-                        }
-                    ]
-                },
-                *pending_box
-            ]
-        },
-        "footer": {
-            "type": "box",
-            "layout": "vertical",
-            "paddingAll": "16px",
-            "backgroundColor": "#F8FAFC",
-            "contents": [
-                {
-                    "type": "button",
-                    "style": "primary",
-                    "color": "#4F46E5",
-                    "height": "sm",
-                    "action": {
-                        "type": "uri",
-                        "label": "🚀 เปิด Dashboard องค์กร",
-                        "uri": "https://openchat.sbs/"
-                    }
-                }
-            ]
-        }
-    }
-    return clean_flex_payload(bubble)
-
-def create_onboarding_guide_flex_bubble(base_url, link_magic_url=None, code=None):
-    """Creates a welcome & onboarding guide Flex Bubble for newly joined users in LINE."""
-    actions = []
-    if code:
-        actions.append({
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#EEF2FF",
-            "cornerRadius": "md",
-            "paddingAll": "10px",
-            "alignItems": "center",
-            "contents": [
-                {"type": "text", "text": "รหัสผูกบัญชีของคุณ (สำหรับกรอกบนเว็บ)", "size": "xxs", "color": "#6366F1", "weight": "bold"},
-                {"type": "text", "text": str(code), "size": "xl", "color": "#4338CA", "weight": "bold", "margin": "xs"}
-            ]
-        })
-    if link_magic_url:
-        actions.append({
-            "type": "button",
-            "style": "primary",
-            "color": "#6366F1",
-            "height": "sm",
-            "action": {
-                "type": "uri",
-                "label": "🔗 ผูกบัญชีผู้ใช้งานทันที",
-                "uri": link_magic_url
-            }
-        })
-    
-    actions.append({
-        "type": "button",
-        "style": "secondary",
-        "color": "#F1F5F9",
-        "height": "sm",
-        "action": {
-            "type": "uri",
-            "label": "🌐 เข้าสู่ Web Portal",
-            "uri": f"{base_url}/dashboard"
-        }
+    blocks.append({"type": "separator", "color": LINE})
+    blocks.append(ds_section_title("บันทึกค่าใช้จ่าย (24 ชม. ล่าสุด)"))
+    blocks.append({
+        "type": "text",
+        "text": f"บันทึก {exp_count} รายการ รวม {exp_total:,.2f} บาท" if exp_count > 0 else "ไม่มีรายการใหม่ใน 24 ชั่วโมงที่ผ่านมา",
+        "size": "xs",
+        "weight": "bold" if exp_count > 0 else "regular",
+        "color": TEXT if exp_count > 0 else SUBTLE,
     })
 
-    bubble = {
-        "type": "bubble",
-        "size": "mega",
-        "header": {
+    if pending_leaves_count > 0:
+        blocks.append(ds_callout(f"มีคำขอลาค้างรออนุมัติ {pending_leaves_count} รายการ", tone="warn", title="รอการพิจารณา"))
+
+    return ds_bubble(
+        theme="admin",
+        category_label="สรุปประจำวัน · 08:30",
+        title="สรุปภาพรวมเช้านี้",
+        subtitle=f"{org_name} · {date_str}",
+        body_blocks=blocks,
+        footer_actions=[
+            ds_button("เปิดแดชบอร์ด", {"type": "uri", "uri": "https://openchat.sbs/"}, variant="primary")
+        ],
+        size="giga",
+    )
+
+
+def create_onboarding_guide_flex_bubble(base_url, link_magic_url=None, code=None):
+    """Clean-ui welcome & onboarding guide Flex bubble for new LINE users (zero emojis)."""
+    guide_items = [
+        ("01", "ส่งรูปสลิปหรือใบเสร็จ ระบบถอดข้อมูลลง Sheets และจัดเก็บลง Drive อัตโนมัติ"),
+        ("02", "พิมพ์ 'ขอลาป่วย' หรือ 'ลากิจ' เพื่อยื่นใบลาส่งตรงให้หัวหน้าพิจารณา"),
+        ("03", "พิมพ์ 'สรุปรายจ่ายวันนี้' เพื่อดูยอดรวมและแยกตามหมวดหมู่"),
+        ("04", "แชร์ตำแหน่ง (Location) เพื่อบันทึกเวลาเข้า-ออกงาน"),
+        ("05", "ถามคำถามเกี่ยวกับเอกสารและนโยบายองค์กรได้ตลอดเวลา"),
+    ]
+    rows = [
+        {
             "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#4F46E5",
-            "paddingAll": "20px",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "WELCOME TO ORGCHAT AI",
-                    "color": "#E0E7FF",
-                    "weight": "bold",
-                    "size": "xs"
-                },
-                {
-                    "type": "text",
-                    "text": "ยินดีต้อนรับสู่น้องพั้น AI ผู้ช่วยองค์กร ✨",
-                    "color": "#FFFFFF",
-                    "weight": "bold",
-                    "size": "md",
-                    "margin": "xs"
-                }
-            ]
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#FFFFFF",
-            "paddingAll": "20px",
-            "spacing": "md",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "น้องพั้นพร้อมช่วยคุณจัดการงานและข้อมูลองค์กรได้ง่ายๆ ใน LINE เลยค่ะ:",
-                    "color": "#475569",
-                    "size": "xs",
-                    "wrap": True
-                },
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "spacing": "xs",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "baseline",
-                            "contents": [
-                                {"type": "text", "text": "📸", "size": "xs", "flex": 1},
-                                {"type": "text", "text": "ส่งรูปสลิป / ใบเสร็จ → AI ถอดข้อมูลลง Google Sheets และเซฟลง Drive อัตโนมัติ", "color": "#1E293B", "size": "xs", "wrap": True, "flex": 9}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "baseline",
-                            "contents": [
-                                {"type": "text", "text": "📝", "size": "xs", "flex": 1},
-                                {"type": "text", "text": "พิมพ์ 'ขอลาป่วย' หรือ 'ลากิจ' → ยื่นใบลาส่งตรงหาหัวหน้างานทันที", "color": "#1E293B", "size": "xs", "wrap": True, "flex": 9}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "baseline",
-                            "contents": [
-                                {"type": "text", "text": "📊", "size": "xs", "flex": 1},
-                                {"type": "text", "text": "พิมพ์ 'สรุปรายจ่ายวันนี้' → ดูยอดเงินและหมวดหมู่การเบิกจ่าย", "color": "#1E293B", "size": "xs", "wrap": True, "flex": 9}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "baseline",
-                            "contents": [
-                                {"type": "text", "text": "📍", "size": "xs", "flex": 1},
-                                {"type": "text", "text": "แชร์ตำแหน่ง (Location) → บันทึกเวลาเข้า-ออกงาน GPS พร้อมคำนวณระยะห่างออฟฟิศ", "color": "#1E293B", "size": "xs", "wrap": True, "flex": 9}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "baseline",
-                            "contents": [
-                                {"type": "text", "text": "🔍", "size": "xs", "flex": 1},
-                                {"type": "text", "text": "ถามคำถามเรื่ององค์กรหรือค้นหาเอกสาร (RAG) ได้ 24 ชม.", "color": "#1E293B", "size": "xs", "wrap": True, "flex": 9}
-                            ]
-                        }
-                    ]
-                }
-            ]
-        },
-        "footer": {
-            "type": "box",
-            "layout": "vertical",
+            "layout": "baseline",
             "spacing": "sm",
-            "paddingAll": "16px",
-            "backgroundColor": "#F8FAFC",
-            "contents": actions
+            "contents": [
+                {"type": "text", "text": num, "size": "xxs", "weight": "bold", "color": LINK, "flex": 1},
+                {"type": "text", "text": desc, "size": "xs", "color": TEXT, "wrap": True, "flex": 9},
+            ],
         }
-    }
-    return clean_flex_payload(bubble)
+        for num, desc in guide_items
+    ]
+    body_blocks: list[dict[str, Any]] = [
+        {"type": "text", "text": "ฟีเจอร์หลักที่พร้อมใช้งานผ่าน LINE", "size": "xs", "weight": "bold", "color": MUTED},
+        {"type": "box", "layout": "vertical", "spacing": "sm", "contents": rows},
+    ]
+    if code:
+        body_blocks.append({
+            "type": "box",
+            "layout": "vertical",
+            "backgroundColor": FILL,
+            "cornerRadius": "8px",
+            "paddingAll": "12px",
+            "alignItems": "center",
+            "contents": [
+                {"type": "text", "text": "รหัสผูกบัญชีสำหรับกรอกบนเว็บ", "size": "xxs", "color": MUTED},
+                {"type": "text", "text": str(code), "size": "xxl", "color": TEXT, "weight": "bold", "margin": "xs"},
+            ],
+        })
+
+    footer_actions = []
+    if link_magic_url:
+        footer_actions.append(ds_button("เชื่อมต่อบัญชีทันที", {"type": "uri", "uri": link_magic_url}, variant="primary"))
+    footer_actions.append(ds_button("เข้าสู่หน้าเว็บ", {"type": "uri", "uri": f"{base_url}/dashboard"}, variant="secondary"))
+
+    return ds_bubble(
+        theme="main",
+        category_label="เริ่มต้นใช้งาน",
+        title="ยินดีต้อนรับสู่ OrgChat",
+        subtitle="ผู้ช่วยเอกสาร บัญชี และทีมงานผ่าน LINE",
+        body_blocks=body_blocks,
+        footer_actions=footer_actions,
+    )
 
 def extract_smart_amount(ext, analysis=None, qr_decoded=None, raw_result=None):
     """
@@ -1525,11 +1111,21 @@ def create_expense_flex_bubble(sheet_name, folder_name, net_amount, date_str, me
             }
         })
 
-        move_btn_label = "ย้ายหมวดหมู่"
+        doc_uid = (raw_result or {}).get("doc_uid") if isinstance(raw_result, dict) else None
+        ai_conf = (raw_result or {}).get("ai_confidence") if isinstance(raw_result, dict) else None
+        low_conf_review = isinstance(ai_conf, (int, float)) and 0.0 < float(ai_conf) < 0.80
+
+        move_btn_label = "เปลี่ยนโฟลเดอร์" if doc_uid else "ย้ายหมวดหมู่"
         move_btn_color = "#0d9488" # Teal Green
-        if mismatch_detected:
-            move_btn_label = "ย้ายหมวดหมู่ (แนะนำ)"
+        if mismatch_detected or low_conf_review:
+            move_btn_label = "เปลี่ยนโฟลเดอร์ (แนะนำ)" if doc_uid else "ย้ายหมวดหมู่ (แนะนำ)"
             move_btn_color = "#E11D48" # Raspberry Crimson
+
+        move_postback = (
+            f"action=choose_folder&doc={doc_uid}"
+            if doc_uid
+            else f"action=choose_new_sheet&sheet={sheet_name_str}&row={row_num}"
+        )
 
         flat_buttons.append({
             "type": "button",
@@ -1538,9 +1134,9 @@ def create_expense_flex_bubble(sheet_name, folder_name, net_amount, date_str, me
             "height": "sm",
             "action": {
                 "type": "postback",
-                "label": move_btn_label,
-                "data": f"action=choose_new_sheet&sheet={sheet_name_str}&row={row_num}",
-                "displayText": "ฉันต้องการย้ายประเภทเอกสาร"
+                "label": move_btn_label[:20],
+                "data": move_postback,
+                "displayText": "ฉันต้องการเปลี่ยนโฟลเดอร์จัดเก็บ"
             }
         })
 
@@ -1570,98 +1166,17 @@ def create_expense_flex_bubble(sheet_name, folder_name, net_amount, date_str, me
     return clean_flex_payload(bubble)
 
 def create_links_flex_bubble(sheet_url, drive_url):
-    """Creates a beautiful, premium emerald-themed Flex card for links with zero emojis."""
-    bubble = {
-        "type": "bubble",
-        "size": "mega",
-        "header": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#F8FAFC",
-            "paddingAll": "20px",
-            "paddingBottom": "16px",
-            "contents": [
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "backgroundColor": "#F1F5F9",
-                            "cornerRadius": "20px",
-                            "paddingAll": "4px",
-                            "paddingStart": "10px",
-                            "paddingEnd": "10px",
-                            "contents": [
-                                {"type": "text", "text": "WORKSPACE", "size": "xxs", "color": "#64748B", "weight": "bold"}
-                            ]
-                        },
-                        {"type": "filler"}
-                    ]
-                },
-                {
-                    "type": "text",
-                    "text": "ลิงก์ระบบบัญชีและเอกสาร",
-                    "weight": "bold",
-                    "size": "md",
-                    "color": "#0F172A",
-                    "margin": "sm"
-                },
-                {
-                    "type": "text",
-                    "text": "พี่สามารถเข้าถึงช่องทางต่าง ๆ ได้ผ่านปุ่มด้านล่างนี้ค่ะ",
-                    "size": "xs",
-                    "color": "#64748B",
-                    "margin": "xs"
-                }
-            ]
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#FFFFFF",
-            "paddingAll": "20px",
-            "paddingTop": "12px",
-            "spacing": "md",
-            "contents": [
-                {
-                    "type": "separator",
-                    "color": "#F1F5F9"
-                },
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "spacing": "sm",
-                    "contents": [
-                        {
-                            "type": "button",
-                            "action": {
-                                "type": "uri",
-                                "label": "เปิด Google Sheets (บัญชี)",
-                                "uri": sheet_url
-                            },
-                            "style": "secondary",
-                            "color": "#F1F5F9",
-                            "height": "sm"
-                        },
-                        {
-                            "type": "button",
-                            "action": {
-                                "type": "uri",
-                                "label": "เปิด Google Drive (โฟลเดอร์เก็บไฟล์)",
-                                "uri": drive_url
-                            },
-                            "style": "secondary",
-                            "color": "#F1F5F9",
-                            "height": "sm"
-                        }
-                    ]
-                }
-            ]
-        }
-    }
-    return clean_flex_payload(bubble)
+    """Clean-ui Flex bubble for quick links to Google Sheets and Google Drive (zero emojis)."""
+    return ds_bubble(
+        theme="know",
+        category_label="พื้นที่ทำงาน",
+        title="ลิงก์ระบบบัญชีและเอกสาร",
+        subtitle="เข้าถึงไฟล์บัญชีและโฟลเดอร์องค์กรได้จากปุ่มด้านล่าง",
+        body_blocks=[
+            ds_button("เปิด Google Sheets", {"type": "uri", "uri": sheet_url}, variant="primary"),
+            ds_button("เปิด Google Drive", {"type": "uri", "uri": drive_url}, variant="secondary"),
+        ],
+    )
 
 def _get_item_flex_block(idx, r, folder_name, base_url, org_id=None, username=None):
     """Generates an ultra-premium, compact item metadata block with zero emojis and high-end design."""
@@ -1763,6 +1278,13 @@ def _get_item_flex_block(idx, r, folder_name, base_url, org_id=None, username=No
     has_file = False
     if file_link and str(file_link).startswith("http"):
         has_file = True
+    item_doc_uid = r.get("doc_uid") if isinstance(r, dict) else None
+    item_move_data = (
+        f"action=choose_folder&doc={item_doc_uid}"
+        if item_doc_uid
+        else f"action=choose_new_sheet&sheet={sheet_name_str}&row={row_num}"
+    )
+    item_move_label = "เปลี่ยนโฟลเดอร์" if item_doc_uid else "ย้ายประเภท"
 
     if has_file:
         # We have three links. Let's make them flex 1, start / center / end
@@ -1784,7 +1306,7 @@ def _get_item_flex_block(idx, r, folder_name, base_url, org_id=None, username=No
         
         links.append({
             "type": "text",
-            "text": "ย้ายประเภท",
+            "text": item_move_label,
             "size": "xxs",
             "color": "#475569",
             "weight": "bold",
@@ -1793,9 +1315,9 @@ def _get_item_flex_block(idx, r, folder_name, base_url, org_id=None, username=No
             "flex": 1,
             "action": {
                 "type": "postback",
-                "label": "ย้ายประเภท",
-                "data": f"action=choose_new_sheet&sheet={sheet_name_str}&row={row_num}",
-                "displayText": "ฉันต้องการย้ายประเภทเอกสาร"
+                "label": item_move_label,
+                "data": item_move_data,
+                "displayText": "ฉันต้องการเปลี่ยนโฟลเดอร์จัดเก็บ"
             }
         })
         
@@ -1818,7 +1340,7 @@ def _get_item_flex_block(idx, r, folder_name, base_url, org_id=None, username=No
         # We only have two links. Let's make them start and end
         links.append({
             "type": "text",
-            "text": "ย้ายประเภท",
+            "text": item_move_label,
             "size": "xxs",
             "color": "#475569",
             "weight": "bold",
@@ -1827,9 +1349,9 @@ def _get_item_flex_block(idx, r, folder_name, base_url, org_id=None, username=No
             "flex": 1,
             "action": {
                 "type": "postback",
-                "label": "ย้ายประเภท",
-                "data": f"action=choose_new_sheet&sheet={sheet_name_str}&row={row_num}",
-                "displayText": "ฉันต้องการย้ายประเภทเอกสาร"
+                "label": item_move_label,
+                "data": item_move_data,
+                "displayText": "ฉันต้องการเปลี่ยนโฟลเดอร์จัดเก็บ"
             }
         })
         
@@ -1978,27 +1500,17 @@ def create_duplicate_warning_flex_bubble(sheet_name, row_num, ref_number, net_am
         "header": {
             "type": "box",
             "layout": "vertical",
-            "backgroundColor": "#FFF1F2",
-            "paddingAll": "20px",
+            "backgroundColor": "#FFE5B8",
+            "paddingAll": "18px",
             "paddingBottom": "16px",
             "contents": [
                 {
                     "type": "box",
                     "layout": "horizontal",
+                    "alignItems": "center",
                     "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "backgroundColor": "#E11D48",
-                            "cornerRadius": "20px",
-                            "paddingAll": "4px",
-                            "paddingStart": "10px",
-                            "paddingEnd": "10px",
-                            "contents": [
-                                {"type": "text", "text": "DUPLICATE", "size": "xxs", "color": "#FFFFFF", "weight": "bold"}
-                            ]
-                        },
-                        {"type": "filler"}
+                        {"type": "text", "text": "บัญชีและการเงิน", "size": "xxs", "color": "#7A4300", "weight": "bold", "flex": 1},
+                        ds_status_pill("รายการซ้ำ", "warn")
                     ]
                 },
                 {
@@ -2006,14 +1518,14 @@ def create_duplicate_warning_flex_bubble(sheet_name, row_num, ref_number, net_am
                     "text": amt_str,
                     "weight": "bold",
                     "size": "xxl",
-                    "color": "#0F172A",
-                    "margin": "md"
+                    "color": "#7A4300",
+                    "margin": "sm"
                 },
                 {
                     "type": "text",
-                    "text": "ระบบตรวจพบรายการซ้ำซ้อน",
+                    "text": "ตรวจพบเอกสารรายการนี้ในระบบแล้ว",
                     "size": "xs",
-                    "color": "#E11D48",
+                    "color": "#586071",
                     "margin": "xs"
                 }
             ]
@@ -2191,42 +1703,32 @@ def create_batch_summary_flex_bubble(uploaded_results, folder_name):
         "header": {
             "type": "box",
             "layout": "vertical",
-            "backgroundColor": "#F8FAFC",
-            "paddingAll": "20px",
+            "backgroundColor": "#FFE5B8",
+            "paddingAll": "18px",
             "paddingBottom": "16px",
             "contents": [
                 {
                     "type": "box",
                     "layout": "horizontal",
+                    "alignItems": "center",
                     "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "backgroundColor": "#F1F5F9",
-                            "cornerRadius": "20px",
-                            "paddingAll": "4px",
-                            "paddingStart": "10px",
-                            "paddingEnd": "10px",
-                            "contents": [
-                                {"type": "text", "text": "COMPLETED", "size": "xxs", "color": "#64748B", "weight": "bold"}
-                            ]
-                        },
-                        {"type": "filler"}
+                        {"type": "text", "text": "บัญชีและการเงิน", "size": "xxs", "color": "#7A4300", "weight": "bold", "flex": 1},
+                        ds_status_pill("เสร็จสิ้น", "ok")
                     ]
                 },
                 {
                     "type": "text",
-                    "text": "ประมวลผลไฟล์นำส่งสำเร็จ",
+                    "text": "ประมวลผลเอกสารสำเร็จ",
                     "weight": "bold",
                     "size": "md",
-                    "color": "#0F172A",
+                    "color": "#7A4300",
                     "margin": "sm"
                 },
                 {
                     "type": "text",
-                    "text": f"{success_count} รายการ  ·  {duplicate_count} ซ้ำ",
+                    "text": f"สำเร็จ {success_count} รายการ · ซ้ำ {duplicate_count} รายการ",
                     "size": "xs",
-                    "color": "#64748B",
+                    "color": "#586071",
                     "margin": "xs"
                 }
             ]
@@ -2325,167 +1827,71 @@ def create_batch_summary_flex_bubble(uploaded_results, folder_name):
     
     return clean_flex_payload(bubble)
 
-def create_line_flex_bubble(title, subtitle, fields=None, color="#2563eb"):
-    """Creates a structured LINE Flex Message bubble for notifications and calendar events."""
-    body_contents = [
-        { "type": "text", "text": str(title), "weight": "bold", "size": "md", "color": color },
-        { "type": "text", "text": str(subtitle), "size": "xs", "color": "#64748b", "margin": "xs" },
-        { "type": "separator", "margin": "md" }
-    ]
-    
+def create_line_flex_bubble(title, subtitle, fields=None, color="#2563eb", theme=None, org_label=None):
+    """Clean-ui structured Flex bubble for notifications, alerts, and calendar events (zero emojis)."""
+    clean_title = ds_strip_emojis(title) or "แจ้งเตือน"
+    clean_sub = ds_strip_emojis(subtitle) or "การแจ้งเตือน"
+    resolved_theme = theme or ds_infer_theme_from_text(clean_title, clean_sub, color)
+
+    rows = []
+    status_pill = None
     if fields and isinstance(fields, dict):
         for k, v in fields.items():
-            if not v: continue
-            body_contents.append({
-                "type": "box",
-                "layout": "baseline",
-                "margin": "sm",
-                "contents": [
-                    { "type": "text", "text": str(k), "color": "#64748b", "size": "xs", "flex": 2 },
-                    { "type": "text", "text": str(v), "color": "#1e293b", "size": "xs", "weight": "bold", "flex": 5, "wrap": True }
-                ]
-            })
-            
-    bubble = {
-        "type": "bubble",
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "contents": body_contents
-        },
-        "footer": {
-            "type": "box",
-            "layout": "vertical",
-            "contents": [
-                { "type": "text", "text": "📌 OrgChat — ระบบปฏิทินและแจ้งเตือนองค์กร", "size": "xxs", "color": "#94a3b8", "align": "center" }
-            ]
-        }
-    }
-    return clean_flex_payload(bubble)
+            if not v:
+                continue
+            k_clean = ds_strip_emojis(k)
+            v_str = str(v)
+            v_clean = ds_strip_emojis(v_str)
+            # Lift status-like values into a crisp header pill
+            if k_clean in ("ผลการพิจารณา", "สถานะ") and status_pill is None and len(v_clean) <= 22:
+                if any(w in v_clean for w in ("อนุมัติแล้ว", "ปกติ", "ตรงเวลา", "สำเร็จ")):
+                    status_pill = (v_clean, "ok")
+                elif any(w in v_clean for w in ("ปฏิเสธ", "ไม่ผ่าน", "ผิดพลาด")):
+                    status_pill = (v_clean, "error")
+                elif any(w in v_clean for w in ("ใหม่", "สาย", "นอกพื้นที่", "รอ", "เตือน")):
+                    status_pill = (v_clean, "warn")
+                else:
+                    status_pill = (v_clean, "neutral")
+                continue
+            rows.append((k_clean, v_clean))
+
+    body_blocks = [ds_kv_list(rows, label_flex=3, value_flex=5)] if rows else [
+        {"type": "text", "text": clean_sub, "size": "xs", "color": MUTED, "wrap": True}
+    ]
+    return ds_bubble(
+        theme=resolved_theme,
+        category_label=clean_sub,
+        title=clean_title,
+        status_pill=status_pill,
+        org_label=org_label,
+        body_blocks=body_blocks,
+    )
+
 
 def create_meeting_reminder_flex_bubble(schedule, minutes_before=30):
-    """Creates a beautiful LINE Flex Message for upcoming meeting reminders."""
+    """Clean-ui Flex bubble for upcoming meeting reminders (zero emojis)."""
     title = schedule.get("title", "การประชุม / นัดหมาย")
     start_date = schedule.get("start_date", "-")
     start_time = schedule.get("start_time", "09:00")
     category = schedule.get("category", "Meeting")
-    desc = schedule.get("description") or "-"
     owner = schedule.get("display_name") or schedule.get("username") or "ทีมงาน"
 
-    return {
-        "type": "bubble",
-        "size": "mega",
-        "header": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#FFFBEB",
-            "paddingAll": "20px",
-            "paddingBottom": "16px",
-            "contents": [
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "backgroundColor": "#F59E0B",
-                            "cornerRadius": "20px",
-                            "paddingAll": "4px",
-                            "paddingStart": "10px",
-                            "paddingEnd": "10px",
-                            "contents": [
-                                {"type": "text", "text": "UPCOMING", "size": "xxs", "color": "#FFFFFF", "weight": "bold"}
-                            ]
-                        },
-                        {"type": "filler"}
-                    ]
-                },
-                {
-                    "type": "text",
-                    "text": f"⏰ แจ้งเตือน: อีก {minutes_before} นาทีจะถึงเวลานัด",
-                    "weight": "bold",
-                    "size": "md",
-                    "color": "#B45309",
-                    "margin": "md"
-                },
-                {
-                    "type": "text",
-                    "text": title,
-                    "weight": "bold",
-                    "size": "xl",
-                    "color": "#0F172A",
-                    "margin": "xs",
-                    "wrap": True
-                }
-            ]
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": "#FFFFFF",
-            "paddingAll": "20px",
-            "paddingTop": "12px",
-            "contents": [
-                {"type": "separator", "color": "#F1F5F9"},
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "spacing": "sm",
-                    "margin": "lg",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "contents": [
-                                {"type": "text", "text": "📅 วันที่", "size": "xs", "color": "#64748B", "flex": 2},
-                                {"type": "text", "text": str(start_date), "size": "xs", "color": "#0F172A", "weight": "bold", "flex": 5}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "contents": [
-                                {"type": "text", "text": "⏰ เวลา", "size": "xs", "color": "#64748B", "flex": 2},
-                                {"type": "text", "text": f"{start_time} น.", "size": "xs", "color": "#2563EB", "weight": "bold", "flex": 5}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "contents": [
-                                {"type": "text", "text": "🏷️ ประเภท", "size": "xs", "color": "#64748B", "flex": 2},
-                                {"type": "text", "text": str(category), "size": "xs", "color": "#0F172A", "flex": 5}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "contents": [
-                                {"type": "text", "text": "👤 ผู้จัด", "size": "xs", "color": "#64748B", "flex": 2},
-                                {"type": "text", "text": str(owner), "size": "xs", "color": "#0F172A", "flex": 5}
-                            ]
-                        }
-                    ]
-                }
-            ]
-        },
-        "footer": {
-            "type": "box",
-            "layout": "vertical",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "📌 OrgChat — ปฏิทินและระบบแจ้งเตือนองค์กร",
-                    "size": "xxs",
-                    "color": "#94A3B8",
-                    "align": "center"
-                }
-            ]
-        }
-    }
+    return ds_bubble(
+        theme="work",
+        category_label="แจ้งเตือนนัดหมาย",
+        title=title,
+        status_pill=(f"อีก {minutes_before} นาที", "warn"),
+        body_blocks=[
+            ds_kv_list([
+                ("วันที่", str(start_date)),
+                ("เวลา", f"{start_time} น.", ds_theme("work")["ink"]),
+                ("ประเภท", str(category)),
+                ("ผู้จัด", str(owner)),
+            ], label_flex=2, value_flex=5),
+        ],
+    )
 
-def get_folder_flex_message(user_id=None, uploader_id=None, pending_id=None):
+def get_folder_flex_message(user_id=None, uploader_id=None, pending_id=None, header_title=None, header_subtitle=None):
     """Generates a Flex Message for selecting target folder from Drive."""
     try:
         mgr = google_manager
@@ -2508,64 +1914,70 @@ def get_folder_flex_message(user_id=None, uploader_id=None, pending_id=None):
             
         mgr.set_context(username=u_name, org_id=org_id)
 
-        folders = mgr.list_subfolders()
+        def _only_user_folders(items):
+            return [
+                f for f in (items or [])
+                if f.get("mimeType") == "application/vnd.google-apps.folder"
+                and not str(f.get("name", "")).startswith("org_")
+            ]
+
+        folders = _only_user_folders(mgr.list_subfolders())
+        if not folders and mgr.drive_service and mgr.parent_folder_id:
+            # Auto-provision standard folders once when a connected org/user Drive only has the Sheet
+            try:
+                mgr.ensure_default_folders()
+                folders = _only_user_folders(mgr.list_subfolders())
+            except Exception as _ef_err:
+                logger.warning(f"Auto-provision default folders in Flex failed: {_ef_err}")
+
         if not folders:
             # Drive connected but parent folder missing or inaccessible
             if not mgr.drive_service:
-                err_msg = "Google Drive ยังไม่ได้เชื่อมต่อค่ะ\nกรุณาให้ Admin เชื่อมต่อ Drive ก่อนนะคะ 🔗"
+                err_msg = "Google Drive ยังไม่ได้เชื่อมต่อ กรุณาให้ผู้ดูแลเชื่อมต่อ Drive ในหน้าตั้งค่าก่อนใช้งาน"
             else:
-                err_msg = "ไม่พบโฟลเดอร์ใน Google Drive ค่ะ\nอาจถูกลบหรือสิทธิ์ไม่เพียงพอ\nกรุณาให้ Admin ตรวจสอบการตั้งค่า Drive นะคะ ⚙️"
+                err_msg = "ไม่พบโฟลเดอร์ใน Google Drive อาจถูกลบหรือสิทธิ์ไม่เพียงพอ กรุณาตรวจสอบการตั้งค่า Drive"
             return {
                 "_drive_unavailable": True,
                 "type": "flex",
                 "altText": "ไม่พบโฟลเดอร์ Google Drive",
-                "contents": {
-                    "type": "bubble",
-                    "size": "kilo",
-                    "body": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "spacing": "md",
-                        "contents": [
-                            {
-                                "type": "text",
-                                "text": "⚠️ Drive ไม่พร้อมใช้งาน",
-                                "weight": "bold",
-                                "size": "md",
-                                "color": "#b45309"
-                            },
-                            {
-                                "type": "text",
-                                "text": err_msg,
-                                "size": "sm",
-                                "color": "#64748b",
-                                "wrap": True
-                            }
-                        ]
-                    }
-                }
+                "contents": ds_bubble(
+                    theme="know",
+                    category_label="Google Drive",
+                    title="Drive ไม่พร้อมใช้งาน",
+                    status_pill=("ต้องตั้งค่า", "warn"),
+                    body_blocks=[ds_callout(err_msg, tone="warn")],
+                ),
             }
         
         buttons = []
-        for f in folders[:10]:
+        for f in folders[:12]:
             folder_name = f['name']
-            action_data = f"action=set_folder&id={f['id']}&name={folder_name}"
+            action_data = f"action=set_folder&id={f['id']}&name={urllib.parse.quote(folder_name)}"
             if uploader_id:
                 action_data += f"&uploader_id={uploader_id}"
             if pending_id:
                 action_data += f"&pending_id={pending_id}"
+            if len(action_data.encode("utf-8")) > 295:
+                # Trim name to stay safely inside LINE's 300-byte postback data limit
+                action_data = f"action=set_folder&id={f['id']}&name={urllib.parse.quote(folder_name[:20])}"
+                if pending_id:
+                    action_data += f"&pending_id={pending_id}"
                 
             buttons.append({
                 "type": "box",
                 "layout": "vertical",
-                "backgroundColor": "#f1f5f9",
-                "cornerRadius": "md",
-                "paddingAll": "sm",
+                "backgroundColor": FILL,
+                "cornerRadius": "8px",
+                "paddingTop": "10px",
+                "paddingBottom": "10px",
+                "paddingStart": "8px",
+                "paddingEnd": "8px",
                 "justifyContent": "center",
                 "alignItems": "center",
+                "flex": 1,
                 "action": {
                     "type": "postback",
-                    "label": folder_name[:20],
+                    "label": ds_strip_emojis(folder_name)[:20] or "โฟลเดอร์",
                     "data": action_data,
                     "displayText": f"เก็บลงโฟลเดอร์ {folder_name}"[:300]
                 },
@@ -2576,7 +1988,7 @@ def get_folder_flex_message(user_id=None, uploader_id=None, pending_id=None):
                         "size": "xs",
                         "wrap": True,
                         "align": "center",
-                        "color": "#334155",
+                        "color": TEXT,
                         "weight": "bold"
                     }
                 ]
@@ -2590,44 +2002,18 @@ def get_folder_flex_message(user_id=None, uploader_id=None, pending_id=None):
                 "layout": "horizontal",
                 "contents": row_buttons,
                 "spacing": "sm",
-                "margin": "sm" if i > 0 else "none"
             })
             
         return {
             "type": "flex",
             "altText": "เลือกโฟลเดอร์ที่จะจัดเก็บ",
-            "contents": {
-                "type": "bubble",
-                "size": "mega",
-                "header": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "เลือกโฟลเดอร์",
-                            "weight": "bold",
-                            "size": "lg",
-                            "color": "#334155"
-                        },
-                        {
-                            "type": "text",
-                            "text": "กรุณาเลือกโฟลเดอร์เพื่อจัดเก็บไฟล์ค่ะ",
-                            "size": "sm",
-                            "color": "#64748b",
-                            "wrap": True,
-                            "margin": "sm"
-                        }
-                    ],
-                    "backgroundColor": "#f8fafc"
-                },
-                "body": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": horizontal_boxes,
-                    "spacing": "none"
-                }
-            }
+            "contents": ds_bubble(
+                theme="know",
+                category_label="จัดเก็บเอกสาร",
+                title=header_title or "เลือกโฟลเดอร์",
+                subtitle=header_subtitle or "เลือกโฟลเดอร์ปลายทางสำหรับจัดเก็บไฟล์",
+                body_blocks=horizontal_boxes,
+            ),
         }
     except Exception as e:
         logger.error(f"Folder Flex Error: {e}")

@@ -21,20 +21,167 @@ from .connection import (
 )
 
 
-def add_drive_log(filename, category=None, amount=None, doc_date=None, summary=None, file_link=None, user_id=None, org_id=1, sync_status="synced", local_filepath=None):
+def _ensure_drive_logs_filing_columns(conn):
+    """Idempotently ensure extended filing/OCR tracking columns exist on drive_logs."""
+    for ddl in (
+        "ALTER TABLE drive_logs ADD COLUMN doc_uid TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN drive_file_id TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN folder_id TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN folder_name TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN sheet_name TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN file_sha256 TEXT",
+        "ALTER TABLE drive_logs ADD COLUMN ai_confidence REAL",
+        "ALTER TABLE drive_logs ADD COLUMN ai_reason TEXT",
+    ):
+        try:
+            conn.execute(ddl)
+        except Exception:
+            pass
+
+
+def add_drive_log(
+    filename,
+    category=None,
+    amount=None,
+    doc_date=None,
+    summary=None,
+    file_link=None,
+    user_id=None,
+    org_id=1,
+    sync_status="synced",
+    local_filepath=None,
+    doc_uid=None,
+    drive_file_id=None,
+    folder_id=None,
+    folder_name=None,
+    sheet_name=None,
+    file_sha256=None,
+    ai_confidence=None,
+    ai_reason=None,
+):
     """Log a file upload/analysis event to the database with connection safety."""
     try:
         with _get_conn() as conn:
+            _ensure_drive_logs_filing_columns(conn)
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO drive_logs (filename, category, amount, doc_date, summary, file_link, user_id, org_id, sync_status, local_filepath)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (filename, category, amount, doc_date, summary, file_link, user_id, org_id or 1, sync_status, local_filepath))
+                INSERT INTO drive_logs (
+                    filename, category, amount, doc_date, summary, file_link, user_id,
+                    org_id, sync_status, local_filepath,
+                    doc_uid, drive_file_id, folder_id, folder_name, sheet_name,
+                    file_sha256, ai_confidence, ai_reason
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                filename, category, amount, doc_date, summary, file_link, user_id,
+                org_id or 1, sync_status, local_filepath,
+                doc_uid, drive_file_id, folder_id, folder_name, sheet_name,
+                file_sha256, ai_confidence, ai_reason,
+            ))
             log_id = cursor.lastrowid
             return log_id
     except Exception as e:
         print(f"❌ Error adding drive log: {e}")
         return None
+
+
+def get_drive_log_by_uid(doc_uid: str, org_id: int | None = None) -> dict | None:
+    """Lookup a drive_logs entry by its immutable doc_uid (scoped to org_id if provided)."""
+    if not doc_uid:
+        return None
+    try:
+        with _get_conn() as conn:
+            _ensure_drive_logs_filing_columns(conn)
+            cursor = conn.cursor()
+            if org_id is not None:
+                cursor.execute(
+                    "SELECT * FROM drive_logs WHERE doc_uid = ? AND org_id = ? ORDER BY id DESC LIMIT 1",
+                    (doc_uid, org_id),
+                )
+            else:
+                cursor.execute(
+                    "SELECT * FROM drive_logs WHERE doc_uid = ? ORDER BY id DESC LIMIT 1",
+                    (doc_uid,),
+                )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            cols = [c[0] for c in cursor.description]
+            return dict(zip(cols, row))
+    except Exception as e:
+        print(f"❌ Error fetching drive log by uid: {e}")
+        return None
+
+
+def find_drive_log_by_sha256(org_id: int, file_sha256: str) -> dict | None:
+    """Find an already-synced upload in the same org with the exact same SHA-256 content hash."""
+    if not file_sha256:
+        return None
+    try:
+        with _get_conn() as conn:
+            _ensure_drive_logs_filing_columns(conn)
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT * FROM drive_logs
+                WHERE org_id = ? AND file_sha256 = ? AND (sync_status IS NULL OR sync_status = 'synced')
+                ORDER BY id DESC LIMIT 1
+                """,
+                (org_id or 1, file_sha256),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            cols = [c[0] for c in cursor.description]
+            return dict(zip(cols, row))
+    except Exception as e:
+        print(f"❌ Error searching drive log by sha256: {e}")
+        return None
+
+
+def update_drive_log_filing(
+    doc_uid: str,
+    category: str,
+    folder_id: str | None = None,
+    folder_name: str | None = None,
+    sheet_name: str | None = None,
+    org_id: int | None = None,
+) -> bool:
+    """Update category/folder/sheet metadata on drive_logs after user re-files a document."""
+    if not doc_uid:
+        return False
+    try:
+        with _get_conn() as conn:
+            _ensure_drive_logs_filing_columns(conn)
+            cursor = conn.cursor()
+            if org_id is not None:
+                cursor.execute(
+                    """
+                    UPDATE drive_logs
+                    SET category = ?,
+                        folder_id = COALESCE(?, folder_id),
+                        folder_name = COALESCE(?, folder_name),
+                        sheet_name = COALESCE(?, sheet_name)
+                    WHERE doc_uid = ? AND org_id = ?
+                    """,
+                    (category, folder_id, folder_name, sheet_name, doc_uid, org_id),
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE drive_logs
+                    SET category = ?,
+                        folder_id = COALESCE(?, folder_id),
+                        folder_name = COALESCE(?, folder_name),
+                        sheet_name = COALESCE(?, sheet_name)
+                    WHERE doc_uid = ?
+                    """,
+                    (category, folder_id, folder_name, sheet_name, doc_uid),
+                )
+            return cursor.rowcount > 0
+    except Exception as e:
+        print(f"❌ Error updating drive log filing: {e}")
+        return False
 
 def add_offline_upload(org_id=1, username=None, user_id=None, original_filename="", local_filepath="",
                        mimetype=None, folder_id=None, folder_name=None, analysis=None,

@@ -8,6 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="csrf-token" content="{{ csrf_token or '' }}" />
+  <link rel="preconnect" href="https://accounts.google.com" crossorigin>
+  <link rel="dns-prefetch" href="https://accounts.google.com">
   <title>OrgChat — Corporate AI Assistant</title>
   <!-- Tailwind: คอมไพล์ล่วงหน้าเป็น /static/css/tailwind.css (ลิงก์ท้าย <head>) — วิธี build/ย้อนกลับ ดู tools/tailwind/README.md -->
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -73,8 +75,10 @@
     window.THAI_HOLIDAYS = {{ holidays|default({})|tojson }};
     window.VAPID_PUBLIC_KEY = "{{ vapid_public_key if vapid_public_key else '' }}";
 
-    // Immediate & Robust Google Sign-In Initialization with Auto-Retry
+    // Single-source Google Sign-In Initialization (guarded against duplicate init/render)
+    window._googleSignInInitialized = false;
     window.initGoogleSignIn = function () {
+      if (window._googleSignInInitialized) return;
       const container = document.getElementById('googleSignInBtn');
       const separator = document.getElementById('googleSignInSeparator');
       const clientId = window.GOOGLE_CLIENT_ID;
@@ -91,8 +95,10 @@
       if (!clientId || !clientId.endsWith('.apps.googleusercontent.com')) return;
 
       try {
+        window._googleSignInInitialized = true;
         google.accounts.id.initialize({
           client_id: clientId,
+          use_fedcm_for_prompt: true,
           callback: function (res) {
             if (typeof window.handleGoogleLogin === 'function') {
               window.handleGoogleLogin(res);
@@ -108,6 +114,7 @@
           separator.classList.add('flex');
         }
       } catch (err) {
+        window._googleSignInInitialized = false;
         console.warn('GSI Render Warning:', err);
       }
     };
@@ -137,7 +144,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=12')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=13')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -218,14 +225,14 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=2541f5d9" />
+  <link rel="stylesheet" href="/static/css/page.css?v=sc2026b" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=b2e851f4" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=5c7e18ad" />
   <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
-  <link rel="stylesheet" href="/static/css/shell.css?v=c7f41146" />
-  <link rel="stylesheet" href="/static/css/login.css?v=5ae886bc" />
-  <link rel="stylesheet" href="/static/css/help.css?v=38e73557" />
+  <link rel="stylesheet" href="/static/css/shell.css?v=sc2026a" />
+  <link rel="stylesheet" href="/static/css/login.css?v=multi2026a" />
+  <link rel="stylesheet" href="/static/css/help.css?v=guide2026g" />
   <link rel="stylesheet" href="/static/css/consent.css?v=a92d23ee" />
 </head>
 
@@ -281,11 +288,9 @@
 
             <div class="lx-divider" id="googleSignInSeparator">หรือเข้าสู่ระบบด้วย</div>
             <div class="lx-others">
-              <div class="lx-other">
-                <div id="googleSignInBtn">
-                  <button type="button" onclick="triggerGoogleSignInPrompt()" id="googleFallbackBtn"
-                    aria-label="เข้าสู่ระบบด้วย Google">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
+              <a href="/api/auth/google/login-init" id="googleRedirectLoginBtn" class="lx-other" aria-label="เข้าสู่ระบบด้วย Google">
+                <span class="lx-tile">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path fill="#4285F4"
                       d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                     <path fill="#34A853"
@@ -295,10 +300,9 @@
                     <path fill="#EA4335"
                       d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                   </svg>
-                  </button>
-                </div>
+                </span>
                 Google
-              </div>
+              </a>
               <a href="/api/line/login-init" id="lineLoginBtn" class="lx-other" aria-label="เข้าสู่ระบบด้วย LINE">
                 <span class="lx-tile">
                   <svg class="lx-line-logo" viewBox="0 0 24 24" aria-hidden="true">
@@ -340,6 +344,21 @@
               <i data-lucide="arrow-left"></i> กลับไปใช้รหัสผ่าน
             </button>
           </div>
+
+          <!-- Post-Login Workspace Picker (แสดงเฉพาะบัญชีที่สังกัด ≥ 2 องค์กร) -->
+          <div id="orgSelectPanel" class="lx-org-pick hidden">
+            <h2 class="lx-title">เลือกองค์กรที่ต้องการเข้าใช้งาน</h2>
+            <p class="lx-org-sub" id="orgSelectAccountLabel">เลือกพื้นที่ทำงานที่ต้องการเข้าสู่ระบบ</p>
+            <div id="orgSelectList" class="lx-org-list" role="list"></div>
+            <div class="lx-org-actions">
+              <button type="button" class="lx-org-create-btn" onclick="openCreateOrgModal()">
+                <i data-lucide="plus-circle"></i> สร้างองค์กรใหม่
+              </button>
+              <button type="button" class="lx-qr-back" onclick="logoutFromOrgPicker()">
+                <i data-lucide="log-out"></i> เปลี่ยนบัญชี / ออกจากระบบ
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -364,6 +383,27 @@
         <label>API Key<input id="apiKeyInput" type="password" class="ui-input" placeholder="AIza" autocomplete="off"></label>
       </div>
       <footer><button class="ui-btn main" id="saveApiKeyBtn">บันทึก</button></footer>
+    </form>
+  </div>
+
+  <!-- Create New Organization Modal (ใช้ได้ทุกคน ทั้ง Member / Admin / Owner) -->
+  <div id="createOrgModal" class="ui ui-modal hidden" style="z-index:260">
+    <form role="dialog" aria-modal="true" aria-label="สร้างองค์กรใหม่" onsubmit="submitCreateOrgModal(); return false;">
+      <header>
+        <h2>สร้างองค์กรใหม่</h2>
+        <button type="button" class="ui-icon" data-close onclick="closeCreateOrgModal()" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <p class="ui-muted" style="margin-bottom:12px">ใช้อีเมลบัญชีเดิมของคุณในการสร้างองค์กรใหม่ คุณจะเป็นผู้ดูแล (Owner) ขององค์กรนี้ โดยข้อมูล แชท เอกสาร และ Google Drive จะแยกขาดจากองค์กรอื่น 100%</p>
+        <label>ชื่อองค์กร / บริษัท
+          <input id="newOrgNameInput" type="text" class="ui-input" placeholder="เช่น บริษัท ตัวอย่าง จำกัด" maxlength="80" autocomplete="organization" required>
+        </label>
+        <p id="createOrgError" class="hidden" style="color:#c62828;font-size:13px;margin-top:8px"></p>
+      </div>
+      <footer>
+        <button type="button" class="ui-btn" onclick="closeCreateOrgModal()">ยกเลิก</button>
+        <button type="submit" class="ui-btn main" id="submitCreateOrgBtn">สร้างองค์กร</button>
+      </footer>
     </form>
   </div>
 
@@ -437,13 +477,26 @@
     <!-- เมนูหลัก (สไตล์อยู่ใน /static/css/shell.css) -->
     <aside id="navSidebar">
       <div class="sb-head">
-        <span class="sb-logo"><i data-lucide="building-2"></i></span>
-        <b>OrgChat</b>
+        <button type="button" id="orgSwitcherBtn" class="sb-org-btn" popovertarget="orgSwitcherMenu" title="สลับหรือสร้างองค์กร">
+          <span class="sb-logo"><i data-lucide="building-2"></i></span>
+          <b id="sidebarOrgName">OrgChat</b>
+          <i data-lucide="chevrons-up-down" class="sb-org-chev"></i>
+        </button>
         <button type="button" id="nav-notifications" class="sb-icon" data-view="notifications" onclick="showView('notifications')" title="การแจ้งเตือน" aria-label="การแจ้งเตือน">
           <i data-lucide="bell"></i><span id="navNotifBadge" class="sb-count hidden">0</span>
         </button>
         <button type="button" id="sidebarCollapseBtn" class="sb-icon" title="ย่อหรือขยายเมนู" aria-label="ย่อหรือขยายเมนู">
           <i data-lucide="panel-left" id="collapseBtnIcon"></i>
+        </button>
+      </div>
+
+      <div id="orgSwitcherMenu" popover>
+        <div class="sb-org-menu-title">องค์กรของคุณ</div>
+        <div id="orgSwitcherList" class="sb-org-menu-list"></div>
+        <hr>
+        <button type="button" class="nav-item sb-org-create-item" onclick="openCreateOrgModal()" popovertarget="orgSwitcherMenu" popovertargetaction="hide">
+          <i data-lucide="plus-circle"></i>
+          <span>สร้างองค์กรใหม่</span>
         </button>
       </div>
 
@@ -480,15 +533,14 @@
           {{ nav('reply-assistant', 'message-square-quote', 'ช่วยตอบแชทลูกค้า') }}
           {{ nav_pro('viz', 'chart-line', 'วิเคราะห์ข้อมูล') }}
         </details>
-        {% if is_org_admin or is_admin or is_superadmin %}
-        <details name="nav" class="g-admin">
+        <details name="nav" class="g-admin{{ '' if (is_org_admin or is_admin or is_superadmin) else ' hidden' }}" id="nav-group-admin">
           <summary title="ผู้ดูแล"><i data-lucide="shield"></i><span>ผู้ดูแล</span></summary>
           {{ nav('org', 'users-round', 'จัดการองค์กร', '' if (is_org_admin or is_admin) else 'hidden') }}
+          {{ nav('salary-cert', 'badge-check', 'หนังสือรับรองเงินเดือน', '' if (is_org_admin or is_admin or is_superadmin) else 'hidden') }}
           {{ nav('admin', 'gauge', 'แผงควบคุม', '' if is_admin else 'hidden') }}
           {{ nav('line-groups', 'message-circle', 'LINE', '' if (is_admin or is_org_admin) else 'hidden') }}
           {% if is_superadmin %}{{ nav('super-admin', 'crown', 'Super Admin') }}{% endif %}
         </details>
-        {% endif %}
       </nav>
 
       <button type="button" id="sidebarUserBox" popovertarget="userMenu" title="บัญชีและการตั้งค่า">
@@ -522,6 +574,11 @@
         <div class="flex flex-col items-center flex-1 min-w-0 px-2">
           <span id="mobileHeaderTitle"
             class="font-bold text-sm tracking-tight text-surface-900 dark:text-white truncate">หน้าหลัก</span>
+          <button type="button" id="mobileOrgSwitcherBtn" popovertarget="orgSwitcherMenu"
+            class="inline-flex items-center gap-1 text-[11px] text-surface-500 dark:text-surface-400 hover:text-brand-600 truncate max-w-full">
+            <span id="mobileOrgName" class="truncate">OrgChat</span>
+            <i data-lucide="chevrons-up-down" class="w-3 h-3 shrink-0"></i>
+          </button>
           <span id="mobilePlanBadge"
             class="hidden px-1.5 py-px rounded text-[8px] font-extrabold uppercase tracking-wider bg-brand-100 text-brand-700 dark:bg-brand-900/50 dark:text-brand-300 mt-px">FREE</span>
         </div>
@@ -1961,6 +2018,141 @@
       {{ doc_form('docReplacement', 'ใบแทนใบเสร็จ', True) }}
     </section>
 
+    <!-- 📄 SALARY CERTIFICATE (หนังสือรับรองเงินเดือน) -->
+    <section id="view-salary-cert" class="view ui g-admin hidden">
+      <div class="ui-wrap fit">
+        <header class="ui-head">
+          <h1>หนังสือรับรองเงินเดือน</h1>
+          <button type="button" class="ui-btn" onclick="salaryCertExport('drive', this)">บันทึกและเก็บลง Drive</button>
+          <button type="button" class="ui-btn main" onclick="salaryCertExport('save', this)">ดาวน์โหลด PDF</button>
+        </header>
+        <div class="ui-tabs">
+          <button type="button" id="scTabForm" class="active" onclick="switchScTab('form')">ออกเอกสาร</button>
+          <button type="button" id="scTabHistory" onclick="switchScTab('history')">ประวัติที่เคยออก</button>
+        </div>
+
+        <form id="salaryCertForm" class="doc-form" oninput="salaryCertDraw()" onsubmit="event.preventDefault(); salaryCertExport('save', event.submitter)">
+          <div id="scFormPanel" class="ui-cols half">
+            <div>
+              <section class="ui-card ui-form">
+                <div class="ui-bar" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+                  <div class="sc-seg" role="group" aria-label="ภาษาเอกสาร">
+                    <button type="button" class="active" data-sc-lang="th" onclick="scSetLang('th')">ภาษาไทย</button>
+                    <button type="button" data-sc-lang="en" onclick="scSetLang('en')">English</button>
+                  </div>
+                  <div class="sc-seg" role="group" aria-label="รูปแบบการลงนาม">
+                    <button type="button" class="active" data-sc-sign="wet" onclick="scSetSignMode('wet')">พิมพ์เซ็นสด</button>
+                    <button type="button" data-sc-sign="digital" onclick="scSetSignMode('digital')">ลายเซ็นดิจิทัล</button>
+                  </div>
+                </div>
+                <input type="hidden" name="lang" value="th">
+                <input type="hidden" name="sign_mode" value="wet">
+                <input type="hidden" name="employee_username" value="">
+                <div class="ui-form two">
+                  <label>เลขที่เอกสาร<input name="doc_no" class="ui-input" required></label>
+                  <label>วันที่ออกหนังสือ<input type="date" name="issue_date" class="ui-input" required></label>
+                </div>
+              </section>
+
+              <section class="ui-card ui-form">
+                <h2>ข้อมูลพนักงาน</h2>
+                <div class="ui-form two">
+                  <label class="all">เลือกพนักงานในองค์กร
+                    <select id="scMemberSelect" class="ui-input" onchange="scPickMember(this)">
+                      <option value="">-- เลือกจากรายชื่อพนักงาน --</option>
+                    </select>
+                  </label>
+                  <label>คำนำหน้า<input name="employee_prefix" class="ui-input" placeholder="นาย / นางสาว / Mr. / Ms."></label>
+                  <label>ชื่อ–นามสกุลพนักงาน<input name="employee_name" class="ui-input" required></label>
+                  <label>เลขบัตรประชาชน / Passport<input name="id_card_or_passport" class="ui-input"></label>
+                  <label>สัญชาติ (สำหรับ EN)<input name="nationality" class="ui-input" placeholder="Thai"></label>
+                  <label>ตำแหน่งงาน<input name="position" class="ui-input"></label>
+                  <label>แผนก<input name="department" class="ui-input"></label>
+                  <label>สถานะการจ้าง
+                    <select name="employment_type" class="ui-input">
+                      <option value="full_time">พนักงานประจำ</option>
+                      <option value="contract">พนักงานสัญญาจ้าง</option>
+                      <option value="probation">พนักงานทดลองงาน</option>
+                    </select>
+                  </label>
+                  <label>วันเริ่มงาน<input type="date" name="start_date" class="ui-input"></label>
+                </div>
+              </section>
+
+              <section class="ui-card ui-form">
+                <header style="display:flex;align-items:center;justify-content:space-between">
+                  <h2>รายได้ต่อเดือน (ก่อนหักภาษี)</h2>
+                  <b id="scTotalDisplay" style="color:var(--ink)">0.00 บาท</b>
+                </header>
+                <div class="ui-form two">
+                  <label>เงินเดือนพื้นฐาน (บาท)<input type="number" step="0.01" min="0" name="base_salary" class="ui-input" required></label>
+                  <label>ค่าตำแหน่ง (บาท)<input type="number" step="0.01" min="0" name="allowance_position" class="ui-input"></label>
+                  <label>ชื่อรายได้ประจำอื่นๆ<input name="allowance_other_label" class="ui-input" placeholder="เช่น ค่าพาหนะ / ค่าครองชีพ"></label>
+                  <label>จำนวนเงิน (บาท)<input type="number" step="0.01" min="0" name="allowance_other" class="ui-input"></label>
+                </div>
+              </section>
+
+              <section class="ui-card ui-form">
+                <h2>วัตถุประสงค์และผู้รับ</h2>
+                <div class="ui-form two">
+                  <label class="all">เรียน (ผู้รับหนังสือ)<input name="addressee" class="ui-input" placeholder="ผู้เกี่ยวข้อง / ธนาคาร / สถานทูต"></label>
+                  <label class="all">วัตถุประสงค์
+                    <select name="purpose" class="ui-input" onchange="salaryCertDraw()">
+                      <option value="bank_loan">ขอสินเชื่อ / บัตรเครดิต</option>
+                      <option value="visa">ขอวีซ่าเดินทางต่างประเทศ</option>
+                      <option value="general">ทำธุรกรรมทั่วไป</option>
+                      <option value="custom">ระบุเอง</option>
+                    </select>
+                  </label>
+                  <label id="scCustomPurposeBox" class="all hidden">ระบุวัตถุประสงค์<input name="purpose_custom" class="ui-input"></label>
+                </div>
+                <div id="scVisaBox" class="ui-form two hidden" style="padding-top:4px">
+                  <label>วันเริ่มลาเดินทาง<input type="date" name="visa_leave_start" class="ui-input"></label>
+                  <label>วันสิ้นสุดการลา<input type="date" name="visa_leave_end" class="ui-input"></label>
+                  <label class="all">กำหนดกลับเข้าทำงาน<input type="date" name="visa_return_date" class="ui-input"></label>
+                </div>
+              </section>
+
+              <section class="ui-card ui-form">
+                <h2>ผู้มีอำนาจลงนาม</h2>
+                <div class="ui-form two">
+                  <label>ชื่อ–นามสกุลผู้ลงนาม<input name="signatory_name" class="ui-input"></label>
+                  <label>ตำแหน่งผู้ลงนาม<input name="signatory_position" class="ui-input" placeholder="ผู้จัดการฝ่ายทรัพยากรบุคคล"></label>
+                  <label class="all">เบอร์ติดต่อ HR (สำหรับตรวจสอบ)<input name="hr_phone" class="ui-input"></label>
+                </div>
+              </section>
+
+              <details class="ui-card">
+                <summary><h2>ข้อมูลหัวกระดาษบริษัท</h2></summary>
+                <div class="ui-form two" style="padding-top:8px">
+                  <label class="all">ชื่อบริษัท (ไทย)<input name="company_name" class="ui-input"></label>
+                  <label class="all">Company Name (English)<input name="company_name_en" class="ui-input"></label>
+                  <label class="all">ที่อยู่<textarea name="company_addr" class="ui-input" rows="2"></textarea></label>
+                  <label>เลขประจำตัวผู้เสียภาษี<input name="company_tax" class="ui-input" inputmode="numeric"></label>
+                  <label>โทรศัพท์<input name="company_phone" class="ui-input"></label>
+                  <label class="all">อีเมล<input name="company_email" class="ui-input"></label>
+                </div>
+                <button type="button" class="ui-link" onclick="showView('org'); loadOrgMembers(); switchOrgTab('business')">ตั้งค่าโลโก้และลายเซ็นองค์กร</button>
+              </details>
+            </div>
+
+            <div class="doc-side">
+              <div class="paper-box"><div class="paper-fit"><div class="paper sc-paper"></div></div></div>
+              <div class="ui-bar">
+                <button type="button" class="ui-link" onclick="salaryCertExport('open', this)">เปิดเต็มจอหรือพิมพ์</button>
+                <button type="button" class="ui-link" onclick="salaryCertExport('drive', this)">เก็บลง Google Drive</button>
+                <button type="button" class="ui-link" onclick="salaryCertReset()" style="margin-left:auto">ล้างข้อมูล</button>
+              </div>
+            </div>
+          </div>
+        </form>
+
+        <div id="scHistoryPanel" class="ui-card hidden">
+          <div id="scHistoryBody"><p class="ui-empty">ยังไม่มีประวัติหนังสือรับรองเงินเดือน</p></div>
+        </div>
+      </div>
+    </section>
+
     <!-- 👥 CRM -->
     <section id="view-crm" class="view ui g-money hidden">
       <div class="ui-wrap fit">
@@ -2538,6 +2730,14 @@
   <!-- 📱 Mobile More Menu Modal -->
   <div id="mobileMenuModal" class="hidden" onclick="if (event.target.closest('button, .mm-back')) this.classList.add('hidden')">
     <div class="mm-sheet">
+      <div class="mm-org-bar">
+        <div class="mm-org-info">
+          <small>องค์กรปัจจุบัน</small>
+          <b id="mobileMenuOrgName">OrgChat</b>
+        </div>
+        <button type="button" onclick="event.stopPropagation(); const m = document.getElementById('mobileMenuModal'); if (m) m.classList.add('hidden'); const menu = document.getElementById('orgSwitcherMenu'); if (menu && typeof menu.showPopover === 'function') menu.showPopover();">สลับองค์กร</button>
+        <button type="button" class="primary" onclick="event.stopPropagation(); const m = document.getElementById('mobileMenuModal'); if (m) m.classList.add('hidden'); if (typeof openCreateOrgModal === 'function') openCreateOrgModal();">+ สร้าง</button>
+      </div>
       {%- macro tile(view, icon, label, attrs='') -%}
       {%- set pro = view in ['dashboard', 'drive', 'viz'] -%}
       <button type="button" class="mobile-menu-row{{ ' perk' if pro }}{{ ' pro-off' if pro and org_plan == 'free' }}" onclick="showView('{{ view }}')" {{ 'data-pro' if pro }} {{ attrs|safe }}><i data-lucide="{{ icon }}"></i><span>{{ label }}</span>{% if pro %}<i data-lucide="sparkle" class="perk-ic"></i><span class="sr-only">สิทธิ์จากแพ็กเกจ Pro</span>{% endif %}</button>
@@ -2556,11 +2756,13 @@
         {{ tile('org', 'users-round', 'จัดการองค์กร', 'id="nav-org-mobile"') }}
         {{ tile('line-groups', 'message-circle', 'LINE', 'id="nav-line-groups-mobile"') }}
         {% endif %}
+        <button type="button" id="nav-salary-cert-mobile" onclick="showView('salary-cert')" class="mobile-menu-row{{ '' if (is_org_admin or is_admin or is_superadmin) else ' hidden' }}"><i data-lucide="badge-check"></i><span>หนังสือรับรองเงินเดือน</span></button>
         <button type="button" id="nav-admin-mobile" onclick="showView('admin')" class="mobile-menu-row hidden"><i data-lucide="gauge"></i><span>แผงควบคุม</span></button>
         <button type="button" id="nav-superadmin-mobile" onclick="showView('super-admin')" class="mobile-menu-row {{ '' if is_superadmin else 'hidden' }}"><i data-lucide="crown"></i><span>Super Admin</span></button>
         {{ tile('settings', 'settings', 'การตั้งค่า') }}
         {{ tile('plan', 'credit-card', 'แพ็กเกจ', 'id="nav-plan-mobile"') }}
         <button type="button" class="mobile-menu-row" onclick="openHelp()"><i data-lucide="circle-help"></i><span>ช่วยเหลือ</span></button>
+        <a class="mobile-menu-row" href="/static/docs/OrgChat_User_Manual_TH.pdf" target="_blank" rel="noopener" style="text-decoration:none"><i data-lucide="book-open-text"></i><span>คู่มือ PDF</span></a>
         <button type="button" class="mobile-menu-row" onclick="document.getElementById('logoutBtn').click()"><i data-lucide="log-out"></i><span>ออกจากระบบ</span></button>
       </div>
     </div>
@@ -2636,12 +2838,12 @@
   <script src="/static/js/core.js?v=c3157a71"></script>
   <script src="/static/js/sound-fx.js?v=52cafa16"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20dd35b7"></script>
+  <script src="/static/js/chat.js?v=sc2026c"></script>
   <script src="/static/js/teamwork.js?v=0cdc178c"></script>
   <script src="/static/js/audit_labels.js?v=c8814af7"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=f98c0ee8"></script>
-  <script src="/static/js/org.js"></script>
+  <script src="/static/js/org.js?v=sc2026c"></script>
   <script src="/static/js/org_company.js"></script>
   <script src="/static/js/line-oa.js?v=1e7e1948"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>
@@ -2650,7 +2852,8 @@
   <script src="/static/js/attendance.js?v=e4a4b01a"></script>
   <script src="/static/js/plans-modal.js?v=727b9cdc"></script>
   <script src="/static/js/sheets-reconcile.js?v=7c47a609"></script>
-  <script src="/static/js/financial-dashboard.js?v=0ed39b4a"></script>
+  <script src="/static/js/financial-dashboard.js?v=guide2026g"></script>
+  <script src="/static/js/salary-cert.js?v=sc2026b"></script>
   <!-- 🌩️ Weather Detail Modal -->
   <div id="weatherDetailModal" class="ui ui-modal hidden">
     <div role="dialog" aria-modal="true" aria-labelledby="weatherTitle">
@@ -2711,13 +2914,20 @@
   <!-- ทัวร์แนะนำ -->
   <div id="tourSpot" hidden></div>
   <div id="tourCard" class="ui" role="dialog" aria-labelledby="tTitle" hidden>
-    <h2 id="tTitle"></h2>
-    <p id="tBody"></p>
-    <footer>
+    <div class="tour-top">
       <small id="tStep"></small>
-      <button type="button" class="ui-btn" onclick="endTour()">ปิด</button>
-      <button type="button" class="ui-btn" id="tPrev" onclick="tourGo(-1)">ย้อนกลับ</button>
-      <button type="button" class="ui-btn main" id="tNext" onclick="tourGo(1)"></button>
+      <button type="button" class="tour-close" onclick="endTour()" title="ปิด" aria-label="ปิด">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <h2 id="tTitle"></h2>
+    <div id="tBody"></div>
+    <footer>
+      <button type="button" class="tour-skip" onclick="endTour()">ข้าม</button>
+      <span class="tour-nav-btns">
+        <button type="button" class="ui-btn" id="tPrev" onclick="tourGo(-1)">ย้อนกลับ</button>
+        <button type="button" class="ui-btn main" id="tNext" onclick="tourGo(1)"></button>
+      </span>
     </footer>
   </div>
 
@@ -2725,13 +2935,17 @@
   <div id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
     <div class="help-box">
       <div class="help-head">
-        <h2 id="helpTitle">ศูนย์ช่วยเหลือ</h2>
+        <h2 id="helpTitle">ศูนย์ช่วยเหลือและคู่มือการใช้งาน</h2>
         <button type="button" class="help-close" onclick="closeHelp()" aria-label="ปิด">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             aria-hidden="true">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
         </button>
+        <div class="help-actions">
+          <button type="button" class="help-act-btn primary help-act-tour" onclick="startTour()">เริ่มทัวร์แนะนำระบบทีละขั้น</button>
+          <a class="help-act-btn" href="/static/docs/OrgChat_User_Manual_TH.pdf" target="_blank" rel="noopener">เปิดอ่านคู่มือ (PDF)</a>
+        </div>
         <div class="help-search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             aria-hidden="true">

@@ -138,8 +138,36 @@ LINE_CONFIG_FILE = "line_config.json"
 
 
 
-def send_line_push_notification(target_username, title, text, fields=None, flex_bubble=None):
-    """Sends a one-to-one message to a specific user via LINE."""
+def _get_multi_org_label(target_username: str, org_id: int | None) -> str | None:
+    """Return the org name ONLY when target_username belongs to >= 2 organizations.
+    Single-org users get None so their LINE notifications remain clean and unchanged.
+    """
+    if not target_username or not org_id:
+        return None
+    try:
+        orgs = database.get_user_orgs(target_username) or []
+        if len(orgs) <= 1:
+            return None
+        match = next((o for o in orgs if int(o["id"]) == int(org_id)), None)
+        if match and match.get("name"):
+            return match["name"]
+        org_info = database.get_org(int(org_id))
+        return org_info.get("name") if org_info else None
+    except Exception:
+        return None
+
+
+from routes.line_design_system import (
+    ds_bubble, ds_kv_list, ds_button, ds_callout, ds_strip_emojis, ds_inject_org_label,
+)
+
+def _apply_org_badge_to_flex(flex_contents: dict, org_label: str) -> dict:
+    """Attach a clean plain-text org label (zero emojis) ONLY for multi-org recipients."""
+    return ds_inject_org_label(flex_contents, org_label)
+
+
+def send_line_push_notification(target_username, title, text, fields=None, flex_bubble=None, org_id=None):
+    """Sends a one-to-one message to a specific user via LINE (auto-tags org name ONLY if user has >= 2 orgs)."""
     line_id = database.get_line_id_by_username(target_username)
     if not line_id:
         logger.info(f"ℹ️ [LINE Push] Target user '{target_username}' has no linked LINE ID. Skipping.")
@@ -150,16 +178,23 @@ def send_line_push_notification(target_username, title, text, fields=None, flex_
         logger.warning(f"⚠️ [LINE Push] Missing Channel Access Token for '{target_username}'.")
         return
 
+    org_label = _get_multi_org_label(target_username, org_id)
+    clean_title = ds_strip_emojis(title) or "แจ้งเตือน"
+    alt_prefix = f"[{org_label}] " if org_label else ""
+
     url = "https://api.line.me/v2/bot/message/push"
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
     
     if flex_bubble:
-        msg = {"type": "flex", "altText": f"แจ้งเตือน: {title}", "contents": clean_flex_payload(flex_bubble)}
+        contents = _apply_org_badge_to_flex(clean_flex_payload(flex_bubble), org_label) if org_label else clean_flex_payload(flex_bubble)
+        msg = {"type": "flex", "altText": f"{alt_prefix}{clean_title}"[:400], "contents": contents}
     elif fields:
-        flex_contents = create_line_flex_bubble(title, "การแจ้งเตือนส่วนตัว", fields, color="#E67E22")
-        msg = {"type": "flex", "altText": f"แจ้งเตือน: {title}", "contents": flex_contents}
+        sub = "การแจ้งเตือน"
+        flex_contents = create_line_flex_bubble(clean_title, sub, fields, org_label=org_label)
+        msg = {"type": "flex", "altText": f"{alt_prefix}{clean_title}"[:400], "contents": flex_contents}
     else:
-        msg = {"type": "text", "text": f"🔔 {title}\n{text}"}
+        prefix = f"[{org_label}] " if org_label else ""
+        msg = {"type": "text", "text": f"{prefix}{clean_title}\n{text}"}
         
     try:
         res = requests.post(url, headers=headers, json={"to": line_id, "messages": [msg]}, timeout=10)
@@ -478,27 +513,23 @@ def broadcast_line_announcement(title, text, fields=None, org_id=None):
     
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
     
+    clean_title = ds_strip_emojis(title) or "ประกาศองค์กร"
     if fields:
-        flex_contents = create_line_flex_bubble(title, "📢 กำหนดการสาธารณะใหม่", fields, color="#2563eb")
-        msg_payload = {"type": "flex", "altText": f"📅 {title}", "contents": flex_contents}
+        flex_contents = create_line_flex_bubble(clean_title, "กำหนดการสาธารณะใหม่", fields, theme="work")
+        msg_payload = {"type": "flex", "altText": clean_title[:400], "contents": flex_contents}
     else:
         msg_payload = {
             "type": "flex",
-            "altText": title,
-            "contents": {
-                "type": "bubble",
-                "body": {
-                    "type": "box", "layout": "vertical", "contents": [
-                        { "type": "text", "text": f"📢 {title}", "size": "sm", "color": "#2563eb", "weight": "bold" },
-                        { "type": "text", "text": text, "wrap": True, "margin": "md", "size": "sm", "lineSpacing": "6px", "color": "#334155" }
-                    ]
-                },
-                "footer": {
-                    "type": "box", "layout": "vertical", "contents": [
-                        { "type": "text", "text": "เปิดแอปเพื่อดูรายละเอียดเพิ่มเติม", "size": "xxs", "color": "#94a3b8", "align": "center" }
-                    ]
-                }
-            }
+            "altText": clean_title[:400],
+            "contents": ds_bubble(
+                theme="admin",
+                category_label="ประกาศองค์กร",
+                title=clean_title,
+                body_blocks=[
+                    {"type": "text", "text": str(text or "-"), "wrap": True, "size": "sm", "color": "#1B1F27"}
+                ],
+                footer_note="OrgChat · เปิดดูรายละเอียดเพิ่มเติมในระบบ",
+            ),
         }
         
     # 1. Send ONLY to users who have linked their LINE account to the system
@@ -551,27 +582,23 @@ def push_to_org_line_groups(org_id, title, subtitle="", fields=None, color="#256
     
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
     
+    clean_title = ds_strip_emojis(title) or "แจ้งเตือน"
+    clean_sub = ds_strip_emojis(subtitle) or "แจ้งเตือนจากระบบ"
     if fields and isinstance(fields, dict):
-        flex_contents = create_line_flex_bubble(title, subtitle or "📢 แจ้งเตือนจากระบบ", fields, color=color)
-        msg_payload = {"type": "flex", "altText": f"📅 {title}", "contents": flex_contents}
+        flex_contents = create_line_flex_bubble(clean_title, clean_sub, fields, color=color)
+        msg_payload = {"type": "flex", "altText": clean_title[:400], "contents": flex_contents}
     else:
         msg_payload = {
             "type": "flex",
-            "altText": title,
-            "contents": {
-                "type": "bubble",
-                "body": {
-                    "type": "box", "layout": "vertical", "contents": [
-                        { "type": "text", "text": f"📅 {title}", "size": "sm", "color": color, "weight": "bold" },
-                        { "type": "text", "text": str(subtitle), "wrap": True, "margin": "md", "size": "sm", "lineSpacing": "6px", "color": "#334155" }
-                    ]
-                },
-                "footer": {
-                    "type": "box", "layout": "vertical", "contents": [
-                        { "type": "text", "text": "📌 OrgChat — ปฏิทินและกำหนดการองค์กร", "size": "xxs", "color": "#94a3b8", "align": "center" }
-                    ]
-                }
-            }
+            "altText": clean_title[:400],
+            "contents": ds_bubble(
+                theme="work",
+                category_label="แจ้งเตือนองค์กร",
+                title=clean_title,
+                body_blocks=[
+                    {"type": "text", "text": str(subtitle or "-"), "wrap": True, "size": "sm", "color": "#1B1F27"}
+                ],
+            ),
         }
         
     try:
@@ -606,7 +633,7 @@ def send_meeting_reminder_line(schedule, minutes_before=30):
     bubble = create_meeting_reminder_flex_bubble(schedule, minutes_before=minutes_before)
     msg = {
         "type": "flex",
-        "altText": f"⏰ แจ้งเตือนนัดหมาย: {schedule.get('title')}",
+        "altText": f"แจ้งเตือนนัดหมาย: {ds_strip_emojis(schedule.get('title'))}"[:400],
         "contents": bubble
     }
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
@@ -626,11 +653,20 @@ def send_meeting_reminder_line(schedule, minutes_before=30):
             except Exception as e:
                 logger.error(f"[send_meeting_reminder_line] group push error: {e}")
 
-    # 2. If target user has LINE user ID
+    # 2. If target user has LINE user ID (add org badge ONLY if user belongs to >= 2 orgs)
     line_uid = schedule.get("line_user_id")
     if line_uid:
         try:
-            r = requests.post("https://api.line.me/v2/bot/message/push", headers=headers, json={"to": line_uid, "messages": [msg]}, timeout=10)
+            user_msg = msg
+            u_name = database.get_username_by_line_id(line_uid)
+            u_org_label = _get_multi_org_label(u_name, org_id) if u_name else None
+            if u_org_label:
+                user_msg = {
+                    "type": "flex",
+                    "altText": f"[{u_org_label}] แจ้งเตือนนัดหมาย: {ds_strip_emojis(schedule.get('title'))}"[:400],
+                    "contents": _apply_org_badge_to_flex(bubble, u_org_label),
+                }
+            r = requests.post("https://api.line.me/v2/bot/message/push", headers=headers, json={"to": line_uid, "messages": [user_msg]}, timeout=10)
             if r.status_code == 200:
                 sent = True
         except Exception as e:
@@ -656,13 +692,14 @@ def check_line_user_permission(user_id, permission_required, reply_token, group_
         reply_to_line(reply_token, msg, dest_id=target_dest)
         return False, None
 
-    st = database.get_user_setting(username) or {}
+    perm_org_id = get_line_org_id(user_id, group_id)
+    st = database.get_user_setting(username, org_id=perm_org_id) or {}
     if not st.get("is_active", 1):
         msg = "⚠️ ขออภัยค่ะ บัญชีผู้ใช้ของคุณถูกระงับการใช้งานชั่วคราว กรุณาติดต่อผู้ดูแลระบบนะคะ"
         reply_to_line(reply_token, msg, dest_id=target_dest)
         return False, None
 
-    perms_str = database.get_line_permissions(username)
+    perms_str = database.get_line_permissions(username, org_id=perm_org_id)
     perms = [p.strip() for p in perms_str.split(",") if p.strip()]
     if permission_required not in perms:
         msg = f"⚠️ ขออภัยค่ะพี่ บัญชีของพี่ไม่มีสิทธิ์ในการใช้งานฟีเจอร์ '{permission_required}' ผ่าน LINE ค่ะ กรุณาติดต่อ Admin เพื่อเปิดสิทธิ์ให้นะคะ"
@@ -958,79 +995,26 @@ def process_line_event(event_data):
                     )
 
 
-            flex_card = {
-                "type": "bubble",
-                "size": "mega",
-                "header": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "backgroundColor": "#0F172A",
-                    "paddingAll": "20px",
-                    "contents": [
-                        {"type": "text", "text": "TIME ATTENDANCE", "color": "#94A3B8", "weight": "bold", "size": "xs"},
-                        {"type": "text", "text": f"บันทึกเวลา{check_type_th}", "color": "#FFFFFF", "weight": "bold", "size": "lg", "margin": "xs"}
-                    ]
-                },
-                "body": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "backgroundColor": "#FFFFFF",
-                    "paddingAll": "20px",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "spacing": "sm",
-                            "contents": [
-                                {
-                                    "type": "box",
-                                    "layout": "baseline",
-                                    "contents": [
-                                        {"type": "text", "text": "พนักงาน", "color": "#64748B", "size": "xs", "flex": 3},
-                                        {"type": "text", "text": str(sender_username), "color": "#0F172A", "size": "xs", "weight": "bold", "flex": 7}
-                                    ]
-                                },
-                                {
-                                    "type": "box",
-                                    "layout": "baseline",
-                                    "contents": [
-                                        {"type": "text", "text": "เวลาบันทึก", "color": "#64748B", "size": "xs", "flex": 3},
-                                        {"type": "text", "text": f"{now_dt.strftime('%d/%m/%Y')} เวลา {time_str} น.", "color": "#0F172A", "size": "xs", "weight": "bold", "flex": 7}
-                                    ]
-                                },
-                                {
-                                    "type": "box",
-                                    "layout": "baseline",
-                                    "contents": [
-                                        {"type": "text", "text": "สถานะ", "color": "#64748B", "size": "xs", "flex": 3},
-                                        {"type": "text", "text": status_badge, "color": status_color, "size": "xs", "weight": "bold", "flex": 7}
-                                    ]
-                                },
-                                {
-                                    "type": "box",
-                                    "layout": "baseline",
-                                    "contents": [
-                                        {"type": "text", "text": "ระยะห่างออฟฟิศ", "color": "#64748B", "size": "xs", "flex": 3},
-                                        {"type": "text", "text": f"{distance:,.1f} เมตร", "color": "#334155", "size": "xs", "flex": 7}
-                                    ]
-                                },
-                                {
-                                    "type": "box",
-                                    "layout": "baseline",
-                                    "contents": [
-                                        {"type": "text", "text": "สถานที่", "color": "#64748B", "size": "xs", "flex": 3},
-                                        {"type": "text", "text": str(address)[:40], "color": "#64748B", "size": "xxs", "wrap": True, "flex": 7}
-                                    ]
-                                }
-                            ]
-                        }
-                    ]
-                }
-            }
+            _att_pill_text = ds_strip_emojis(status_badge) or "บันทึกแล้ว"
+            _att_tone = "warn" if status in ("outside_geofence", "late") else "ok"
+            flex_card = ds_bubble(
+                theme="work",
+                category_label="ลงเวลาทำงาน",
+                title=f"บันทึกเวลา{check_type_th}",
+                status_pill=(_att_pill_text, _att_tone),
+                body_blocks=[
+                    ds_kv_list([
+                        ("พนักงาน", str(sender_username)),
+                        ("เวลาบันทึก", f"{now_dt.strftime('%d/%m/%Y')} {time_str} น."),
+                        ("ระยะห่างออฟฟิศ", f"{distance:,.1f} เมตร"),
+                        ("สถานที่", str(address)[:60]),
+                    ], label_flex=3, value_flex=5),
+                ],
+            )
 
             reply_to_line(reply_token, {
                 "type": "flex",
-                "altText": f"⏰ บันทึกเวลา{check_type_th}: {status_badge}",
+                "altText": f"บันทึกเวลา{check_type_th}: {_att_pill_text}",
                 "contents": flex_card
             })
             return "OK", 200
@@ -1136,48 +1120,41 @@ def process_line_event(event_data):
                     RedisManager.set_pending_files(b_key, pending_for_dest)
                     RedisManager.set_pending_files(did, pending_for_dest)
                     
-                    # Check for folder bypass (if group mapped with default folder)
+                    # Auto-First upload: use group default folder if configured, otherwise AI auto-categorization ("__AUTO__")
+                    _resolved_org_id = _org_id or get_line_org_id(uid, did if did.startswith(("C", "R")) else None) or 1
                     mapping = database.get_group_mapping(did) if did.startswith("C") else None
                     if mapping and mapping.get("default_folder_id"):
                         f_id = mapping.get("default_folder_id")
-                        f_name = mapping.get("default_folder_name") or "ใบเสร็จ/ใบกำกับภาษี"
+                        f_name = mapping.get("default_folder_name") or "ใบเสร็จ_ใบกำกับ"
                         logger.info(f"Bypassing folder selection for group {did}. Uploading to: {f_name} ({f_id})")
-                        show_loading_animation(did)
-                        try:
+                    else:
+                        f_id = "__AUTO__"
+                        f_name = "อัตโนมัติ (AI)"
+                        logger.info(f"Auto-First OCR mode for {did} (org={_resolved_org_id}): {len(pending_for_dest)} file(s)")
+
+                    show_loading_animation(did, loading_seconds=30)
+                    try:
+                        from celery_app import celery_app
+                        if not celery_app.conf.task_always_eager:
                             from tasks.upload_tasks import process_pending_uploads_task
                             process_pending_uploads_task.delay(pending_id, did, f_id, f_name, reply_tok)
-                        except Exception as _celery_err:
-                            logger.info(f"Celery/Redis unavailable ({_celery_err}). Running upload process synchronously in background thread.")
+                        else:
                             files = RedisManager.pop_pending_files(pending_id)
                             if files:
                                 threading.Thread(
                                     target=_process_pending_uploads_inner,
-                                    args=(pending_id, did, f_id, f_name, reply_tok, files, _upload_org_id)
+                                    args=(pending_id, did, f_id, f_name, reply_tok, files, _resolved_org_id),
+                                    daemon=True
                                 ).start()
-                    else:
-                        folder_flex = get_folder_flex_message(did, uploader_id=uid, pending_id=pending_id)
-                        drive_error = isinstance(folder_flex, dict) and folder_flex.pop("_drive_unavailable", False)
-
-                        sender_name = get_line_sender_name(did if did.startswith("C") else None, uid)
-                        name_prefix = f"พี่ {sender_name} คะ " if sender_name and sender_name != "Unknown" else "พี่คะ "
-
-                        if drive_error:
-                            if len(pending_for_dest) == 1:
-                                f_name = pending_for_dest[0]['name']
-                                msg = f"📥 {name_prefix}น้องพั้นได้รับไฟล์ '{f_name}' แล้วนะคะ\nแต่ยังอัปโหลดไม่ได้เพราะ Drive มีปัญหาค่ะ:"
-                            else:
-                                msg = f"📥 {name_prefix}น้องพั้นได้รับไฟล์ {len(pending_for_dest)} รายการแล้วนะคะ\nแต่ยังอัปโหลดไม่ได้เพราะ Drive มีปัญหาค่ะ:"
-                        else:
-                            if len(pending_for_dest) == 1:
-                                f_name = pending_for_dest[0]['name']
-                                msg = f"📥 {name_prefix}น้องพั้นได้รับไฟล์ '{f_name}' แล้วนะคะ\nกำลังอัปโหลดให้อยู่ค่ะ~ เลือกโฟลเดอร์ที่จะเก็บด้วยนะคะ:"
-                            else:
-                                msg = f"📥 {name_prefix}น้องพั้นได้รับไฟล์ {len(pending_for_dest)} รายการแล้วนะคะ\nกำลังอัปโหลดให้อยู่ค่ะ~ เลือกโฟลเดอร์ที่จะเก็บด้วยนะคะ:"
-
-                        if folder_flex:
-                            reply_to_line(reply_tok, [{"type": "text", "text": msg}, folder_flex])
-                        else:
-                            reply_to_line(reply_tok, msg)
+                    except Exception as _celery_err:
+                        logger.info(f"Celery/Redis unavailable ({_celery_err}). Running upload process synchronously in background thread.")
+                        files = RedisManager.pop_pending_files(pending_id)
+                        if files:
+                            threading.Thread(
+                                target=_process_pending_uploads_inner,
+                                args=(pending_id, did, f_id, f_name, reply_tok, files, _resolved_org_id),
+                                daemon=True
+                            ).start()
                 else:
                     reply_to_line(reply_tok, "❌ น้องพั้นดึงข้อมูลไฟล์ไม่สำเร็จค่ะ")
 
@@ -1196,91 +1173,20 @@ def process_line_event(event_data):
             if g_id:
                 flex_welcome = {
                     "type": "flex",
-                    "altText": "น้องพั้นยินดีต้อนรับค่ะ 💖",
-                    "contents": {
-                        "type": "bubble",
-                        "header": {
-                            "type": "box",
-                            "layout": "vertical",
-                            "backgroundColor": "#6366f1",
-                            "contents": [
-                                {
-                                    "type": "text",
-                                    "text": "🎉 ยินดีต้อนรับ",
-                                    "weight": "bold",
-                                    "size": "xl",
-                                    "color": "#ffffff"
-                                }
-                            ]
-                        },
-                        "body": {
-                            "type": "box",
-                            "layout": "vertical",
-                            "spacing": "md",
-                            "contents": [
-                                {
-                                    "type": "text",
-                                    "text": "น้องพั้นพร้อมช่วยวิเคราะห์และจัดเก็บเอกสารอัตโนมัติให้กลุ่มนี้แล้วค่ะ!",
-                                    "wrap": True,
-                                    "size": "sm",
-                                    "color": "#666666"
-                                },
-                                {
-                                    "type": "box",
-                                    "layout": "vertical",
-                                    "margin": "lg",
-                                    "spacing": "sm",
-                                    "contents": [
-                                        {
-                                            "type": "box",
-                                            "layout": "baseline",
-                                            "spacing": "sm",
-                                            "contents": [
-                                                {"type": "text", "text": "📌", "size": "sm", "flex": 1},
-                                                {"type": "text", "text": "รหัสกลุ่ม (Group ID) ของคุณคือ:", "wrap": True, "size": "sm", "color": "#111111", "weight": "bold", "flex": 9}
-                                            ]
-                                        },
-                                        {
-                                            "type": "text",
-                                            "text": g_id,
-                                            "wrap": True,
-                                            "size": "xs",
-                                            "color": "#ec4899",
-                                            "margin": "md",
-                                            "align": "center",
-                                            "weight": "bold"
-                                        }
-                                    ]
-                                }
-                            ]
-                        },
-                        "footer": {
-                            "type": "box",
-                            "layout": "vertical",
-                            "spacing": "sm",
-                            "contents": [
-                                {
-                                    "type": "button",
-                                    "style": "primary",
-                                    "color": "#6366f1",
-                                    "action": {
-                                        "type": "uri",
-                                        "label": "ไปตั้งค่า Web Portal",
-                                        "uri": "https://openchat.sbs/dashboard"
-                                    }
-                                },
-                                {
-                                    "type": "button",
-                                    "style": "secondary",
-                                    "action": {
-                                        "type": "message",
-                                        "label": "ดูรหัสกลุ่ม",
-                                        "text": "รหัสกลุ่ม"
-                                    }
-                                }
-                            ]
-                        }
-                    }
+                    "altText": "OrgChat พร้อมใช้งานในกลุ่มนี้แล้ว",
+                    "contents": ds_bubble(
+                        theme="main",
+                        category_label="เชื่อมต่อกลุ่ม LINE",
+                        title="ยินดีต้อนรับสู่ OrgChat",
+                        subtitle="ระบบพร้อมช่วยวิเคราะห์และจัดเก็บเอกสารอัตโนมัติ",
+                        body_blocks=[
+                            ds_callout(g_id, tone="info", title="รหัสกลุ่ม (Group ID) สำหรับนำไปลงทะเบียน"),
+                        ],
+                        footer_actions=[
+                            ds_button("ไปตั้งค่าในหน้าเว็บ", {"type": "uri", "uri": "https://openchat.sbs/dashboard"}, variant="primary"),
+                            ds_button("ดูรหัสกลุ่ม", {"type": "message", "text": "รหัสกลุ่ม"}, variant="secondary"),
+                        ],
+                    ),
                 }
                 reply_to_line(reply_token, flex_welcome)
             return
@@ -1294,7 +1200,7 @@ def process_line_event(event_data):
             perm_needed = None
             if action == 'set_folder':
                 perm_needed = 'folder'
-            elif action in ['edit_prompt', 'move_row_sheet', 'choose_new_sheet']:
+            elif action in ['edit_prompt', 'move_row_sheet', 'choose_new_sheet', 'choose_folder', 'refile_doc', 'learn_rule']:
                 perm_needed = 'reconcile'
                 
             if perm_needed:
@@ -1311,6 +1217,7 @@ def process_line_event(event_data):
                     uploader_id = parsed.get('uploader_id')
                     target_user = uploader_id if uploader_id else user_id
                     batch_key = f"{dest_id}_{target_user}"
+                    _resolved_org_id = _org_id or get_line_org_id(target_user, group_id) or 1
                     # Use pending_id from postback if available, fallback to batch_key for old buttons
                     pending_id = parsed.get('pending_id') or batch_key
                     # Process pending files immediately after folder selection
@@ -1332,7 +1239,7 @@ def process_line_event(event_data):
                                 if files:
                                     threading.Thread(
                                         target=_process_pending_uploads_inner,
-                                        args=(claimed_key, dest_id, f_id, f_name, reply_token, files, _upload_org_id),
+                                        args=(claimed_key, dest_id, f_id, f_name, reply_token, files, _resolved_org_id),
                                         daemon=True
                                     ).start()
                                 else:
@@ -1343,7 +1250,7 @@ def process_line_event(event_data):
                             if files:
                                 threading.Thread(
                                     target=_process_pending_uploads_inner,
-                                    args=(claimed_key, dest_id, f_id, f_name, reply_token, files, _upload_org_id),
+                                    args=(claimed_key, dest_id, f_id, f_name, reply_token, files, _resolved_org_id),
                                     daemon=True
                                 ).start()
                             else:
@@ -1417,9 +1324,154 @@ def process_line_event(event_data):
                         reply_to_line(reply_token, f"❌ เกิดข้อผิดพลาดในการแก้ไขวันที่: {err}")
                 else:
                     reply_to_line(reply_token, "❌ ไม่พบวันที่ที่เลือกค่ะ")
+            elif parsed.get('action') == 'choose_folder':
+                doc_uid = parsed.get('doc')
+                _postback_org_id = _org_id or get_line_org_id(user_id, group_id) or 1
+                google_manager.set_context(username=username, org_id=_postback_org_id)
+                doc = database.get_drive_log_by_uid(doc_uid, org_id=_postback_org_id) if doc_uid else None
+                if not doc:
+                    reply_to_line(reply_token, "⚠️ ไม่พบเอกสารนี้ในระบบแล้วค่ะ (อาจถูกลบหรือหมดอายุแล้ว)", dest_id=dest_id)
+                else:
+                    raw_items = google_manager.list_subfolders() or []
+                    folders = [
+                        f for f in raw_items
+                        if f.get("mimeType") == "application/vnd.google-apps.folder"
+                        and not str(f.get("name", "")).startswith("org_")
+                    ]
+                    if not folders:
+                        try:
+                            google_manager.ensure_default_folders(org_id=_postback_org_id, username=username)
+                            raw_items = google_manager.list_subfolders() or []
+                            folders = [
+                                f for f in raw_items
+                                if f.get("mimeType") == "application/vnd.google-apps.folder"
+                                and not str(f.get("name", "")).startswith("org_")
+                            ]
+                        except Exception:
+                            pass
+
+                    cur_fid = doc.get("folder_id")
+                    cur_fname = doc.get("folder_name") or doc.get("category") or "ไม่ระบุ"
+                    doc_name = doc.get("filename") or "เอกสาร"
+                    qr_items = []
+                    for f in folders:
+                        if cur_fid and f.get("id") == cur_fid:
+                            continue
+                        qr_items.append({
+                            "type": "action",
+                            "action": {
+                                "type": "postback",
+                                "label": f["name"][:20],
+                                "data": f"action=refile_doc&doc={doc_uid}&fid={f['id']}",
+                                "displayText": f"ย้ายไปโฟลเดอร์: {f['name'][:35]}"
+                            }
+                        })
+                        if len(qr_items) >= 13:
+                            break
+
+                    if not qr_items:
+                        reply_to_line(reply_token, "⚠️ ยังไม่พบโฟลเดอร์ปลายทางใน Google Drive ค่ะ กรุณาตรวจสอบการเชื่อมต่อ Drive ในหน้าตั้งค่า", dest_id=dest_id)
+                    else:
+                        reply_to_line(
+                            reply_token,
+                            f"📂 เอกสาร '{doc_name}' ตอนนี้อยู่ใน '{cur_fname}' ค่ะ\nเลือกโฟลเดอร์ที่ถูกต้องด้านล่างได้เลยนะคะ (ระบบจะย้ายทั้งไฟล์ใน Drive และแถวใน Google Sheets ให้อัตโนมัติ):",
+                            quick_reply={"items": qr_items},
+                            dest_id=dest_id
+                        )
+            elif parsed.get('action') == 'refile_doc':
+                doc_uid = parsed.get('doc')
+                target_fid = parsed.get('fid')
+                _postback_org_id = _org_id or get_line_org_id(user_id, group_id) or 1
+                google_manager.set_context(username=username, org_id=_postback_org_id)
+                doc = database.get_drive_log_by_uid(doc_uid, org_id=_postback_org_id) if doc_uid else None
+                if not doc or not target_fid:
+                    reply_to_line(reply_token, "⚠️ ไม่พบเอกสารหรือโฟลเดอร์ปลายทางค่ะ", dest_id=dest_id)
+                else:
+                    target_folder_name = google_manager.get_folder_name_by_id(target_fid, org_id=_postback_org_id, username=username) or "เอกสารอื่นๆ"
+                    old_folder_name = doc.get("folder_name") or doc.get("category") or "-"
+                    if doc.get("folder_id") == target_fid:
+                        reply_to_line(reply_token, f"ℹ️ เอกสารนี้อยู่ในโฟลเดอร์ '{target_folder_name}' อยู่แล้วค่ะพี่", dest_id=dest_id)
+                    else:
+                        # 1. Move real Drive file
+                        drive_file_id = doc.get("drive_file_id") or google_manager.extract_drive_file_id(doc.get("file_link"))
+                        drive_status = "ข้าม (ไม่มีไฟล์ใน Drive)"
+                        if drive_file_id:
+                            ok_drive, err_drive = google_manager.move_file_to_folder(
+                                drive_file_id, target_fid, org_id=_postback_org_id, username=username
+                            )
+                            drive_status = f"ย้ายเข้า '{target_folder_name}' สำเร็จ" if ok_drive else f"ย้ายไม่สำเร็จ ({err_drive})"
+
+                        # 2. Move Google Sheets row cleanly by file_link (Row-Shift safe)
+                        schema = google_manager._load_sheet_schema() or {}
+                        cat_map = schema.get("category_map", {})
+                        target_sheet = cat_map.get(target_folder_name) or target_folder_name
+                        old_sheet = doc.get("sheet_name") or cat_map.get(old_folder_name) or old_folder_name
+                        sheet_status = f"อยู่ชีต '{target_sheet}' เดิม"
+                        if old_sheet and old_sheet != target_sheet and doc.get("file_link"):
+                            ok_sheet, err_sheet = google_manager.move_row_between_sheets(
+                                old_sheet, 0, target_sheet, match_file_link=doc.get("file_link")
+                            )
+                            sheet_status = f"ย้ายจาก '{old_sheet}' → '{target_sheet}' สำเร็จ" if ok_sheet else f"ย้ายชีตไม่สำเร็จ ({err_sheet})"
+
+                        # 3. Update local SQLite drive_logs
+                        database.update_drive_log_filing(
+                            doc_uid,
+                            category=target_folder_name,
+                            folder_id=target_fid,
+                            folder_name=target_folder_name,
+                            sheet_name=target_sheet,
+                            org_id=_postback_org_id
+                        )
+
+                        # 4. Offer 1-tap rule learning if we can extract a clean keyword
+                        learn_kw = _extract_rule_keyword_from_doc(doc)
+                        quick_reply_obj = None
+                        if learn_kw:
+                            cat_encoded = urllib.parse.quote(target_folder_name[:30])
+                            quick_reply_obj = {
+                                "items": [{
+                                    "type": "action",
+                                    "action": {
+                                        "type": "postback",
+                                        "label": f"จำกฎ '{learn_kw[:12]}'",
+                                        "data": f"action=learn_rule&doc={doc_uid}&cat={cat_encoded}",
+                                        "displayText": f"จำกฎ: '{learn_kw}' → {target_folder_name}"
+                                    }
+                                }]
+                            }
+
+                        msg = (
+                            f"✅ ย้ายเอกสารเรียบร้อยแล้วค่ะพี่!\n\n"
+                            f"📄 ไฟล์: {doc.get('filename') or '-'}\n"
+                            f"📁 Google Drive: {drive_status}\n"
+                            f"📊 Google Sheets: {sheet_status}"
+                        )
+                        if learn_kw:
+                            msg += f"\n\n💡 กดปุ่มด้านล่างถ้าต้องการให้น้องพั้นจำว่า '{learn_kw}' คือหมวด '{target_folder_name}' ในครั้งถัดไปค่ะ"
+                        reply_to_line(reply_token, msg, quick_reply=quick_reply_obj, dest_id=dest_id)
+            elif parsed.get('action') == 'learn_rule':
+                doc_uid = parsed.get('doc')
+                cat_name = parsed.get('cat')
+                _postback_org_id = _org_id or get_line_org_id(user_id, group_id) or 1
+                doc = database.get_drive_log_by_uid(doc_uid, org_id=_postback_org_id) if doc_uid else None
+                kw = _extract_rule_keyword_from_doc(doc) if doc else None
+                if kw and cat_name:
+                    try:
+                        database.add_ai_category_rule(_postback_org_id, kw, cat_name, rule_type="contains")
+                        reply_to_line(
+                            reply_token,
+                            f"🧠 จำเรียบร้อยแล้วค่ะ! รอบหน้าถ้าเจอเอกสารที่มีคำว่า '{kw}' น้องพั้นจะจัดเข้าหมวด '{cat_name}' ให้อัตโนมัติค่ะ ✨",
+                            dest_id=dest_id
+                        )
+                    except Exception as _rule_err:
+                        reply_to_line(reply_token, f"❌ บันทึกกฎไม่สำเร็จค่ะ: {_rule_err}", dest_id=dest_id)
+                else:
+                    reply_to_line(reply_token, "⚠️ ไม่พบคำสำคัญสำหรับสร้างกฎอัตโนมัติค่ะ (ตั้งกฎเพิ่มเองได้ที่หน้า Web Portal)", dest_id=dest_id)
             elif parsed.get('action') == 'choose_new_sheet':
                 from_sheet = parsed.get('sheet')
                 row = parsed.get('row')
+                _postback_org_id = _org_id or get_line_org_id(user_id, group_id) or 1
+                google_manager.set_context(username=username, org_id=_postback_org_id)
                 
                 try:
                     spreadsheet = google_manager.sheets_service.spreadsheets().get(spreadsheetId=google_manager.spreadsheet_id).execute()
@@ -1428,7 +1480,7 @@ def process_line_event(event_data):
                     sheet_titles = ["สลิปโอนเงิน", "ใบเสร็จ/ใบกำกับภาษี", "ใบเสนอราคา", "ทั่วไป"]
                 
                 items = []
-                for title in sheet_titles:
+                for title in sheet_titles[:13]:
                     items.append({
                         "type": "action",
                         "action": {
@@ -1444,6 +1496,8 @@ def process_line_event(event_data):
                 from_sheet = parsed.get('from_sheet')
                 row = parsed.get('row')
                 to_sheet = parsed.get('to_sheet')
+                _postback_org_id = _org_id or get_line_org_id(user_id, group_id) or 1
+                google_manager.set_context(username=username, org_id=_postback_org_id)
                 
                 if from_sheet == to_sheet:
                     reply_to_line(reply_token, f"ℹ️ รายการนี้อยู่ในชีต '{to_sheet}' อยู่แล้วค่ะพี่! 😊")
@@ -1451,6 +1505,26 @@ def process_line_event(event_data):
                     ok, err = google_manager.move_row_between_sheets(from_sheet, int(row), to_sheet)
                     if ok:
                         reply_to_line(reply_token, f"✅ ย้ายข้อมูลสำเร็จแล้วค่ะพี่!\n\n📂 ย้ายจาก: '{from_sheet}'\n➡️ ไปยังชีตใหม่: '{to_sheet}'\n\nน้องพั้นทำการลบแถวเดิมและย้ายไปต่อชีตใหม่ พร้อมกระทบยอดบัญชีเรียบร้อยค่ะ ✨💖")
+                    else:
+                        reply_to_line(reply_token, f"❌ ย้ายข้อมูลไม่สำเร็จค่ะ: {err}")
+            elif parsed.get('action') == 'switch_line_org':
+                if not username:
+                    reply_to_line(reply_token, "⚠️ กรุณาผูกบัญชี OrgChat AI ก่อนสลับองค์กรนะคะ", dest_id=dest_id)
+                else:
+                    try:
+                        target_oid = int(parsed.get('org_id', 0))
+                    except (TypeError, ValueError):
+                        target_oid = 0
+                    if target_oid and database.set_user_active_line_org(username, target_oid):
+                        org_info = database.get_org(target_oid) or {}
+                        o_name = org_info.get("name") or f"องค์กร #{target_oid}"
+                        reply_to_line(
+                            reply_token,
+                            f"✅ สลับองค์กรในแชทส่วนตัวเป็น '🏢 {o_name}' เรียบร้อยแล้วค่ะ!\nการส่งสลิป บิล และถาม AI ในแชทนี้จะเข้าองค์กรนี้ทันทีค่ะ ✨",
+                            dest_id=dest_id,
+                        )
+                    else:
+                        reply_to_line(reply_token, "⚠️ คุณไม่ได้เป็นสมาชิกขององค์กรที่เลือกค่ะ", dest_id=dest_id)
             elif parsed.get('action') in ['approve_expense', 'reject_expense']:
                 reply_to_line(reply_token, line_approvals.handle_decision(
                     parsed.get('action'), parsed.get('id'), user_id, _line_push_text))
@@ -1525,7 +1599,8 @@ def process_line_event(event_data):
                                     "ผู้อนุมัติ": approver_display,
                                     "ประเภทการลา": leave.get("type", "ทั่วไป"),
                                     "ช่วงวันลา": f"{leave['start_date']} ถึง {leave['end_date']}"
-                                }
+                                },
+                                "org_id": leave_org_id,
                             }).start()
                         except Exception as _push_e:
                             logger.error(f"Error sending leave push to employee: {_push_e}")
@@ -1592,12 +1667,83 @@ def process_pending_uploads(b_key, did, folder_id, folder_name, reply_tok):
         RedisManager.release_upload_lock(b_key)
 
 
+def _extract_rule_keyword_from_doc(doc):
+    """Extract a clean merchant/keyword hint from a drive_log row for 1-tap AI rule learning."""
+    if not isinstance(doc, dict):
+        return None
+    summary = str(doc.get("summary") or "").strip()
+    filename = str(doc.get("filename") or "").strip()
+
+    # Prefer meaningful phrase from summary (e.g., "ค่าบริการ AWS", "โอนเงินให้ บริษัท ...")
+    if summary and not summary.lower().startswith("auto-upload:"):
+        # Strip leading generic Thai/English verbs
+        cleaned = re.sub(
+            r"^(?:สลิปโอนเงิน|ใบเสร็จ|ใบกำกับภาษี|ใบหัก ณ ที่จ่าย|ใบเสนอราคา|ใบสำคัญจ่าย|ค่า|โอนเงินให้|จ่ายเงินให้|ชำระเงิน|เอกสาร)\s*",
+            "",
+            summary,
+            flags=re.IGNORECASE,
+        ).strip(" -:|,.")
+        if len(cleaned) >= 3:
+            # Take up to first 24 chars on word boundary
+            tokens = cleaned.split()
+            candidate = " ".join(tokens[:3])[:24].strip()
+            if len(candidate) >= 3 and not re.fullmatch(r"[\d,.\s฿/-]+", candidate):
+                return candidate
+
+    # Fallback: filename stem if not a generic line_upload_* or pure date/timestamp
+    stem = os.path.splitext(filename)[0]
+    if stem and not re.match(r"^(?:line_upload_|IMG_|PXL_|Screenshot|photo_|\d{6,})", stem, re.IGNORECASE):
+        parts = [p for p in re.split(r"[_\-\s]+", stem) if len(p) >= 3 and not p.isdigit()]
+        # Skip generic Thai/Eng prefixes from smart_name
+        skip = {"slip", "receipt", "invoice", "wht", "statement", "quotation", "idcard", "voucher", "petty", "cash", "doc", "other"}
+        meaningful = [p for p in parts if p.lower() not in skip]
+        if meaningful:
+            return meaningful[0][:24]
+    return None
+
+
+def _scan_slip_qr(content: bytes):
+    """Scan image bytes for a Thai PromptPay / Mini QR bank slip code.
+    Returns (qr_decoded_dict_or_None, is_valid_qr_bool, status_text_str).
+    """
+    try:
+        import cv2
+        import numpy as np
+        nparr = np.frombuffer(content, np.uint8)
+        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        if img is None:
+            return None, False, "ไม่ผ่าน (อ่านรูปไม่ได้)"
+        detector = cv2.QRCodeDetector()
+        val_qr, _pts, _qr_code = detector.detectAndDecode(img)
+        if not val_qr:
+            return None, False, "ไม่ผ่าน (ไม่มี QR Code หรือความละเอียดไม่พอ)"
+        val_qr = val_qr.strip()
+        from tools.emvco_parser import EMVCoParser
+        parser = EMVCoParser()
+        decoded = parser.decode_slip_qr(val_qr)
+        if val_qr.startswith("000201") and ("A000000677" in val_qr):
+            return decoded, True, "ผ่าน (คิวอาร์จริง)"
+        if isinstance(decoded, dict) and decoded.get("is_valid_emvco"):
+            raw_tags = decoded.get("raw_tags", {})
+            if "00" in raw_tags:
+                inner = parser.parse_sub_tlv(raw_tags["00"])
+                if inner.get("00") == "000001":
+                    return decoded, True, "ผ่าน (คิวอาร์จริง)"
+        if val_qr.startswith("https://") or "qr" in val_qr.lower():
+            return decoded, True, "ผ่าน (ลิงก์คิวอาร์)"
+        return decoded, False, "ไม่ผ่าน (คิวอาร์ไม่ใช่สลิป)"
+    except Exception as qr_err:
+        logger.error(f"Error scanning QR Code: {qr_err}")
+        return None, False, "ข้อผิดพลาดระบบสแกนคิวอาร์"
+
+
 def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok, files, _upload_org_id):
 
     # Enforce context for this background thread!
     sender_id = files[0].get("sender_id")
     u_name = database.get_username_by_line_id(sender_id) if sender_id else None
     google_manager.set_context(username=u_name, org_id=_upload_org_id)
+    is_auto_mode = (folder_id == "__AUTO__")
     
     # --- 🛑 Pre-check Billing Limit Batch Truncation ---
     _exp_ok, _exp_used, _exp_limit = billing.check_usage_allowed(_upload_org_id, "expense_count")
@@ -1612,7 +1758,10 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
     
     # Let user know we're working on it — push ONLY (never use reply_tok here).
     if files:
-        processing_msg = f"กำลังวิเคราะห์และจัดเก็บ {len(files)} ไฟล์ลง '{folder_name}' ⏳ (อาจใช้เวลาสักครู่)"
+        if is_auto_mode:
+            processing_msg = f"กำลังวิเคราะห์และแยกหมวดหมู่อัตโนมัติ {len(files)} ไฟล์ ⏳ (อาจใช้เวลาสักครู่)"
+        else:
+            processing_msg = f"กำลังวิเคราะห์และจัดเก็บ {len(files)} ไฟล์ลง '{folder_name}' ⏳ (อาจใช้เวลาสักครู่)"
         token = get_channel_access_token()
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
         try:
@@ -1624,6 +1773,9 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
     from concurrent.futures import ThreadPoolExecutor, as_completed
     
     def _process_single_upload(item):
+        item_sender_id = item.get("sender_id") or sender_id
+        item_u_name = database.get_username_by_line_id(item_sender_id) if item_sender_id else u_name
+        google_manager.set_context(username=item_u_name, org_id=_upload_org_id)
         try:
             original_name = item["name"]
             real_original_name = original_name
@@ -1636,129 +1788,200 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                 logger.warning(f"⚠️ Empty file content for '{original_name}', skipping.")
                 return {"status": "empty_file", "name": original_name}
 
-            # --- 🔍 Scan QR Code for Bank Slips ---
-            verification_status = "-"
-            qr_decoded = None
-            analysis = None
-            if folder_name == "สลิปโอนเงิน":
-                is_valid_slip = False
-                try:
-                    import cv2
-                    import numpy as np
-                    nparr = np.frombuffer(content, np.uint8)
-                    img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-                    if img is not None:
-                        detector = cv2.QRCodeDetector()
-                        val_qr, pts, qr_code = detector.detectAndDecode(img)
-                        if val_qr:
-                            val_qr = val_qr.strip()
-                            
-                            # Parse with EMVCoParser to handle both PromptPay presented QRs and Thai Mini QRs (slip verification)
-                            from tools.emvco_parser import EMVCoParser
-                            parser = EMVCoParser()
-                            decoded = parser.decode_slip_qr(val_qr)
-                            qr_decoded = decoded
-                            
-                            if val_qr.startswith("000201") and ("A000000677" in val_qr):
-                                is_valid_slip = True
-                                verification_status = "ผ่าน (คิวอาร์จริง)"
-                            elif decoded.get("is_valid_emvco"):
-                                raw_tags = decoded.get("raw_tags", {})
-                                if "00" in raw_tags:
-                                    inner = parser.parse_sub_tlv(raw_tags["00"])
-                                    # Standard Thai Mini QR contains application ID "000001" under tag 00 sub-tag 00
-                                    if inner.get("00") == "000001":
-                                        is_valid_slip = True
-                                        verification_status = "ผ่าน (คิวอาร์จริง)"
-                            
-                            if not is_valid_slip:
-                                if val_qr.startswith("https://") or "qr" in val_qr.lower():
-                                    is_valid_slip = True
-                                    verification_status = "ผ่าน (ลิงก์คิวอาร์)"
-                                else:
-                                    verification_status = "ไม่ผ่าน (คิวอาร์ไม่ใช่สลิป)"
-                        else:
-                            verification_status = "ไม่ผ่าน (ไม่มี QR Code หรือความละเอียดไม่พอ)"
-                    else:
-                        verification_status = "ไม่ผ่าน (อ่านรูปไม่ได้)"
-                except Exception as qr_err:
-                    logger.error(f"Error scanning QR Code: {qr_err}")
-                    verification_status = "ข้อผิดพลาดระบบสแกนคิวอาร์"
+            # --- 🛡️ SHA-256 Exact File Deduplication (Zero wasted AI/Drive calls) ---
+            file_sha256 = hashlib.sha256(content).hexdigest()
+            try:
+                existing_dup = database.find_drive_log_by_sha256(_upload_org_id, file_sha256)
+                if existing_dup and existing_dup.get("file_link"):
+                    logger.info(f"♻️ SHA-256 duplicate detected for '{real_original_name}' (doc_uid={existing_dup.get('doc_uid')})")
+                    return {
+                        "status": "duplicate",
+                        "name": real_original_name,
+                        "link": existing_dup.get("file_link"),
+                        "analysis": {
+                            "extracted_data": {
+                                "net_amount": existing_dup.get("amount") or 0,
+                                "date": existing_dup.get("doc_date") or "-",
+                            },
+                            "summary": existing_dup.get("summary") or real_original_name,
+                        },
+                        "verification_status": "ไฟล์ซ้ำ (ตรวจพบด้วย SHA-256)",
+                        "sheet": existing_dup.get("sheet_name") or existing_dup.get("category") or "ทั่วไป",
+                        "folder_name": existing_dup.get("folder_name") or existing_dup.get("category") or "-",
+                        "row": 0,
+                        "ref_number": f"ไฟล์ซ้ำ ({existing_dup.get('filename') or real_original_name})",
+                        "is_offline_backup": False,
+                    }
+            except Exception as _dup_err:
+                logger.debug(f"SHA-256 dedup check skipped: {_dup_err}")
 
-                # ── 🤖 AI Multimodal Vision Verification Fallback ──
-                # หาก OpenCV สแกน QR ไม่ติด หรือภาพสลิปจากมือถือความละเอียดต่ำ
-                # ให้ Gemini Multimodal Vision ตรวจสอบว่าเป็นสลิปการโอนเงิน/ใบเสร็จจริงหรือไม่
-                if not is_valid_slip:
+            # --- 🔍 Scan QR Code for images (reuses pre-scanned QR if resuming from Option B hold) ---
+            verification_status = item.get("verification_status") or "-"
+            qr_decoded = item.get("qr_decoded")
+            is_valid_qr = False
+            analysis = item.get("pre_analysis")
+
+            if mimetype.startswith("image/") and qr_decoded is None:
+                qr_decoded, is_valid_qr, qr_status = _scan_slip_qr(content)
+                if is_valid_qr:
+                    verification_status = qr_status
+                elif not is_auto_mode and folder_name == "สลิปโอนเงิน":
+                    verification_status = qr_status
+            elif qr_decoded and isinstance(qr_decoded, dict) and qr_decoded.get("is_valid_emvco"):
+                is_valid_qr = True
+                if verification_status == "-":
+                    verification_status = "ผ่าน (คิวอาร์จริง)"
+
+            _is_analyzable = (
+                (f_type in ["image", "file"] and mimetype in ["image/jpeg", "application/pdf", "image/png"])
+                or f_type == "audio"
+            )
+
+            # --- 🤖 Auto-First Classification & Option (B) Uncertainty Hold ---
+            target_folder_id = folder_id
+            target_folder_name = folder_name
+
+            if is_auto_mode:
+                if analysis is None and _is_analyzable:
                     try:
-                        logger.info(f"QR code scan result '{verification_status}', running Gemini Vision verification fallback for '{original_name}'...")
-                        analysis_fallback = ai_providers.analyze_media_contents(content, mimetype)
-                        if analysis_fallback:
-                            ext_d = analysis_fallback.get("extracted_data", {})
-                            cat = str(analysis_fallback.get("category") or "").lower()
-                            amt = ext_d.get("net_amount") or ext_d.get("gross_amount") or ext_d.get("total_amount")
-                            has_slip_data = bool(
-                                amt and float(amt) > 0 and (
-                                    ext_d.get("sender") or ext_d.get("receiver") or 
-                                    ext_d.get("ref_number") or ext_d.get("sender_bank")
-                                )
-                            )
-                            # 🔍 Fraud & Meme Slip Check
-                            sender_str = str(ext_d.get("sender") or "").lower()
-                            recv_str = str(ext_d.get("receiver") or "").lower()
-                            is_suspicious_ai = bool(analysis_fallback.get("is_suspicious"))
-                            is_meme_name = any(name in sender_str or name in recv_str for name in [
-                                "warren buffett", "elon musk", "donald trump", "kafaak", "batman", "iron man", "meme", "fake"
-                            ])
-                            
-                            if is_suspicious_ai or is_meme_name:
-                                is_valid_slip = False
-                                verification_status = "ไม่ผ่าน (ระบบตรวจพบสลิปต้องสงสัย / ตัดต่อหรือจำลองข้อมูล)"
-                                logger.warning(f"🚨 Rejected fake/meme slip: sender='{sender_str}', receiver='{recv_str}', is_suspicious={is_suspicious_ai}")
-                            elif "slip" in cat or "receipt" in cat or has_slip_data:
-                                is_valid_slip = True
-                                verification_status = "ผ่าน (ยืนยันด้วย AI Multimodal Vision)"
-                                analysis = analysis_fallback
-                                if analysis.get("smart_name"):
-                                    ext = os.path.splitext(original_name)[1]
-                                    original_name = analysis["smart_name"]
-                                    if not original_name.endswith(ext): original_name += ext
-                    except Exception as e_fallback:
-                        logger.warning(f"AI Vision verification fallback failed: {e_fallback}")
+                        analysis = ai_providers.analyze_media_contents(
+                            content, mimetype, org_id=_upload_org_id, qr_decoded=qr_decoded
+                        )
+                    except Exception as e:
+                        import traceback
+                        print(f"🚨 CRITICAL: Auto-mode media analysis failed: {e}\n{traceback.format_exc()}", flush=True)
+                        analysis = None
 
-                if not is_valid_slip:
+                # Option (B): If AI is uncertain (< 0.55), classified as Other, or file type isn't OCR-able
+                # -> DO NOT upload to Drive yet. Hold in pending and ask user to pick a folder!
+                if not _is_analyzable or not analysis or analysis.get("needs_manual_folder"):
+                    logger.info(
+                        f"⏸️ [Auto-OCR Option B] Holding '{real_original_name}' for manual folder pick "
+                        f"(cat={analysis.get('category') if analysis else None}, "
+                        f"conf={analysis.get('confidence') if analysis else None}, "
+                        f"reason={analysis.get('classification_reason') if analysis else 'unreadable'})"
+                    )
+                    return {
+                        "status": "needs_folder",
+                        "name": real_original_name,
+                        "analysis": analysis,
+                        "item": {
+                            **item,
+                            "pre_analysis": analysis,
+                            "qr_decoded": qr_decoded,
+                            "verification_status": verification_status,
+                        },
+                    }
+
+                # Fraud/meme slip protection even in Auto mode
+                ai_cat = analysis.get("category") or "Other"
+                ext_d = analysis.get("extracted_data") or {}
+                sender_str = str(ext_d.get("sender") or "").lower()
+                recv_str = str(ext_d.get("receiver") or "").lower()
+                is_meme_name = any(name in sender_str or name in recv_str for name in [
+                    "warren buffett", "elon musk", "donald trump", "kafaak", "batman", "iron man", "meme", "fake"
+                ])
+                if ai_cat == "Slip" and (analysis.get("is_suspicious") or is_meme_name):
                     return {
                         "status": "invalid_slip",
-                        "name": original_name,
-                        "verification_status": verification_status
+                        "name": real_original_name,
+                        "verification_status": "ไม่ผ่าน (ระบบตรวจพบสลิปต้องสงสัย / ตัดต่อหรือจำลองข้อมูล)",
                     }
+                if ai_cat == "Slip" and verification_status == "-":
+                    verification_status = "ผ่าน (ยืนยันด้วย AI Multimodal Vision)"
+
+                ai_target_key = analysis.get("custom_folder_override") or ai_cat
+                resolved_fid, resolved_fname = google_manager.resolve_auto_folder(
+                    ai_target_key, org_id=_upload_org_id, username=item_u_name
+                )
+                target_folder_id = resolved_fid
+                target_folder_name = resolved_fname or google_drive_service.CATEGORY_TO_DRIVE_FOLDER.get(ai_cat, "เอกสารอื่นๆ")
+                logger.info(
+                    f"🎯 [Auto-OCR] '{real_original_name}' → cat={ai_cat} "
+                    f"(conf={analysis.get('confidence')}) → folder='{target_folder_name}' ({target_folder_id})"
+                )
+
+            else:
+                # Manual folder mode (from Option B picker, set_folder postback, or group default folder)
+                if target_folder_name == "สลิปโอนเงิน":
+                    is_valid_slip = is_valid_qr
+                    if not is_valid_slip:
+                        try:
+                            logger.info(f"QR code scan result '{verification_status}', running Gemini Vision verification fallback for '{original_name}'...")
+                            analysis_fallback = analysis or ai_providers.analyze_media_contents(
+                                content, mimetype, org_id=_upload_org_id, qr_decoded=qr_decoded
+                            )
+                            if analysis_fallback:
+                                ext_d = analysis_fallback.get("extracted_data", {})
+                                cat = str(analysis_fallback.get("category") or "").lower()
+                                amt = ext_d.get("net_amount") or ext_d.get("gross_amount") or ext_d.get("total_amount")
+                                try:
+                                    amt_float = float(str(amt).replace(",", "").strip()) if amt else 0.0
+                                except (ValueError, TypeError):
+                                    amt_float = 0.0
+                                has_slip_data = bool(
+                                    amt_float > 0 and (
+                                        ext_d.get("sender") or ext_d.get("receiver") or
+                                        ext_d.get("ref_number") or ext_d.get("sender_bank")
+                                    )
+                                )
+                                sender_str = str(ext_d.get("sender") or "").lower()
+                                recv_str = str(ext_d.get("receiver") or "").lower()
+                                is_suspicious_ai = bool(analysis_fallback.get("is_suspicious"))
+                                is_meme_name = any(name in sender_str or name in recv_str for name in [
+                                    "warren buffett", "elon musk", "donald trump", "kafaak", "batman", "iron man", "meme", "fake"
+                                ])
+
+                                if is_suspicious_ai or is_meme_name:
+                                    is_valid_slip = False
+                                    verification_status = "ไม่ผ่าน (ระบบตรวจพบสลิปต้องสงสัย / ตัดต่อหรือจำลองข้อมูล)"
+                                    logger.warning(f"🚨 Rejected fake/meme slip: sender='{sender_str}', receiver='{recv_str}', is_suspicious={is_suspicious_ai}")
+                                elif "slip" in cat or "receipt" in cat or has_slip_data:
+                                    is_valid_slip = True
+                                    verification_status = "ผ่าน (ยืนยันด้วย AI Multimodal Vision)"
+                                    analysis = analysis_fallback
+                        except Exception as e_fallback:
+                            logger.warning(f"AI Vision verification fallback failed: {e_fallback}")
+
+                    if not is_valid_slip:
+                        return {
+                            "status": "invalid_slip",
+                            "name": original_name,
+                            "verification_status": verification_status
+                        }
+
+                # Run AI scan if not already analyzed (e.g. direct manual upload or QR passed)
+                if analysis is None and _is_analyzable:
+                    try:
+                        analysis = ai_providers.analyze_media_contents(
+                            content, mimetype, org_id=_upload_org_id, qr_decoded=qr_decoded
+                        )
+                    except Exception as e:
+                        import traceback
+                        print(f"🚨 CRITICAL: Media analysis failed in app_server: {e}\n{traceback.format_exc()}", flush=True)
+                        analysis = None
+
+            # Apply AI smart_name if available
+            if analysis and analysis.get("smart_name"):
+                ext = os.path.splitext(original_name)[1]
+                original_name = analysis["smart_name"]
+                if ext and not original_name.endswith(ext):
+                    original_name += ext
 
             # --- 🛑 Check billing BEFORE Drive upload (don't waste Drive/Sheets quota) ---
             _exp_ok, _exp_used, _exp_limit = billing.check_and_increment(_upload_org_id, "expense_count")
             if not _exp_ok:
                 return {"status": "limit_reached", "name": original_name, "limit": _exp_limit}
 
-            # --- 🚀 AI Smart Scan ---
-            if analysis is None and ((f_type in ["image", "file"] and mimetype in ["image/jpeg", "application/pdf", "image/png"]) or f_type == "audio"):
-                try:
-                    analysis = ai_providers.analyze_media_contents(content, mimetype)
-                    if analysis and analysis.get("smart_name"):
-                        ext = os.path.splitext(original_name)[1]
-                        original_name = analysis["smart_name"]
-                        if not original_name.endswith(ext): original_name += ext
-                except Exception as e:
-                    import traceback
-                    print(f"🚨 CRITICAL: Media analysis failed in app_server: {e}\n{traceback.format_exc()}", flush=True)
-                    analysis = None
-
-            sender_id = item.get("sender_id")
-            u_name = database.get_username_by_line_id(sender_id) if sender_id else None
-
             # --- Offline-First: Always save local backup first to prevent any data loss ---
             from tools.offline_storage import save_local_receipt_backup
             rel_backup_path, abs_backup_path, local_backup_url = save_local_receipt_backup(content, original_name)
 
             # Upload to Google Drive (with graceful offline fallback)
-            link, upload_err = google_manager.upload_file(content, original_name, mimetype, folder_id=folder_id, org_id=_upload_org_id, username=u_name)
+            link, upload_err = google_manager.upload_file(
+                content, original_name, mimetype,
+                folder_id=target_folder_id, org_id=_upload_org_id, username=item_u_name
+            )
             is_offline_backup = False
             if not link:
                 logger.warning(f"⚠️ Drive upload unavailable for '{original_name}': {upload_err}. Using resilient local backup.")
@@ -1770,9 +1993,10 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
             sanitized_ext = raw_ext.copy()
             if "date" not in sanitized_ext or not sanitized_ext["date"]:
                 sanitized_ext["date"] = get_bangkok_now().strftime("%d/%m/%Y")
-            sanitized_ext["category"] = folder_name
+            sanitized_ext["category"] = target_folder_name
             for field in ["time", "sender", "receiver", "memo", "ref_number"]:
-                if field not in sanitized_ext: sanitized_ext[field] = "-"
+                if field not in sanitized_ext:
+                    sanitized_ext[field] = "-"
 
             # Fallback from QR decoded data (if AI OCR was unavailable or blocked)
             if qr_decoded and isinstance(qr_decoded, dict):
@@ -1803,7 +2027,7 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                     if "total_amount" not in analysis["extracted_data"] or not analysis["extracted_data"]["total_amount"]:
                         analysis["extracted_data"]["total_amount"] = smart_amt
 
-            sender_name = get_line_sender_name(did if (did.startswith("C") or did.startswith("R")) else None, sender_id)
+            sender_name = get_line_sender_name(did if (did.startswith("C") or did.startswith("R")) else None, item_sender_id)
 
             log_data = {
                 "file_link": link,
@@ -1818,26 +2042,33 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                 # Queue for cloud sync when connection/credentials recover
                 database.add_offline_upload(
                     org_id=_upload_org_id,
-                    username=u_name,
-                    user_id=sender_id,
+                    username=item_u_name,
+                    user_id=item_sender_id,
                     original_filename=real_original_name,
                     local_filepath=abs_backup_path,
                     mimetype=mimetype,
-                    folder_id=folder_id,
-                    folder_name=folder_name,
+                    folder_id=target_folder_id,
+                    folder_name=target_folder_name,
                     analysis=analysis,
                     extracted_data=sanitized_ext,
                     verification_status=verification_status,
                     line_sender_name=sender_name
                 )
-                log_res = {"ok": True, "sheet": folder_name, "row": 0}
+                log_res = {"ok": True, "sheet": target_folder_name, "row": 0}
             else:
-                log_res = google_manager.log_expense(log_data, org_id=_upload_org_id, username=u_name)
+                log_res = google_manager.log_expense(log_data, org_id=_upload_org_id, username=item_u_name)
 
-            # Log to local database for Dashboard stats (regardless of Sheets result)
+            doc_uid = f"doc_{uuid.uuid4().hex[:10]}"
+            drive_file_id = None if is_offline_backup else google_manager.extract_drive_file_id(link)
+            resolved_sheet = (log_res.get("sheet") if log_res else None) or target_folder_name or "ทั่วไป"
+            ai_confidence = analysis.get("confidence") if isinstance(analysis, dict) else None
+            ai_reason = analysis.get("classification_reason") if isinstance(analysis, dict) else None
+
+            # Log to local database for Dashboard stats & 1-Tap Re-filing (regardless of Sheets result)
             try:
                 amt = sanitized_ext.get("net_amount", 0)
-                if not amt or amt == "-": amt = 0
+                if not amt or amt == "-":
+                    amt = 0
                 try:
                     if isinstance(amt, str):
                         amt = float(amt.replace(',', '').replace('฿', '').strip())
@@ -1852,10 +2083,18 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                     doc_date=sanitized_ext.get("date"),
                     summary=analysis.get("summary") if analysis else f"Auto-upload: {real_original_name}",
                     file_link=link,
-                    user_id=sender_id,
+                    user_id=item_sender_id,
                     org_id=_upload_org_id,
                     sync_status="pending_cloud_sync" if is_offline_backup else "synced",
-                    local_filepath=abs_backup_path
+                    local_filepath=abs_backup_path,
+                    doc_uid=doc_uid,
+                    drive_file_id=drive_file_id,
+                    folder_id=target_folder_id,
+                    folder_name=target_folder_name,
+                    sheet_name=resolved_sheet,
+                    file_sha256=file_sha256,
+                    ai_confidence=ai_confidence,
+                    ai_reason=ai_reason,
                 )
             except Exception as dbe:
                 logger.error(f"❌ Database Log Error: {dbe}")
@@ -1868,6 +2107,7 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                     "analysis": analysis,
                     "verification_status": verification_status,
                     "sheet": log_res.get("sheet"),
+                    "folder_name": target_folder_name,
                     "row": log_res.get("row"),
                     "ref_number": log_res.get("ref_number"),
                     "is_offline_backup": is_offline_backup
@@ -1883,16 +2123,21 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                 "link": link,
                 "analysis": analysis,
                 "verification_status": verification_status,
-                "sheet": log_res.get("sheet") if log_res else (folder_name or "ทั่วไป"),
+                "sheet": resolved_sheet,
                 "row": log_res.get("row") if log_res else 0,
+                "doc_uid": doc_uid,
+                "folder_id": target_folder_id,
+                "folder_name": target_folder_name,
+                "ai_confidence": ai_confidence,
+                "ai_reason": ai_reason,
                 "is_offline_backup": is_offline_backup
             }
 
         except Exception as e:
             logger.error(f"Pending upload failed: {e}", exc_info=True)
             return {"status": "upload_failed", "name": item.get("name", "Unknown"), "error": str(e)}
-        
-        return {"status": "upload_failed", "name": item.get("name", "Unknown"), "error": "Unknown error in processing"}
+        finally:
+            google_manager.clear_context()
 
     with ThreadPoolExecutor(max_workers=5) as executor:
         futures = [executor.submit(_process_single_upload, item) for item in files]
@@ -1915,6 +2160,66 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
         
         import threading
         threading.Thread(target=run_reconciliation_async, args=(u_name, _upload_org_id), daemon=True).start()
+
+    _needs_folder = [r for r in uploaded_results if r and r.get("status") == "needs_folder"]
+    uploaded_results = [r for r in uploaded_results if r and r.get("status") != "needs_folder"]
+    if _needs_folder:
+        manual_pending_id = f"pending_{uuid.uuid4().hex}"
+        pending_items = [r["item"] for r in _needs_folder if r.get("item")]
+        if pending_items:
+            RedisManager.set_pending_files(manual_pending_id, pending_items)
+            first_sender = pending_items[0].get("sender_id") or sender_id
+            google_manager.set_context(username=u_name, org_id=_upload_org_id)
+            if len(_needs_folder) == 1:
+                _nf = _needs_folder[0]
+                _an = _nf.get("analysis") or {}
+                _conf = _an.get("confidence")
+                _conf_txt = f" (มั่นใจ {int(float(_conf) * 100)}%)" if _conf is not None else ""
+                _reason_txt = _an.get("classification_reason") or "เอกสารยังไม่ชัดเจน"
+                _subtitle = f"ยังไม่อัปโหลด '{_nf['name']}' เข้า Drive{_conf_txt} — {_reason_txt}"[:120]
+                _intro_msg = (
+                    f"🤔 น้องพั้นยังไม่แน่ใจหมวดหมู่ของไฟล์ '{_nf['name']}'{_conf_txt} ค่ะ\n"
+                    f"ตอนนี้พักไฟล์ไว้ก่อน (ยังไม่อัปโหลดเข้า Drive) พี่ช่วยเลือกโฟลเดอร์ด้านล่างได้เลยนะคะ 👇"
+                )
+            else:
+                _names_preview = ", ".join(r["name"] for r in _needs_folder[:3])
+                if len(_needs_folder) > 3:
+                    _names_preview += f" และอีก {len(_needs_folder) - 3} ไฟล์"
+                _subtitle = f"พักไว้ {len(_needs_folder)} ไฟล์ (ยังไม่อัปโหลดเข้า Drive): {_names_preview}"[:120]
+                _intro_msg = (
+                    f"🤔 น้องพั้นยังไม่แน่ใจหมวดหมู่ {len(_needs_folder)} ไฟล์ ({_names_preview})\n"
+                    f"ตอนนี้พักไฟล์ไว้ก่อน (ยังไม่อัปโหลดเข้า Drive) พี่ช่วยเลือกโฟลเดอร์ด้านล่างได้เลยนะคะ 👇"
+                )
+            folder_flex = get_folder_flex_message(
+                did,
+                uploader_id=first_sender,
+                pending_id=manual_pending_id,
+                header_title="AI ไม่แน่ใจหมวดหมู่ — เลือกโฟลเดอร์",
+                header_subtitle=_subtitle,
+            )
+            if isinstance(folder_flex, dict):
+                folder_flex.pop("_drive_unavailable", None)
+            _nf_msgs = [{"type": "text", "text": _intro_msg}]
+            if folder_flex:
+                _nf_msgs.append(folder_flex)
+            try:
+                _tok = get_channel_access_token()
+                _hdrs = {"Content-Type": "application/json", "Authorization": f"Bearer {_tok}"}
+                _res_nf = requests.post(
+                    "https://api.line.me/v2/bot/message/push",
+                    headers=_hdrs,
+                    json={"to": did, "messages": _nf_msgs},
+                    timeout=15,
+                )
+                if _res_nf.status_code != 200 and reply_tok and not uploaded_results:
+                    requests.post(
+                        "https://api.line.me/v2/bot/message/reply",
+                        headers=_hdrs,
+                        json={"replyToken": reply_tok, "messages": _nf_msgs[:5]},
+                        timeout=15,
+                    )
+            except Exception as _nf_err:
+                logger.error(f"Failed to push Option B folder picker: {_nf_err}")
 
     _invalid_slips = [r for r in uploaded_results if r and r.get("status") == "invalid_slip"]
     uploaded_results = [r for r in uploaded_results if r and r.get("status") != "invalid_slip"]
@@ -2060,7 +2365,11 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
             sheet_id = google_manager.spreadsheet_id
             sheet_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id else "#"
 
-            summary_bubble = create_batch_summary_flex_bubble(uploaded_results, folder_name)
+            display_folder_label = "แยกหมวดอัตโนมัติ (AI)" if is_auto_mode else folder_name
+            summary_bubble = create_batch_summary_flex_bubble(uploaded_results, display_folder_label)
+            _dm_org_badge = _get_multi_org_label(u_name, _upload_org_id) if (u_name and not did.startswith(("C", "R"))) else None
+            if _dm_org_badge:
+                summary_bubble = _apply_org_badge_to_flex(summary_bubble, _dm_org_badge)
             
             paired_bubbles = []
             carousel_results = uploaded_results[:20]
@@ -2075,7 +2384,7 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                     idx1=idx1,
                     item2=item2,
                     idx2=idx2,
-                    folder_name=folder_name,
+                    folder_name=display_folder_label,
                     base_url=base_url,
                     sheet_url=sheet_url,
                     org_id=_upload_org_id,
@@ -2172,9 +2481,10 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                     
                     edit_data_postback = f"action=edit_prompt&sheet={sheet_name}&row={row_num}"
                     
+                    item_folder_label = r.get("folder_name") or ("แยกหมวดอัตโนมัติ (AI)" if is_auto_mode else folder_name)
                     flex_bubble = create_expense_flex_bubble(
                         sheet_name=sheet_name,
-                        folder_name=folder_name,
+                        folder_name=item_folder_label,
                         net_amount=net_amt,
                         date_str=date_val,
                         memo=memo_val,
@@ -2186,10 +2496,13 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                         org_id=_upload_org_id,
                         username=u_name
                     )
+                    _dm_org_badge = _get_multi_org_label(u_name, _upload_org_id) if (u_name and not did.startswith(("C", "R"))) else None
+                    if _dm_org_badge:
+                        flex_bubble = _apply_org_badge_to_flex(flex_bubble, _dm_org_badge)
                     
                     messages.append({
                         "type": "flex",
-                        "altText": "✅ บันทึกค่าใช้จ่ายสำเร็จ",
+                        "altText": (f"[{_dm_org_badge}] " if _dm_org_badge else "") + "✅ บันทึกค่าใช้จ่ายสำเร็จ",
                         "contents": flex_bubble
                     })
                 
@@ -2223,7 +2536,7 @@ def _process_pending_uploads_inner(b_key, did, folder_id, folder_name, reply_tok
                 except Exception as e:
                     logger.error(f"❌ [LINE Push Flex] HTTP Error: {e}")
 
-    else:
+    elif not (_needs_folder or _invalid_slips or _upload_fails or _limit_hits):
         token = get_channel_access_token()
         push_url = "https://api.line.me/v2/bot/message/push"
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
@@ -2510,8 +2823,34 @@ def process_line_command(text, user_id, reply_token, group_id=None):
 
     text_lower = text.lower().strip()
 
-    # ── เมนูตามบทบาท + อนุมัติเบิกจ่าย (แชตส่วนตัวที่ผูกบัญชีแล้วเท่านั้น) ─────────
+    # ── เมนูตามบทบาท + สลับองค์กร + อนุมัติเบิกจ่าย (แชตส่วนตัวที่ผูกบัญชีแล้วเท่านั้น) ─────────
     if not group_id and username:
+        if text_lower in ("สลับองค์กร", "เปลี่ยนองค์กร", "เลือกองค์กร", "/org", "องค์กร"):
+            user_orgs = database.get_user_orgs(username) or []
+            if len(user_orgs) <= 1:
+                cur_org_name = user_orgs[0]["name"] if user_orgs else "Default Organization"
+                reply_to_line(reply_token, f"🏢 บัญชีของคุณสังกัดองค์กร '{cur_org_name}' เพียงองค์กรเดียวค่ะ")
+                return
+            cur_org_name = next((o["name"] for o in user_orgs if int(o["id"]) == int(_line_org_id or 0)), user_orgs[0]["name"])
+            qr_orgs = []
+            for o in user_orgs[:13]:
+                is_cur = int(o["id"]) == int(_line_org_id or 0)
+                lbl = (("✓ " if is_cur else "") + o["name"])[:20]
+                qr_orgs.append({
+                    "type": "action",
+                    "action": {
+                        "type": "postback",
+                        "label": lbl,
+                        "data": f"action=switch_line_org&org_id={o['id']}",
+                        "displayText": f"สลับไปองค์กร: {o['name'][:35]}",
+                    }
+                })
+            reply_to_line(
+                reply_token,
+                f"🏢 แชทส่วนตัวนี้กำลังใช้งานในนามองค์กร:\n'{cur_org_name}'\n\nเลือกองค์กรที่ต้องการสลับด้านล่างได้เลยนะคะ 👇",
+                quick_reply={"items": qr_orgs},
+            )
+            return
         try:
             line_rich_menu.ensure_user_menu(user_id, username, _line_org_id, get_channel_access_token(_line_org_id))
         except Exception as _rm_e:
@@ -2861,12 +3200,19 @@ def process_line_command(text, user_id, reply_token, group_id=None):
                 reply_to_line(reply_token, msg, quick_reply=quick_reply)
             return
 
-        # 2. Expense Reporting
+        # 2. Expense Reporting (รองรับภาษาธรรมชาติและคำพิมพ์สลับ/พิมพ์ตก เช่น รายจ่ายนี้วัน, ค่าใช้จ่ายวันนี้, วันนี้จ่ายไปเท่าไหร่)
         is_expense_req = False
-        expense_keywords = ["สรุปรายจ่าย", "ยอดรายจ่าย", "รายงานรายจ่าย", "สรุปยอด", "รายจ่ายสะสม"]
+        _today_terms = ("วันนี้", "วันนี", "นี้วัน", "รายวัน", "ประจำวัน", "today")
+        _month_terms = ("เดือนนี้", "เดือนนี", "นี้เดือน", "รายเดือน", "ประจำเดือน", "month")
+        _expense_nouns = ("รายจ่าย", "ค่าใช้จ่าย", "ยอดใช้จ่าย", "ยอดจ่าย", "จ่ายไป", "ใช้ไปเท่าไหร่", "จ่ายเท่าไหร่")
+        expense_keywords = ["สรุปรายจ่าย", "ยอดรายจ่าย", "รายงานรายจ่าย", "สรุปยอด", "รายจ่ายสะสม", "ยอดวันนี้", "ยอดเดือนนี้"]
         if any(k in text_lower for k in expense_keywords):
             is_expense_req = True
-        elif "รายจ่าย" in text_lower and any(k in text_lower for k in ["วันนี้", "เดือนนี้", "วันนี"]):
+        elif any(n in text_lower for n in _expense_nouns) and (
+            any(t in text_lower for t in _today_terms)
+            or any(t in text_lower for t in _month_terms)
+            or len(text_lower) <= 24
+        ):
             is_expense_req = True
 
         if is_expense_req:
@@ -2875,7 +3221,7 @@ def process_line_command(text, user_id, reply_token, group_id=None):
                 return
             # วิเคราะห์ช่วงเวลา (today หรือ month)
             period = "month"
-            if any(k in text_lower for k in ["วันนี้", "รายวัน", "ประจำวัน", "วันนี"]):
+            if any(k in text_lower for k in _today_terms):
                 period = "today"
 
             summary = mgr.get_monthly_summary(period=period)

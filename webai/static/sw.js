@@ -1,4 +1,4 @@
-const CACHE_NAME = 'orgchat-offline-v09fd97';
+const CACHE_NAME = 'orgchat-offline-v20261224';
 const OFFLINE_URL = '/static/offline.html';
 
 const ASSETS_TO_CACHE = [
@@ -48,8 +48,8 @@ self.addEventListener('fetch', function (event) {
         return;
     }
 
-    // Network-first for JavaScript files to always serve fresh code
-    if (event.request.url.includes('/static/js/')) {
+    // Network-first for JavaScript and CSS files to always serve fresh code & UI
+    if (event.request.url.includes('/static/js/') || event.request.url.includes('/static/css/') || event.request.url.includes('/static/docs/')) {
         event.respondWith(
             fetch(event.request).then(function (networkResponse) {
                 if (networkResponse && networkResponse.status === 200) {

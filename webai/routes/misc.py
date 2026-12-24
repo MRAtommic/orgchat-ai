@@ -289,6 +289,7 @@ def status():
         "can_manage_leave": bool(user_settings.get("can_manage_leave")),
         "can_broadcast_line": bool(user_settings.get("can_broadcast_line")),
         "can_manage_peak": bool(user_settings.get("can_manage_peak")),
+        "can_issue_salary_cert": bool(user_settings.get("can_issue_salary_cert")),
         "can_use_ai": bool(user_settings.get("can_use_ai", True)),
         "can_claim_expense": bool(user_settings.get("can_claim_expense", True)),
         "user": session.get("user"),
@@ -328,7 +329,8 @@ def feedback():
 @login_required
 def get_notifications_route():
     user = session.get("user")
-    notifs = notification_db.get_notifications(user)
+    org_id = get_current_org_id()
+    notifs = notification_db.get_notifications(user, org_id=org_id)
     unread_count = sum(1 for n in notifs if not n.get('is_read'))
     return jsonify({"notifications": notifs, "unread_count": unread_count})
 
@@ -337,7 +339,7 @@ def get_notifications_route():
 @login_required
 def mark_notif_read_route(notif_id):
     user = session.get("user")
-    notification_db.mark_notification_read(notif_id, user)
+    notification_db.mark_notification_read(notif_id, user, org_id=get_current_org_id())
     return jsonify({"ok": True})
 
 
@@ -345,7 +347,7 @@ def mark_notif_read_route(notif_id):
 @login_required
 def mark_all_read_route():
     user = session.get("user")
-    notification_db.mark_all_notifications_read(user)
+    notification_db.mark_all_notifications_read(user, org_id=get_current_org_id())
     return jsonify({"ok": True})
 
 
@@ -353,7 +355,7 @@ def mark_all_read_route():
 @login_required
 def delete_notif_route(notif_id):
     user = session.get("user")
-    notification_db.delete_notification(notif_id, user)
+    notification_db.delete_notification(notif_id, user, org_id=get_current_org_id())
     return jsonify({"ok": True})
 
 
@@ -361,7 +363,7 @@ def delete_notif_route(notif_id):
 @login_required
 def delete_all_notifs_route():
     user = session.get("user")
-    notification_db.delete_all_notifications(user)
+    notification_db.delete_all_notifications(user, org_id=get_current_org_id())
     return jsonify({"ok": True})
 
 
