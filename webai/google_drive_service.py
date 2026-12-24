@@ -4020,130 +4020,30 @@ class GoogleWorkspaceManager:
 
             sheet_url = f"https://docs.google.com/spreadsheets/d/{self.spreadsheet_id}/edit"
             
-            flex_bubble = {
-                "type": "bubble",
-                "size": "mega",
-                "header": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "backgroundColor": "#F0FDF9",
-                    "paddingAll": "20px",
-                    "paddingBottom": "16px",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "contents": [
-                                {
-                                    "type": "box",
-                                    "layout": "vertical",
-                                    "backgroundColor": "#059669",
-                                    "cornerRadius": "20px",
-                                    "paddingAll": "4px",
-                                    "paddingStart": "10px",
-                                    "paddingEnd": "10px",
-                                    "contents": [
-                                        {"type": "text", "text": "SUMMARY", "size": "xxs", "color": "#FFFFFF", "weight": "bold"}
-                                    ]
-                                },
-                                {"type": "filler"}
-                            ]
-                        },
-                        {
-                            "type": "text",
-                            "text": f"{total_expense_str} THB",
-                            "weight": "bold",
-                            "size": "xxl",
-                            "color": "#0F172A",
-                            "margin": "md"
-                        },
-                        {
-                            "type": "text",
-                            "text": "รายงานสรุปรายจ่ายวันนี้" if period == "today" else "รายงานสรุปรายจ่ายสะสม",
-                            "size": "xs",
-                            "color": "#64748B",
-                            "margin": "xs"
-                        }
-                    ]
-                },
-                "body": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "paddingAll": "20px",
-                    "spacing": "md",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "margin": "md",
-                            "spacing": "sm",
-                            "contents": [
-                                {
-                                    "type": "text",
-                                    "text": "แยกตามประเภทบัญชี/หมวดหมู่",
-                                    "weight": "bold",
-                                    "size": "sm",
-                                    "color": "#0F172A",
-                                    "margin": "none"
-                                }
-                            ] + contents_list
-                        },
-                        {
-                            "type": "separator",
-                            "margin": "lg"
-                        },
-                        {
-                            "type": "box",
-                            "layout": "vertical",
-                            "margin": "lg",
-                            "spacing": "xs",
-                            "paddingAll": "12px",
-                            "cornerRadius": "8px",
-                            "backgroundColor": "#F8FAFC",
-                            "contents": [
-                                {
-                                    "type": "box",
-                                    "layout": "horizontal",
-                                    "contents": [
-                                        {"type": "text", "text": "จำนวนรายการทั้งหมด", "color": "#64748B", "size": "xs", "flex": 6},
-                                        {"type": "text", "text": f"{total_count} รายการ", "color": "#0F172A", "weight": "bold", "size": "xs", "flex": 4, "align": "end"}
-                                    ]
-                                },
-                                {
-                                    "type": "box",
-                                    "layout": "horizontal",
-                                    "margin": "sm",
-                                    "contents": [
-                                        {"type": "text", "text": "ยอดเฉลี่ยต่อรายการ", "color": "#64748B", "size": "xs", "flex": 6},
-                                        {"type": "text", "text": f"{avg_expense_str} THB", "color": "#0F172A", "weight": "bold", "size": "xs", "flex": 4, "align": "end"}
-                                    ]
-                                }
-                            ]
-                        }
-                    ]
-                },
-                "footer": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "paddingAll": "10px",
-                    "contents": [
-                        {
-                            "type": "button",
-                            "style": "primary",
-                            "color": "#059669",
-                            "action": {
-                                "type": "uri",
-                                "label": "เปิด Google Sheets",
-                                "uri": sheet_url
-                            }
-                        }
-                    ]
-                }
-            }
-            
+            from routes.line_design_system import ds_bubble, ds_stat_tiles, ds_section_title, ds_button
+            summary_title = "รายงานสรุปรายจ่ายวันนี้" if period == "today" else "รายงานสรุปรายจ่ายสะสม"
+            flex_bubble = ds_bubble(
+                theme="money",
+                category_label="การเงินและบัญชี",
+                title=f"{total_expense_str} THB",
+                subtitle=summary_title,
+                status_pill=("SUMMARY", "ok"),
+                body_blocks=[
+                    ds_section_title("แยกตามประเภทบัญชี/หมวดหมู่"),
+                    {"type": "box", "layout": "vertical", "spacing": "sm", "contents": contents_list},
+                    ds_stat_tiles([
+                        ("จำนวนรายการ", f"{total_count}", "#1B1F27"),
+                        ("เฉลี่ย/รายการ", f"{avg_expense_str}", "#7A4300"),
+                    ]),
+                ],
+                footer_actions=[
+                    ds_button("เปิด Google Sheets", {"type": "uri", "uri": sheet_url}, variant="primary")
+                ],
+            )
+
             return {
                 "type": "flex",
-                "altText": "รายงานสรุปยอดรายจ่ายวันนี้ของพี่ค่ะ" if period == "today" else "รายงานสรุปยอดรายจ่ายสะสมของพี่ค่ะ",
+                "altText": summary_title,
                 "contents": flex_bubble
             }
             

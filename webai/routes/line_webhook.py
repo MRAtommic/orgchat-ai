@@ -3100,85 +3100,25 @@ def process_line_command(text, user_id, reply_token, group_id=None):
                 org_id=_line_org_id
             )
 
-            confirm_flex = {
-                "type": "bubble",
-                "size": "mega",
-                "header": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "backgroundColor": "#ECFDF5",
-                    "paddingAll": "20px",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "✅ บันทึกนัดหมายสำเร็จ!",
-                            "weight": "bold",
-                            "size": "lg",
-                            "color": "#047857"
-                        },
-                        {
-                            "type": "text",
-                            "text": clean_title,
-                            "weight": "bold",
-                            "size": "xl",
-                            "color": "#0F172A",
-                            "margin": "sm",
-                            "wrap": True
-                        }
-                    ]
-                },
-                "body": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "margin": "md",
-                            "contents": [
-                                {"type": "text", "text": "📅 วันที่", "size": "sm", "color": "#64748B", "flex": 2},
-                                {"type": "text", "text": extracted_date, "size": "sm", "color": "#0F172A", "weight": "bold", "flex": 5}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "margin": "sm",
-                            "contents": [
-                                {"type": "text", "text": "⏰ เวลา", "size": "sm", "color": "#64748B", "flex": 2},
-                                {"type": "text", "text": f"{extracted_time} น.", "size": "sm", "color": "#2563EB", "weight": "bold", "flex": 5}
-                            ]
-                        },
-                        {
-                            "type": "box",
-                            "layout": "horizontal",
-                            "margin": "sm",
-                            "contents": [
-                                {"type": "text", "text": "👤 ผู้บันทึก", "size": "sm", "color": "#64748B", "flex": 2},
-                                {"type": "text", "text": str(creator), "size": "sm", "color": "#0F172A", "flex": 5}
-                            ]
-                        }
-                    ]
-                },
-                "footer": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "⏰ ระบบจะแจ้งเตือนล่วงหน้า 30 นาทีทาง LINE ให้อัตโนมัติค่ะ",
-                            "size": "xxs",
-                            "color": "#059669",
-                            "align": "center"
-                        }
-                    ]
-                }
-            }
+            confirm_flex = ds_bubble(
+                theme="work",
+                category_label="ปฏิทินนัดหมาย",
+                title=clean_title,
+                status_pill=("บันทึกแล้ว", "ok"),
+                body_blocks=[
+                    ds_kv_list([
+                        ("วันที่", extracted_date),
+                        ("เวลา", f"{extracted_time} น."),
+                        ("ผู้บันทึก", str(creator)),
+                    ], label_flex=2, value_flex=5)
+                ],
+                footer_note="ระบบจะแจ้งเตือนล่วงหน้า 30 นาทีทาง LINE อัตโนมัติ",
+            )
 
             reply_to_line(reply_token, {
                 "type": "flex",
-                "altText": f"📅 บันทึกนัดหมาย: {clean_title}",
-                "contents": confirm_flex
+                "altText": f"บันทึกนัดหมาย: {clean_title}",
+                "contents": clean_flex_payload(confirm_flex)
             }, quick_reply=quick_reply)
             return
 
@@ -3468,108 +3408,47 @@ def process_line_command(text, user_id, reply_token, group_id=None):
 
                 text_resp = resp_header
                 for idx, item in enumerate(all_results[:8], 1):
-                    text_resp += f"{idx}. {item['icon']} **{item['name']}**\n"
+                    text_resp += f"{idx}. {item['name']}\n"
                     if item.get('category'):
-                        text_resp += f"   📂 หมวดหมู่: {item['category']}\n"
+                        text_resp += f"   หมวดหมู่: {item['category']}\n"
                     if item.get('size_str'):
-                        text_resp += f"   💾 ขนาด: {item['size_str']}\n"
+                        text_resp += f"   ขนาด: {item['size_str']}\n"
                     if item.get('web_url'):
-                        text_resp += f"   🌐 เปิดดูในระบบ OrgChat: {item['web_url']}\n"
-                    text_resp += f"   ⬇️ ดาวน์โหลดโดยตรง: {item['url']}\n\n"
+                        text_resp += f"   เปิดดูในระบบ OrgChat: {item['web_url']}\n"
+                    text_resp += f"   ดาวน์โหลดโดยตรง: {item['url']}\n\n"
 
                 if len(all_results) > 8:
-                    text_resp += f"📎 และยังมีอีก {len(all_results) - 8} รายการ (เปิดดูได้ในระบบ OrgChat ค่ะ)\n\n"
+                    text_resp += f"และยังมีอีก {len(all_results) - 8} รายการ (เปิดดูได้ในระบบ OrgChat)\n\n"
 
-                text_resp += "💡 พี่สามารถพิมพ์ 'ค้นหาไฟล์ [ชื่อไฟล์]' เช่น 'ค้นหาไฟล์ กฎระเบียบ' หรือ 'ค้นหา pdf' เพื่อค้นหาไฟล์ที่ต้องการได้เลยนะคะ ✨"
+                text_resp += "สามารถพิมพ์ 'ค้นหาไฟล์ [ชื่อไฟล์]' เช่น 'ค้นหาไฟล์ กฎระเบียบ' หรือ 'ค้นหา pdf' เพื่อค้นหาไฟล์ที่ต้องการได้"
 
-                # Try building rich Flex Carousel
+                # Build clean-ui Flex Carousel (zero emojis, dark ink on folder band)
                 try:
-                    _flex_cfg = database.get_org_flex_settings(_line_org_id) if hasattr(database, 'get_org_flex_settings') else {}
-                    primary_color = _flex_cfg.get("primary_color") or "#2563EB"
-                    header_bg = _flex_cfg.get("header_bg") or "#1E293B"
-
                     bubbles = []
                     for item in all_results[:10]:
-                        bubble = {
-                            "type": "bubble",
-                            "size": "kilo",
-                            "header": {
-                                "type": "box",
-                                "layout": "vertical",
-                                "backgroundColor": header_bg,
-                                "paddingAll": "12px",
-                                "contents": [
-                                    {
-                                        "type": "text",
-                                        "text": f"{item['icon']} {item['name'][:30]}",
-                                        "weight": "bold",
-                                        "color": "#FFFFFF",
-                                        "size": "sm",
-                                        "wrap": True
-                                    }
-                                ]
-                            },
-                            "body": {
-                                "type": "box",
-                                "layout": "vertical",
-                                "spacing": "sm",
-                                "paddingAll": "14px",
-                                "contents": [
-                                    {
-                                        "type": "box",
-                                        "layout": "baseline",
-                                        "contents": [
-                                            {"type": "text", "text": "หมวดหมู่", "size": "xxs", "color": "#94A3B8", "flex": 2},
-                                            {"type": "text", "text": item.get('category') or "ทั่วไป", "size": "xs", "color": "#334155", "weight": "bold", "flex": 4, "wrap": True}
-                                        ]
-                                    }
-                                ]
-                            },
-                            "footer": {
-                                "type": "box",
-                                "layout": "vertical",
-                                "spacing": "sm",
-                                "paddingAll": "12px",
-                                "contents": []
-                            }
-                        }
+                        clean_name = ds_strip_emojis(item.get('name') or 'เอกสาร')
+                        ext_label = (clean_name.rsplit('.', 1)[-1].upper() if '.' in clean_name else 'FILE')[:8]
+                        kv_rows = [("หมวดหมู่", item.get('category') or "ทั่วไป")]
                         if item.get('size_str'):
-                            bubble["body"]["contents"].append({
-                                "type": "box",
-                                "layout": "baseline",
-                                "contents": [
-                                    {"type": "text", "text": "ขนาดไฟล์", "size": "xxs", "color": "#94A3B8", "flex": 2},
-                                    {"type": "text", "text": item['size_str'], "size": "xs", "color": "#64748B", "flex": 4}
-                                ]
-                            })
+                            kv_rows.append(("ขนาดไฟล์", item['size_str']))
 
-                        # Action 1: Web Portal Deep-link (Navigates directly to file in OrgChat)
+                        footer_actions = []
                         web_target = item.get('web_url') or item.get('url')
-                        bubble["footer"]["contents"].append({
-                            "type": "button",
-                            "style": "primary",
-                            "color": primary_color,
-                            "height": "sm",
-                            "action": {
-                                "type": "uri",
-                                "label": "🌐 เปิดดูในระบบ",
-                                "uri": web_target
-                            }
-                        })
-                        # Action 2: Direct Download link
+                        if web_target:
+                            footer_actions.append(ds_button("เปิดดูในระบบ", {"type": "uri", "uri": web_target}, variant="primary"))
                         if item.get('url'):
-                            bubble["footer"]["contents"].append({
-                                "type": "button",
-                                "style": "secondary",
-                                "height": "sm",
-                                "action": {
-                                    "type": "uri",
-                                    "label": "⬇️ ดาวน์โหลด",
-                                    "uri": item['url']
-                                }
-                            })
+                            footer_actions.append(ds_button("ดาวน์โหลด", {"type": "uri", "uri": item['url']}, variant="secondary"))
 
-                        bubbles.append(bubble)
+                        bubbles.append(ds_bubble(
+                            theme="know",
+                            category_label="คลังความรู้",
+                            title=clean_name[:40],
+                            status_pill=(ext_label, "neutral"),
+                            body_blocks=[ds_kv_list(kv_rows, label_flex=2, value_flex=4)],
+                            footer_actions=footer_actions,
+                            size="kilo",
+                            title_size="md",
+                        ))
 
                     if len(bubbles) == 1:
                         flex_contents = bubbles[0]
@@ -3581,7 +3460,7 @@ def process_line_command(text, user_id, reply_token, group_id=None):
 
                     flex_message = {
                         "type": "flex",
-                        "altText": alt_title,
+                        "altText": ds_strip_emojis(alt_title),
                         "contents": clean_flex_payload(flex_contents)
                     }
                     reply_to_line(reply_token, flex_message, quick_reply=quick_reply, fallback_text=line_plain_text(text_resp))
@@ -3689,90 +3568,39 @@ def process_line_command(text, user_id, reply_token, group_id=None):
             )
 
             if is_generic:
-                leave_guide_bubble = {
-                    "type": "bubble",
-                    "size": "mega",
-                    "header": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "backgroundColor": "#3B82F6",
-                        "paddingAll": "20px",
-                        "contents": [
-                            {"type": "text", "text": "HR LEAVE SERVICE", "color": "#DBEAFE", "weight": "bold", "size": "xs"},
-                            {"type": "text", "text": "🏖️ ระบบยื่นคำขอลางาน", "color": "#FFFFFF", "weight": "bold", "size": "lg", "margin": "xs"}
-                        ]
-                    },
-                    "body": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "paddingAll": "20px",
-                        "spacing": "md",
-                        "contents": [
-                            {
-                                "type": "text",
-                                "text": "พี่สามารถยื่นคำขอลางานได้สะดวก 2 ช่องทางค่ะ:",
-                                "color": "#334155",
-                                "size": "sm",
-                                "wrap": True
-                            },
-                            {
-                                "type": "box",
-                                "layout": "vertical",
-                                "backgroundColor": "#F8FAFC",
-                                "cornerRadius": "12px",
-                                "paddingAll": "12px",
-                                "spacing": "xs",
-                                "contents": [
-                                    {"type": "text", "text": "💬 1. พิมพ์ขอลางานในแชทได้ทันที", "color": "#0F172A", "weight": "bold", "size": "xs"},
-                                    {"type": "text", "text": "• ลาป่วย วันนี้ มีไข้สูง\n• ลากิจ พรุ่งนี้ ไปทำธุระ\n• ลาพักร้อน 2026-10-15 ถึง 2026-10-16", "color": "#64748B", "size": "xxs", "wrap": True}
-                                ]
-                            },
-                            {
-                                "type": "box",
-                                "layout": "vertical",
-                                "backgroundColor": "#EFF6FF",
-                                "cornerRadius": "12px",
-                                "paddingAll": "12px",
-                                "spacing": "xs",
-                                "contents": [
-                                    {"type": "text", "text": "🌐 2. เปิดหน้าเว็บระบบลางาน", "color": "#1D4ED8", "weight": "bold", "size": "xs"},
-                                    {"type": "text", "text": "เลือกวันที่ผ่านปฏิทิน เช็กโควตาวันลา และแนบเอกสารใบรับรองแพทย์", "color": "#3B82F6", "size": "xxs", "wrap": True}
-                                ]
-                            }
-                        ]
-                    },
-                    "footer": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "paddingAll": "16px",
-                        "backgroundColor": "#FFFFFF",
-                        "contents": [
-                            {
-                                "type": "button",
-                                "style": "primary",
-                                "color": "#2563EB",
-                                "height": "sm",
-                                "action": {
-                                    "type": "uri",
-                                    "label": "🌐 เปิดระบบยื่นใบลา (Web App)",
-                                    "uri": f"{_base_url}/#leave"
-                                }
-                            }
-                        ]
-                    }
-                }
+                leave_guide_bubble = ds_bubble(
+                    theme="work",
+                    category_label="HR LEAVE SERVICE",
+                    title="ระบบยื่นคำขอลางาน",
+                    subtitle="ยื่นคำขอลางานได้สะดวก 2 ช่องทาง",
+                    body_blocks=[
+                        ds_callout(
+                            "• ลาป่วย วันนี้ มีไข้สูง\n• ลากิจ พรุ่งนี้ ไปทำธุระ\n• ลาพักร้อน 2026-10-15 ถึง 2026-10-16",
+                            tone="neutral",
+                            title="1. พิมพ์ขอลางานในแชทได้ทันที",
+                        ),
+                        ds_callout(
+                            "เลือกวันที่ผ่านปฏิทิน เช็กโควตาวันลา และแนบเอกสารใบรับรองแพทย์",
+                            tone="info",
+                            title="2. เปิดหน้าเว็บระบบลางาน",
+                        ),
+                    ],
+                    footer_actions=[
+                        ds_button("เปิดระบบยื่นใบลา", {"type": "uri", "uri": f"{_base_url}/#leave"}, variant="primary")
+                    ],
+                )
                 leave_qr = {
                     "items": [
-                        {"type": "action", "action": {"type": "message", "label": "🤒 ลาป่วยวันนี้", "text": "ลาป่วย วันนี้ มีอาการไม่สบาย"}},
-                        {"type": "action", "action": {"type": "message", "label": "💼 ลากิจวันนี้", "text": "ลากิจ วันนี้ ไปทำธุระจำเป็น"}},
-                        {"type": "action", "action": {"type": "message", "label": "🏖️ ลาพักร้อน", "text": "ลาพักร้อน"}},
-                        {"type": "action", "action": {"type": "message", "label": "📋 ดูประวัติการลา", "text": "ดูประวัติการลา"}},
-                        {"type": "action", "action": {"type": "uri", "label": "🌐 ระบบลางาน", "uri": f"{_base_url}/#leave"}},
+                        {"type": "action", "action": {"type": "message", "label": "ลาป่วยวันนี้", "text": "ลาป่วย วันนี้ มีอาการไม่สบาย"}},
+                        {"type": "action", "action": {"type": "message", "label": "ลากิจวันนี้", "text": "ลากิจ วันนี้ ไปทำธุระจำเป็น"}},
+                        {"type": "action", "action": {"type": "message", "label": "ลาพักร้อน", "text": "ลาพักร้อน"}},
+                        {"type": "action", "action": {"type": "message", "label": "ดูประวัติการลา", "text": "ดูประวัติการลา"}},
+                        {"type": "action", "action": {"type": "uri", "label": "ระบบลางาน", "uri": f"{_base_url}/#leave"}},
                     ]
                 }
                 reply_to_line(reply_token, {
                     "type": "flex",
-                    "altText": "🏖️ ระบบยื่นคำขอลางาน OrgChat AI",
+                    "altText": "ระบบยื่นคำขอลางาน OrgChat AI",
                     "contents": clean_flex_payload(leave_guide_bubble)
                 }, quick_reply=leave_qr)
                 return

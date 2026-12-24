@@ -2610,102 +2610,32 @@ def manage_schedule_item(sid):
                 _base_url = (os.environ.get("BASE_URL") or os.environ.get("PUBLIC_URL") or "https://openchat.sbs").rstrip('/')
                 calendar_url = f"{_base_url}/#calendar"
 
-                _flex_cfg = database.get_org_flex_settings(_oid) if hasattr(database, 'get_org_flex_settings') else {}
-                primary_color = _flex_cfg.get("primary_color") or "#2563EB"
-                header_bg = _flex_cfg.get("header_bg") or "#1E293B"
-
-                fields_boxes = [
-                    {
-                        "type": "box", "layout": "baseline", "contents": [
-                            {"type": "text", "text": "📅 วันที่", "size": "xs", "color": "#64748B", "flex": 2},
-                            {"type": "text", "text": str(date), "size": "xs", "color": "#1E293B", "weight": "bold", "flex": 5}
-                        ]
-                    },
-                    {
-                        "type": "box", "layout": "baseline", "contents": [
-                            {"type": "text", "text": "⏰ เวลา", "size": "xs", "color": "#64748B", "flex": 2},
-                            {"type": "text", "text": f"{time_val} น.", "size": "xs", "color": "#1E293B", "weight": "bold", "flex": 5}
-                        ]
-                    },
-                    {
-                        "type": "box", "layout": "baseline", "contents": [
-                            {"type": "text", "text": "📂 หมวดหมู่", "size": "xs", "color": "#64748B", "flex": 2},
-                            {"type": "text", "text": str(cat), "size": "xs", "color": "#2563EB", "weight": "bold", "flex": 5}
-                        ]
-                    }
+                from routes.line_design_system import ds_bubble, ds_kv_list, ds_button, ds_strip_emojis
+                kv_rows = [
+                    ("วันที่", str(date)),
+                    ("เวลา", f"{time_val} น."),
+                    ("หมวดหมู่", str(cat)),
                 ]
                 if desc:
-                    fields_boxes.append({
-                        "type": "box", "layout": "baseline", "contents": [
-                            {"type": "text", "text": "📝 รายละเอียด", "size": "xs", "color": "#64748B", "flex": 2},
-                            {"type": "text", "text": str(desc)[:150], "size": "xs", "color": "#475569", "flex": 5, "wrap": True}
-                        ]
-                    })
-                fields_boxes.append({
-                    "type": "box", "layout": "baseline", "contents": [
-                        {"type": "text", "text": "👤 แก้ไขโดย", "size": "xs", "color": "#64748B", "flex": 2},
-                        {"type": "text", "text": str(display_name), "size": "xs", "color": "#059669", "weight": "bold", "flex": 5}
-                    ]
-                })
+                    kv_rows.append(("รายละเอียด", str(desc)[:150]))
+                kv_rows.append(("แก้ไขโดย", str(display_name)))
 
-                bubble = {
-                    "type": "bubble",
-                    "size": "kilo",
-                    "header": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "backgroundColor": header_bg,
-                        "paddingAll": "16px",
-                        "contents": [
-                            {
-                                "type": "box",
-                                "layout": "horizontal",
-                                "contents": [
-                                    {"type": "text", "text": "✏️ [แก้ไขแล้ว] กำหนดการ", "weight": "bold", "color": "#F59E0B", "size": "xs", "flex": 1},
-                                    {"type": "text", "text": "UPDATED", "weight": "bold", "color": "#F59E0B", "size": "xxs", "align": "end"}
-                                ]
-                            },
-                            {
-                                "type": "text",
-                                "text": str(title),
-                                "weight": "bold",
-                                "color": "#FFFFFF",
-                                "size": "md",
-                                "margin": "sm",
-                                "wrap": True
-                            }
-                        ]
-                    },
-                    "body": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "spacing": "sm",
-                        "paddingAll": "16px",
-                        "contents": fields_boxes
-                    },
-                    "footer": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "paddingAll": "12px",
-                        "contents": [
-                            {
-                                "type": "button",
-                                "style": "primary",
-                                "color": primary_color,
-                                "height": "sm",
-                                "action": {
-                                    "type": "uri",
-                                    "label": "📅 ดูปฏิทินในระบบ OrgChat",
-                                    "uri": calendar_url
-                                }
-                            }
-                        ]
-                    }
-                }
+                bubble = ds_bubble(
+                    theme="work",
+                    category_label="ปฏิทินนัดหมาย",
+                    title=ds_strip_emojis(str(title)),
+                    status_pill=("แก้ไขแล้ว", "warn"),
+                    body_blocks=[ds_kv_list(kv_rows, label_flex=2, value_flex=5)],
+                    footer_actions=[
+                        ds_button("ดูปฏิทินในระบบ", {"type": "uri", "uri": calendar_url}, variant="primary")
+                    ],
+                    size="kilo",
+                    title_size="md",
+                )
                 from routes.line_webhook import clean_flex_payload
                 msg_payload = {
                     "type": "flex",
-                    "altText": f"✏️ อัปเดตกำหนดการ: {title}",
+                    "altText": f"อัปเดตกำหนดการ: {ds_strip_emojis(str(title))}",
                     "contents": clean_flex_payload(bubble)
                 }
                 headers = {"Content-Type": "application/json", "Authorization": f"Bearer {_tok}"}
