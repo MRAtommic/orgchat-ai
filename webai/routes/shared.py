@@ -341,6 +341,39 @@ def is_effective_org_admin(org_id, username=None) -> bool:
     return bool(org_id and database.is_org_admin(org_id, u))
 
 
+def can_access_financial(org_id, username=None) -> bool:
+    """True สำหรับ Org Admin, Platform Super Admin, หรือสมาชิกที่ได้รับสิทธิ์ can_view_financial ในองค์กรนี้"""
+    u = username if username is not None else session.get("user")
+    if not u or not org_id:
+        return False
+    if is_effective_org_admin(org_id, u):
+        return True
+    st = database.get_user_setting(u, org_id=org_id) or {}
+    return bool(st.get("can_view_financial"))
+
+
+def can_access_sales(org_id, username=None) -> bool:
+    """True สำหรับ Org Admin, Platform Super Admin, หรือสมาชิกที่ได้รับสิทธิ์ can_manage_sales ในองค์กรนี้"""
+    u = username if username is not None else session.get("user")
+    if not u or not org_id:
+        return False
+    if is_effective_org_admin(org_id, u):
+        return True
+    st = database.get_user_setting(u, org_id=org_id) or {}
+    return bool(st.get("can_manage_sales"))
+
+
+def can_access_receipt_replacement(org_id, username=None) -> bool:
+    """True สำหรับฝ่ายการเงิน/Admin หรือสมาชิกที่เปิดสิทธิ์ can_claim_expense ในองค์กรนี้"""
+    u = username if username is not None else session.get("user")
+    if not u or not org_id:
+        return False
+    if can_access_financial(org_id, u):
+        return True
+    st = database.get_user_setting(u, org_id=org_id) or {}
+    return bool(st.get("can_claim_expense", True))
+
+
 def admin_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):

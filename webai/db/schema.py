@@ -1503,6 +1503,7 @@ def init_db(conn=None):
             can_broadcast_line INTEGER DEFAULT 0,
             can_manage_peak INTEGER DEFAULT 0,
             can_issue_salary_cert INTEGER DEFAULT 0,
+            can_manage_sales INTEGER DEFAULT 0,
             line_permissions TEXT DEFAULT 'report,links,reconcile,search,folder,leave',
             clearance_level TEXT DEFAULT 'employee',
             notes TEXT DEFAULT '',
@@ -1527,6 +1528,8 @@ def init_db(conn=None):
         ("user_profiles", "active_line_org_id", "INTEGER DEFAULT NULL"),
         ("org_member_settings", "can_issue_salary_cert", "INTEGER DEFAULT 0"),
         ("user_settings", "can_issue_salary_cert", "INTEGER DEFAULT 0"),
+        ("org_member_settings", "can_manage_sales", "INTEGER DEFAULT 0"),
+        ("user_settings", "can_manage_sales", "INTEGER DEFAULT 0"),
     ):
         try:
             _have = {r[1] for r in cursor.execute(f"PRAGMA table_info({_tbl})").fetchall()}

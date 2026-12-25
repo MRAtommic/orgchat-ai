@@ -307,8 +307,11 @@ def _sync_sheet_append_quotation(spreadsheet_id, tab_name, row_data, org_id=None
 @login_required
 def create_quotation():
     try:
+        from routes.shared import can_access_sales
         user = username = session.get("user")
-        org_id = session.get("org_id")
+        org_id = get_current_org_id()
+        if not can_access_sales(org_id, username):
+            return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างใบเสนอราคา"}), 403
         from google_drive_service import google_manager
         google_manager.set_context(username, org_id)
 
@@ -370,7 +373,10 @@ def create_quotation():
 @login_required
 @_limiter.limit("10 per minute; 30 per hour")
 def financial_insights():
+    from routes.shared import can_access_financial
     org_id = get_current_org_id()
+    if not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงสรุปการเงินของบริษัท"}), 403
     # Fetch all logs for this organization to get enough historical data
     logs = database.get_drive_logs(limit=2000, org_id=org_id)
     

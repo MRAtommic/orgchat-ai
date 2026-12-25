@@ -231,7 +231,7 @@ def set_totp_status(username, enabled):
 
 
 
-def admin_update_user(username, display_name=None, role=None, is_active=None, notes=None, can_view_kb=None, can_edit_kb=None, can_delete_kb=None, department=None, can_view_financial=None, position=None, line_permissions=None, can_manage_leave=None, can_use_ai=None, can_claim_expense=None, can_broadcast_line=None, can_manage_peak=None, can_issue_salary_cert=None, org_id=None):
+def admin_update_user(username, display_name=None, role=None, is_active=None, notes=None, can_view_kb=None, can_edit_kb=None, can_delete_kb=None, department=None, can_view_financial=None, position=None, line_permissions=None, can_manage_leave=None, can_use_ai=None, can_claim_expense=None, can_broadcast_line=None, can_manage_peak=None, can_issue_salary_cert=None, can_manage_sales=None, org_id=None):
     """Admin updates a user's profile and settings. When org_id is provided, org-scoped permissions/dept/position are stored strictly in org_member_settings so other orgs are untouched."""
     conn = _get_conn()
     cursor = conn.cursor()
@@ -286,6 +286,8 @@ def admin_update_user(username, display_name=None, role=None, is_active=None, no
             oms_updates["can_manage_peak"] = 1 if can_manage_peak else 0
         if can_issue_salary_cert is not None:
             oms_updates["can_issue_salary_cert"] = 1 if can_issue_salary_cert else 0
+        if can_manage_sales is not None:
+            oms_updates["can_manage_sales"] = 1 if can_manage_sales else 0
 
         if oms_updates:
             cursor.execute(
@@ -315,7 +317,7 @@ def admin_update_user(username, display_name=None, role=None, is_active=None, no
         for col, val in profile_updates.items():
             cursor.execute(f"UPDATE user_profiles SET {col} = ? WHERE username = ?", (val, username))
     # Upsert settings
-    if any(v is not None for v in [role, is_active, notes, can_view_kb, can_edit_kb, can_delete_kb, can_view_financial, line_permissions, can_manage_leave, can_use_ai, can_claim_expense, can_broadcast_line, can_manage_peak, can_issue_salary_cert]):
+    if any(v is not None for v in [role, is_active, notes, can_view_kb, can_edit_kb, can_delete_kb, can_view_financial, line_permissions, can_manage_leave, can_use_ai, can_claim_expense, can_broadcast_line, can_manage_peak, can_issue_salary_cert, can_manage_sales]):
         cursor.execute("INSERT OR IGNORE INTO user_settings (username) VALUES (?)", (username,))
         if role is not None:
             cursor.execute("UPDATE user_settings SET role = ? WHERE username = ?", (role, username))
@@ -343,6 +345,8 @@ def admin_update_user(username, display_name=None, role=None, is_active=None, no
             cursor.execute("UPDATE user_settings SET can_manage_peak = ? WHERE username = ?", (1 if can_manage_peak else 0, username))
         if can_issue_salary_cert is not None:
             cursor.execute("UPDATE user_settings SET can_issue_salary_cert = ? WHERE username = ?", (1 if can_issue_salary_cert else 0, username))
+        if can_manage_sales is not None:
+            cursor.execute("UPDATE user_settings SET can_manage_sales = ? WHERE username = ?", (1 if can_manage_sales else 0, username))
         if notes is not None:
             cursor.execute("UPDATE user_settings SET notes = ?, updated_at = CURRENT_TIMESTAMP WHERE username = ?", (notes, username))
     conn.commit()

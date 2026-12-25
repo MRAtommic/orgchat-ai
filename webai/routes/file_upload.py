@@ -48,6 +48,7 @@ import tts_engine
 
 from routes.shared import (
     VERSION, socketio, _limiter, login_required, admin_required, org_admin_required,
+    can_access_financial,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
     get_weather_context, THAI_HOLIDAYS_2026, get_current_time,
@@ -387,6 +388,8 @@ def get_drive_contents():
     try:
         username = session.get("user")
         org_id = get_current_org_id()
+        if not can_access_financial(org_id, username):
+            return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่เข้าถึง Google Drive บริษัทได้"}), 403
         google_manager.set_context(username, org_id)
 
         # Fail fast if there is an active auth/credential error
@@ -472,6 +475,8 @@ def get_google_folders():
     try:
         username = session.get("user")
         org_id = get_current_org_id()
+        if not can_access_financial(org_id, username):
+            return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่เข้าถึง Google Drive บริษัทได้"}), 403
         if not oauth2_service.is_org_connected(org_id):
             return jsonify({"ok": False, "error": "google_drive_not_connected", "folders": []}), 200
             
@@ -491,19 +496,16 @@ def web_drive_upload():
     """Allows web users to upload billing/expense documents directly to Google Drive.
     It runs the same AI parsing, EMVCo QR code scanning, and Google Sheets logging as the LINE webhook.
     """
+    username = session.get("user")
+    org_id = get_current_org_id()
+    if not can_access_financial(org_id, username):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่อัปโหลดเข้า Google Drive บริษัทได้"}), 403
     files = request.files.getlist("files")
     folder_id = request.form.get("folder_id")
     folder_name = request.form.get("folder_name", "ทั่วไป")
     
     if not files or not files[0].filename:
         return jsonify({"ok": False, "error": "ไม่พบไฟล์ที่ต้องการอัปโหลดค่ะ"}), 400
-        
-    username = session.get("user")
-    org_id = session.get("org_id")
-    try:
-        org_id = int(org_id) if org_id else 1
-    except (ValueError, TypeError):
-        org_id = 1
         
     google_manager.set_context(username=username, org_id=org_id)
     

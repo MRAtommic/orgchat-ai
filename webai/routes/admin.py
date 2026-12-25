@@ -42,7 +42,7 @@ import settings_manager
 from routes.shared import qint
 from routes.shared import (
     platform_admin_required,
-    is_platform_superadmin, is_effective_org_admin,
+    is_platform_superadmin, is_effective_org_admin, can_access_financial,
     VERSION, socketio, _limiter, login_required, admin_required, superadmin_required, org_admin_required, is_superadmin_user, leave_manager_required,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
@@ -1645,6 +1645,8 @@ def stripe_webhook():
 @billing.require_feature("financial_dashboard")
 def tax_expense_ai_insight():
     """Generates AI insights based on the aggregated financial data."""
+    if not can_access_financial(get_current_org_id(), session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงข้อมูลการเงินของบริษัท"}), 403
     try:
         data = request.get_json() or {}
         total_expense = data.get("total_expense", 0)
@@ -2142,6 +2144,8 @@ def wht_monthly_report_api():
 @billing.require_feature("financial_dashboard")
 def wht_export_excel():
     """Export ภ.ง.ด. รายเดือน เป็น Excel สำหรับยื่นกรมสรรพากร"""
+    if not can_access_financial(get_current_org_id(), session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ส่งออกรายงาน ภ.ง.ด. ของบริษัท"}), 403
     try:
         import pandas as pd
         data = request.get_json(force=True) or {}
@@ -2346,6 +2350,8 @@ def process_reconciliation():
 @login_required
 def download_recon_report(report_id):
     org_id = get_current_org_id()
+    if not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดาวน์โหลดรายงานกระทบยอด"}), 403
     with _recon_lock:
         cached_data = _recon_cache.get(report_id)
     if cached_data is None:
@@ -2371,6 +2377,8 @@ def download_recon_report(report_id):
 @login_required
 def download_filtered_recon():
     """Generate Excel from filtered data sent by client."""
+    if not can_access_financial(get_current_org_id(), session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดาวน์โหลดรายงานกระทบยอด"}), 403
     try:
         data = request.get_json() or {}
         rows = data.get('rows', [])
@@ -2399,6 +2407,8 @@ def download_filtered_recon():
 @billing.require_plan("pro")
 def move_row_between_sheets_api():
     """Move a row from one sheet to another in Google Sheets."""
+    if not can_access_financial(get_current_org_id(), session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ย้ายแถวข้อมูลในชีตบัญชี"}), 403
     try:
         data = request.get_json() or {}
         from_sheet = data.get("from_sheet", "").strip()

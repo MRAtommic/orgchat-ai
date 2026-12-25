@@ -516,7 +516,7 @@
           {{ nav('meetings', 'mic', 'บันทึกประชุม') }}
           {{ nav('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด') }}
         </details>
-        <details name="nav" class="g-money">
+        <details name="nav" class="g-money" id="nav-group-money">
           <summary title="เงินและลูกค้า"><i data-lucide="wallet"></i><span>เงินและลูกค้า</span></summary>
           {{ nav_pro('dashboard', 'chart-pie', 'รายจ่ายองค์กร') }}
           {{ nav('quotation', 'file-text', 'ใบเสนอราคา') }}
@@ -2745,15 +2745,15 @@
       </div>
       {%- macro tile(view, icon, label, attrs='') -%}
       {%- set pro = view in ['dashboard', 'drive', 'viz'] -%}
-      <button type="button" class="mobile-menu-row{{ ' perk' if pro }}{{ ' pro-off' if pro and org_plan == 'free' }}" onclick="showView('{{ view }}')" {{ 'data-pro' if pro }} {{ attrs|safe }}><i data-lucide="{{ icon }}"></i><span>{{ label }}</span>{% if pro %}<i data-lucide="sparkle" class="perk-ic"></i><span class="sr-only">สิทธิ์จากแพ็กเกจ Pro</span>{% endif %}</button>
+      <button type="button" class="mobile-menu-row{{ ' perk' if pro }}{{ ' pro-off' if pro and org_plan == 'free' }}"{% if 'id=' not in attrs %} id="nav-{{ view }}-mobile"{% endif %} onclick="showView('{{ view }}')" {{ 'data-pro' if pro }} {{ attrs|safe }}><i data-lucide="{{ icon }}"></i><span>{{ label }}</span>{% if pro %}<i data-lucide="sparkle" class="perk-ic"></i><span class="sr-only">สิทธิ์จากแพ็กเกจ Pro</span>{% endif %}</button>
       {%- endmacro %}
       {% for group, title, items in [
         ('main', 'ทั่วไป', [('attendance', 'clock', 'ลงเวลา'), ('feed', 'newspaper', 'ฟีดทีม'), ('notifications', 'bell', 'แจ้งเตือน')]),
         ('work', 'งานและทีม', [('leave', 'umbrella', 'ลางาน'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด')]),
         ('money', 'เงินและลูกค้า', [('dashboard', 'chart-pie', 'รายจ่าย'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('wht', 'stamp', 'ออกหนังสือ 50 ทวิ'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ'), ('crm', 'contact', 'ลูกค้า')]),
         ('know', 'ความรู้และ AI', [('kb', 'database', 'คลังความรู้'), ('search', 'search', 'ค้นหาทุกที่'), ('summary', 'file-text', 'สรุปเอกสาร'), ('wiki', 'book-open', 'วิกิองค์กร'), ('drive', 'cloud', 'Google Drive'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')])] %}
-      <p>{{ title }}</p>
-      <div class="mm-grid g-{{ group }}">{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>
+      <p{% if group == 'money' %} id="mobile-group-money-title"{% endif %}>{{ title }}</p>
+      <div class="mm-grid g-{{ group }}"{% if group == 'money' %} id="mobile-group-money"{% endif %}>{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>
       {% endfor %}
       <p>บัญชีและระบบ</p>
       <div class="mm-grid g-admin">
@@ -2843,12 +2843,12 @@
   <script src="/static/js/core.js?v=sc2026b"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=sc2026q"></script>
+  <script src="/static/js/chat.js?v=sc2026r"></script>
   <script src="/static/js/teamwork.js?v=0cdc178c"></script>
   <script src="/static/js/audit_labels.js?v=c8814af7"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
-  <script src="/static/js/settings.js?v=f98c0ee8"></script>
-  <script src="/static/js/org.js?v=sc2026c"></script>
+  <script src="/static/js/settings.js?v=f98c0ee9"></script>
+  <script src="/static/js/org.js?v=sc2026d"></script>
   <script src="/static/js/org_company.js?v=sc2026b"></script>
   <script src="/static/js/line-oa.js?v=1e7e1948"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>

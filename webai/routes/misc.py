@@ -432,6 +432,7 @@ def status():
         "can_broadcast_line": bool(user_settings.get("can_broadcast_line")),
         "can_manage_peak": bool(user_settings.get("can_manage_peak")),
         "can_issue_salary_cert": bool(user_settings.get("can_issue_salary_cert")),
+        "can_manage_sales": bool(user_settings.get("can_manage_sales")),
         "can_use_ai": bool(user_settings.get("can_use_ai", True)),
         "can_claim_expense": bool(user_settings.get("can_claim_expense", True)),
         "user": session.get("user"),

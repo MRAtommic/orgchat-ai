@@ -8,7 +8,10 @@ from datetime import datetime, date
 
 import database
 import billing
-from routes.shared import login_required, _limiter, get_current_org_id
+from routes.shared import (
+    login_required, _limiter, get_current_org_id,
+    is_effective_org_admin, can_access_financial, can_access_sales, can_access_receipt_replacement,
+)
 import database as _db_ref  # alias to avoid shadowing in helpers below
 
 
@@ -17,9 +20,7 @@ def _is_org_admin_or_creator(org_id, record_created_by: str) -> bool:
     me = session.get("user", "")
     if me == record_created_by:
         return True
-    if session.get("role") == "admin":
-        return True
-    return _db_ref.is_org_admin(org_id, me)
+    return is_effective_org_admin(org_id, me)
 
 logger = logging.getLogger("OrgChatAI.Features")
 features_bp = Blueprint('features', __name__)
@@ -59,8 +60,8 @@ def _setup_pdf_fonts(pdf):
 @login_required
 def quotation_list():
     org_id = _org()
-    if not org_id:
-        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงใบเสนอราคาและใบแจ้งหนี้"}), 403
     status = request.args.get("status")
     type_  = request.args.get("type")
     rows = database.quotation_list(org_id, status=status, type_=type_)
@@ -72,8 +73,8 @@ def quotation_list():
 @_limiter.limit("30 per minute")
 def quotation_create():
     org_id = _org()
-    if not org_id:
-        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างใบเสนอราคาและใบแจ้งหนี้"}), 403
     data = request.get_json(force=True) or {}
     data["created_by"] = _user()
     if not data.get("customer_name"):
@@ -88,6 +89,8 @@ def quotation_create():
 @login_required
 def quotation_get(qid):
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงใบเสนอราคา"}), 403
     q = database.quotation_get(qid, org_id)
     if not q:
         return jsonify({"ok": False, "error": "ไม่พบ quotation"}), 404
@@ -122,6 +125,8 @@ def quotation_delete(qid):
 @login_required
 def quotation_status(qid):
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เปลี่ยนสถานะใบเสนอราคา"}), 403
     data = request.get_json(force=True) or {}
     status = data.get("status", "")
     valid = ["draft", "sent", "approved", "rejected", "paid"]
@@ -138,6 +143,8 @@ def quotation_status(qid):
 def quotation_pdf(qid):
     """Generate PDF for quotation/invoice"""
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดาวน์โหลดใบเสนอราคา"}), 403
     q = database.quotation_get(qid, org_id)
     if not q:
         return jsonify({"ok": False, "error": "ไม่พบ quotation"}), 404
@@ -243,6 +250,8 @@ def quotation_pdf(qid):
 @login_required
 def crm_customers_list():
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงข้อมูลลูกค้า (CRM)"}), 403
     q = request.args.get("q", "")
     rows = database.crm_customer_list(org_id, q=q)
     return jsonify({"ok": True, "customers": rows})
@@ -253,6 +262,8 @@ def crm_customers_list():
 @_limiter.limit("30 per minute")
 def crm_customers_create():
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เพิ่มข้อมูลลูกค้า (CRM)"}), 403
     data = request.get_json(force=True) or {}
     if not data.get("name"):
         return jsonify({"ok": False, "error": "กรุณากรอกชื่อลูกค้า"}), 400
@@ -265,6 +276,8 @@ def crm_customers_create():
 @login_required
 def crm_customers_get(cid):
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงข้อมูลลูกค้า (CRM)"}), 403
     c = database.crm_customer_get(cid, org_id)
     if not c:
         return jsonify({"ok": False, "error": "ไม่พบลูกค้า"}), 404
@@ -302,6 +315,8 @@ def crm_customers_delete(cid):
 @login_required
 def crm_deals_list():
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงข้อมูลงานขาย (CRM)"}), 403
     stage = request.args.get("stage")
     cid   = request.args.get("customer_id", type=int)
     rows  = database.crm_deal_list(org_id, customer_id=cid, stage=stage)
@@ -344,6 +359,8 @@ def crm_deals_delete(did):
 @login_required
 def crm_activity_add():
     org_id = _org()
+    if not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์บันทึกกิจกรรมลูกค้า (CRM)"}), 403
     data = request.get_json(force=True) or {}
     if not data.get("content"):
         return jsonify({"ok": False, "error": "กรุณากรอกเนื้อหา"}), 400
@@ -361,6 +378,8 @@ def crm_activity_add():
 def wht_summary():
     """สรุปรายการ WHT จาก expense claims ของเดือนนี้"""
     org_id = _org()
+    if not can_access_financial(org_id, _user()):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่ดูข้อมูล 50 ทวิได้"}), 403
     year_month = request.args.get("ym", date.today().strftime("%Y-%m"))
     try:
         conn = database._get_conn()
@@ -389,6 +408,8 @@ def wht_summary():
 def wht_pdf():
     """Generate ภงด.53 PDF จาก expense data"""
     org_id = _org()
+    if not can_access_financial(org_id, _user()):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่ออกหนังสือ 50 ทวิได้"}), 403
     data = request.get_json(force=True) or {}
     year_month = data.get("year_month", date.today().strftime("%Y-%m"))
     org_profile = database.get_org_profile(org_id) or {}
@@ -704,8 +725,8 @@ def meeting_save_wiki(mid):
 def get_sheets_tabs():
     org_id = _org()
     user = _user()
-    if not org_id:
-        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not org_id or not can_access_financial(org_id, user):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่เข้าถึง Google Sheets บัญชีได้"}), 403
         
     from google_drive_service import google_manager
     with google_manager.secure_context(username=user, org_id=org_id):
@@ -726,8 +747,8 @@ def get_sheets_tabs():
 def get_sheets_data():
     org_id = _org()
     user = _user()
-    if not org_id:
-        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not org_id or not can_access_financial(org_id, user):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่ดูข้อมูล Google Sheets บัญชีได้"}), 403
     tab_name = request.args.get("tab_name", "").strip()
     if not tab_name:
         return jsonify({"ok": False, "error": "กรุณาระบุชื่อแท็บ"}), 400
@@ -752,8 +773,8 @@ def get_sheets_data():
 def update_sheets_cell():
     org_id = _org()
     user = _user()
-    if not org_id:
-        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not org_id or not can_access_financial(org_id, user):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่แก้ไข Google Sheets บัญชีได้"}), 403
     data = request.get_json(force=True) or {}
     tab_name = data.get("tab_name", "").strip()
     cell_range = data.get("cell_range", "").strip()
@@ -784,8 +805,8 @@ def update_sheets_cell():
 def add_sheets_row():
     org_id = _org()
     user = _user()
-    if not org_id:
-        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    if not org_id or not can_access_financial(org_id, user):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่เพิ่มแถวใน Google Sheets บัญชีได้"}), 403
     data = request.get_json(force=True) or {}
     tab_name = data.get("tab_name", "").strip()
     
@@ -821,6 +842,8 @@ def add_sheets_row():
 @features_bp.route("/api/receipt-replacement/scan", methods=["POST"])
 @login_required
 def receipt_replacement_scan():
+    if not can_access_receipt_replacement(_org(), _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ใช้งานระบบใบแทนใบเสร็จ"}), 403
     if "file" not in request.files:
         return jsonify({"ok": False, "error": "กรุณาอัปโหลดไฟล์รูปภาพหรือ PDF"}), 400
     file = request.files["file"]

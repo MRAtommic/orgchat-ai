@@ -2629,6 +2629,8 @@ def update_org_member_permissions(username):
         update_kwargs["can_manage_peak"] = bool(data["can_manage_peak"])
     if "can_issue_salary_cert" in data:
         update_kwargs["can_issue_salary_cert"] = bool(data["can_issue_salary_cert"])
+    if "can_manage_sales" in data:
+        update_kwargs["can_manage_sales"] = bool(data["can_manage_sales"])
     if "notes" in data:
         update_kwargs["notes"] = data["notes"]
         
@@ -3209,6 +3211,7 @@ def get_my_settings():
         "can_broadcast_line": bool(settings.get("can_broadcast_line")),
         "can_manage_peak": bool(settings.get("can_manage_peak")),
         "can_issue_salary_cert": bool(settings.get("can_issue_salary_cert")),
+        "can_manage_sales": bool(settings.get("can_manage_sales")),
         "can_use_ai": bool(settings.get("can_use_ai", True)),
         "can_claim_expense": bool(settings.get("can_claim_expense", True)),
         "line_user_id": profile.get("line_user_id") or "",

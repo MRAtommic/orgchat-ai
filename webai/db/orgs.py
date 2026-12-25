@@ -559,7 +559,8 @@ def get_org_members(org_id: int) -> list:
                COALESCE(oms.can_manage_leave, s.can_manage_leave, 0) as can_manage_leave,
                COALESCE(oms.can_broadcast_line, s.can_broadcast_line, 0) as can_broadcast_line,
                COALESCE(oms.can_manage_peak, s.can_manage_peak, 0) as can_manage_peak,
-               COALESCE(oms.can_issue_salary_cert, 0) as can_issue_salary_cert
+               COALESCE(oms.can_issue_salary_cert, 0) as can_issue_salary_cert,
+               COALESCE(oms.can_manage_sales, 0) as can_manage_sales
         FROM organization_members om
         LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
         LEFT JOIN user_settings s ON om.username = s.username COLLATE NOCASE
@@ -595,6 +596,7 @@ def get_org_members(org_id: int) -> list:
              "can_broadcast_line": bool(r[19]),
              "can_manage_peak": bool(r[20]),
              "can_issue_salary_cert": bool(r[21]),
+             "can_manage_sales": bool(r[22]),
              "is_owner": (r[0].lower() == (owner_username or "").lower())} for r in rows]
 
 
@@ -806,7 +808,7 @@ def update_org_member_permissions(org_id: int, username: str, perms: dict) -> bo
     try:
         fields = []
         values = []
-        for key in ["can_view_financial", "can_manage_leave", "can_view_kb", "can_edit_kb", "can_delete_kb", "can_broadcast_line", "can_manage_peak", "can_issue_salary_cert"]:
+        for key in ["can_view_financial", "can_manage_leave", "can_view_kb", "can_edit_kb", "can_delete_kb", "can_broadcast_line", "can_manage_peak", "can_issue_salary_cert", "can_manage_sales"]:
             if key in perms:
                 fields.append(f"{key} = ?")
                 values.append(1 if perms[key] else 0)

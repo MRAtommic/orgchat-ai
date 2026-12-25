@@ -578,6 +578,8 @@ async function loadStatus() {
     state.canEditKB = !!data.can_edit_kb;
     state.canDeleteKB = !!data.can_delete_kb;
     state.canViewFinancial = !!data.can_view_financial;
+    state.canManageSales = !!data.can_manage_sales;
+    state.canClaimExpense = data.can_claim_expense !== false;
     state.canManageLeave = !!data.can_manage_leave;
     state.canBroadcastLine = !!data.can_broadcast_line;
     state.canManagePeak = !!data.can_manage_peak;
@@ -628,9 +630,9 @@ async function loadStatus() {
 function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   // nav-admin (แผงควบคุม): แสดงสำหรับ system admin ทุกคน
   const navAdmin = $('nav-admin');
-  if (navAdmin) navAdmin.classList.toggle('hidden', !isAdmin);
+  if (navAdmin) navAdmin.classList.toggle('hidden', !isSuperAdmin);
   const navAdminMobile = $('nav-admin-mobile');
-  if (navAdminMobile) navAdminMobile.classList.toggle('hidden', !isAdmin);
+  if (navAdminMobile) navAdminMobile.classList.toggle('hidden', !isSuperAdmin);
 
   // ปุ่มที่เฉพาะ superadmin เท่านั้น
   const superAdminElements = [
@@ -663,15 +665,30 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     navGroupAdmin.classList.toggle('hidden', !showAdminGroup);
   }
 
-  // Financial nav permissions
-  const canFinancial = isAdmin || state.isOrgAdmin || state.canViewFinancial;
-  const navDashboard = $('nav-dashboard');
-  if (navDashboard && !canFinancial && !isAdmin) {
-    // If not admin and doesn't have financial permission, hide or disable
-    navDashboard.classList.add('hidden');
-  } else if (navDashboard) {
-    navDashboard.classList.remove('hidden');
-  }
+  // Financial, Drive, Sales/CRM, and Receipt Replacement nav permissions (Desktop + Mobile)
+  const canFinancial = isSuperAdmin || isAdmin || state.isOrgAdmin || state.canViewFinancial;
+  const canSales = isSuperAdmin || isAdmin || state.isOrgAdmin || state.canManageSales;
+  const canReceiptRepl = canFinancial || state.canClaimExpense !== false;
+
+  const _toggleBoth = (id, show) => {
+    const d = $(id), m = $(`${id}-mobile`);
+    if (d) d.classList.toggle('hidden', !show);
+    if (m) m.classList.toggle('hidden', !show);
+  };
+  _toggleBoth('nav-dashboard', canFinancial);
+  _toggleBoth('nav-wht', canFinancial);
+  _toggleBoth('nav-drive', canFinancial);
+  _toggleBoth('nav-quotation', canSales);
+  _toggleBoth('nav-crm', canSales);
+  _toggleBoth('nav-receipt-replacement', canReceiptRepl);
+
+  const showMoneyGroup = canFinancial || canSales || canReceiptRepl || isSuperAdmin;
+  const navMoneyGroup = $('nav-group-money');
+  if (navMoneyGroup) navMoneyGroup.classList.toggle('hidden', !showMoneyGroup);
+  const mobMoneyTitle = $('mobile-group-money-title');
+  const mobMoneyGrid = $('mobile-group-money');
+  if (mobMoneyTitle) mobMoneyTitle.classList.toggle('hidden', !showMoneyGroup);
+  if (mobMoneyGrid) mobMoneyGrid.classList.toggle('hidden', !showMoneyGroup);
 
   // LINE Groups & Broadcast nav permission
   const navLineGroups = $('nav-line-groups');
@@ -784,6 +801,24 @@ function switchView(viewId) {
   }
   if (_ORG_ADMIN_VIEWS.includes(viewId) && !state.isOrgAdmin && !state.isAdmin) {
     toast('เฉพาะ Admin องค์กรเท่านั้น', 'error');
+    return;
+  }
+  const _hasFin = !!(state.isSuperAdmin || state.isAdmin || state.isOrgAdmin || state.canViewFinancial);
+  const _hasSales = !!(state.isSuperAdmin || state.isAdmin || state.isOrgAdmin || state.canManageSales);
+  const _hasReceiptRepl = _hasFin || state.canClaimExpense !== false;
+  if (['drive', 'dashboard', 'wht'].includes(viewId) && !_hasFin) {
+    toast('เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่เข้าถึงหน้านี้ได้', 'error');
+    if (viewId !== 'home') switchView('home');
+    return;
+  }
+  if (['quotation', 'crm'].includes(viewId) && !_hasSales) {
+    toast('เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การขาย/ลูกค้า (CRM) เท่านั้นที่เข้าถึงหน้านี้ได้', 'error');
+    if (viewId !== 'home') switchView('home');
+    return;
+  }
+  if (viewId === 'receipt-replacement' && !_hasReceiptRepl) {
+    toast('คุณไม่มีสิทธิ์เข้าถึงหน้าใบแทนใบเสร็จ', 'error');
+    if (viewId !== 'home') switchView('home');
     return;
   }
   // ─────────────────────────────────────────────────────────────
