@@ -809,42 +809,152 @@ def get_org_quota_info(org_id: int) -> dict:
 
 
 
-def create_org_invite_token(org_id: int, created_by: str, role: str = "member", department: str = None, expires_days: int = 7, max_uses: int = 0) -> str:
+def sanitize_invite_permissions(raw_perms) -> dict | None:
+    """Filter raw_perms to whitelisted ORG_FEATURE_PERMISSIONS keys and enforce KB hierarchy.
+    Returns None when raw_perms is None/not a dict (preserves backwards-compatible role defaults).
+    """
+    if not isinstance(raw_perms, dict) or not raw_perms:
+        return None
+    cleaned = {}
+    for k in ORG_FEATURE_PERMISSIONS:
+        if k in raw_perms:
+            cleaned[k] = bool(raw_perms[k])
+    if not cleaned:
+        return None
+    return normalize_kb_permissions(cleaned)
+
+
+def apply_org_member_permissions_preset(org_id: int, username: str, perms: dict | None) -> bool:
+    """Apply pre-configured invite permissions to org_member_settings for (org_id, username)."""
+    clean = sanitize_invite_permissions(perms)
+    if not clean or not org_id or not username:
+        return False
+    conn = _get_conn()
+    cur = conn.cursor()
+    try:
+        # Ensure org_member_settings row exists
+        cur.execute("""
+            INSERT OR IGNORE INTO org_member_settings (organization_id, username, department, is_active)
+            VALUES (?, ?, 'General', 1)
+        """, (org_id, username))
+        sets = [f"{k} = ?" for k in clean.keys()]
+        vals = [1 if v else 0 for v in clean.values()]
+        sets.append("updated_at = CURRENT_TIMESTAMP")
+        vals.extend([org_id, username])
+        cur.execute(
+            f"UPDATE org_member_settings SET {', '.join(sets)} WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+            vals,
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def create_org_invite_token(org_id: int, created_by: str, role: str = "member", department: str = None,
+                            expires_days: int = 7, max_uses: int = 0, permissions: dict | None = None) -> str:
     import secrets
     from datetime import datetime, timedelta
     token = "inv_" + secrets.token_urlsafe(16)
     expires_at = (datetime.now() + timedelta(days=expires_days)).strftime("%Y-%m-%d %H:%M:%S")
+    clean_perms = sanitize_invite_permissions(permissions)
+    perms_json = json.dumps(clean_perms, ensure_ascii=False) if clean_perms is not None else None
+    safe_max = max(0, int(max_uses or 0))
     conn = _get_conn()
     cur = conn.cursor()
     try:
-        cur.execute("""
-            INSERT INTO org_invite_tokens (token, organization_id, created_by, role, department, max_uses, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (token, org_id, created_by, role, department, max_uses, expires_at))
+        try:
+            cur.execute("""
+                INSERT INTO org_invite_tokens (token, organization_id, created_by, role, department, max_uses, expires_at, permissions_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (token, org_id, created_by, role, department, safe_max, expires_at, perms_json))
+        except sqlite3.OperationalError:
+            cur.execute("""
+                INSERT INTO org_invite_tokens (token, organization_id, created_by, role, department, max_uses, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (token, org_id, created_by, role, department, safe_max, expires_at))
         conn.commit()
         return token
     finally:
         conn.close()
 
 
+def consume_org_invite_token(token: str) -> bool:
+    """Atomically increment used_count iff max_uses == 0 or used_count < max_uses.
+    Returns True if slot was consumed, False if token is missing/expired/used_up.
+    """
+    from datetime import datetime
+    from . import connection as _conn_mod
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(_conn_mod.DB_PATH, timeout=30, isolation_level=None)
+    conn.execute("PRAGMA busy_timeout=30000")
+    cur = conn.cursor()
+    try:
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("""
+            UPDATE org_invite_tokens
+            SET used_count = COALESCE(used_count, 0) + 1
+            WHERE token = ?
+              AND (expires_at IS NULL OR expires_at >= ?)
+              AND (COALESCE(max_uses, 0) <= 0 OR COALESCE(used_count, 0) < max_uses)
+        """, (token, now_str))
+        ok = cur.rowcount > 0
+        cur.execute("COMMIT")
+        return ok
+    except Exception:
+        try:
+            cur.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
 
-def get_org_invite_token_info(token: str) -> dict | None:
+
+def get_org_invite_token_info(token: str, include_exhausted: bool = False) -> dict | None:
     from datetime import datetime
     conn = _get_conn()
     cur = conn.cursor()
     try:
-        cur.execute("""
-            SELECT t.token, t.organization_id, t.created_by, t.role, t.department, t.expires_at, o.name as org_name
-            FROM org_invite_tokens t
-            JOIN organizations o ON t.organization_id = o.id
-            WHERE t.token = ?
-        """, (token,))
-        row = cur.fetchone()
-        if not row:
+        try:
+            cur.execute("""
+                SELECT t.token, t.organization_id, t.created_by, t.role, t.department, t.expires_at,
+                       o.name as org_name, COALESCE(t.max_uses, 0), COALESCE(t.used_count, 0), t.permissions_json
+                FROM org_invite_tokens t
+                JOIN organizations o ON t.organization_id = o.id
+                WHERE t.token = ?
+            """, (token,))
+            row = cur.fetchone()
+            if not row:
+                return None
+            tok, oid, cby, role, dept, exp, org_name, max_uses, used_count, perms_raw = row
+        except sqlite3.OperationalError:
+            cur.execute("""
+                SELECT t.token, t.organization_id, t.created_by, t.role, t.department, t.expires_at,
+                       o.name as org_name, COALESCE(t.max_uses, 0), COALESCE(t.used_count, 0)
+                FROM org_invite_tokens t
+                JOIN organizations o ON t.organization_id = o.id
+                WHERE t.token = ?
+            """, (token,))
+            row = cur.fetchone()
+            if not row:
+                return None
+            tok, oid, cby, role, dept, exp, org_name, max_uses, used_count = row
+            perms_raw = None
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        is_expired = bool(exp and exp < now_str)
+        is_used_up = bool(max_uses and max_uses > 0 and used_count >= max_uses)
+        if not include_exhausted and (is_expired or is_used_up):
             return None
-        tok, oid, cby, role, dept, exp, org_name = row
-        if exp and exp < datetime.now().strftime("%Y-%m-%d %H:%M:%S"):
-            return None
+
+        perms = None
+        if perms_raw:
+            try:
+                perms = sanitize_invite_permissions(json.loads(perms_raw))
+            except Exception:
+                perms = None
+
         return {
             "token": tok,
             "org_id": oid,
@@ -852,7 +962,13 @@ def get_org_invite_token_info(token: str) -> dict | None:
             "created_by": cby,
             "role": role,
             "department": dept,
-            "expires_at": exp
+            "expires_at": exp,
+            "max_uses": int(max_uses or 0),
+            "used_count": int(used_count or 0),
+            "remaining_uses": max(0, int(max_uses) - int(used_count)) if max_uses and max_uses > 0 else None,
+            "is_expired": is_expired,
+            "is_used_up": is_used_up,
+            "permissions": perms,
         }
     finally:
         conn.close()
@@ -1349,15 +1465,22 @@ def get_whitelist_emails(org_id: int) -> list:
     conn.close()
     return emails
 
-def add_whitelist_email(org_id: int, email: str, added_by: str, role: str = "member") -> bool:
+def add_whitelist_email(org_id: int, email: str, added_by: str, role: str = "member", permissions: dict | None = None) -> bool:
+    clean_perms = sanitize_invite_permissions(permissions)
+    perms_json = json.dumps(clean_perms, ensure_ascii=False) if clean_perms is not None else None
     conn = _get_conn()
     cursor = conn.cursor()
     try:
         try:
-            cursor.execute("INSERT INTO organization_allowed_emails (organization_id, email, added_by, role) VALUES (?, ?, ?, ?)", (org_id, email, added_by, role))
+            cursor.execute(
+                "INSERT INTO organization_allowed_emails (organization_id, email, added_by, role, permissions_json) VALUES (?, ?, ?, ?, ?)",
+                (org_id, email, added_by, role, perms_json),
+            )
         except sqlite3.OperationalError:
-            # Fallback if role column doesn't exist yet
-            cursor.execute("INSERT INTO organization_allowed_emails (organization_id, email, added_by) VALUES (?, ?, ?)", (org_id, email, added_by))
+            try:
+                cursor.execute("INSERT INTO organization_allowed_emails (organization_id, email, added_by, role) VALUES (?, ?, ?, ?)", (org_id, email, added_by, role))
+            except sqlite3.OperationalError:
+                cursor.execute("INSERT INTO organization_allowed_emails (organization_id, email, added_by) VALUES (?, ?, ?)", (org_id, email, added_by))
         conn.commit()
         success = True
     except sqlite3.IntegrityError:
@@ -1379,23 +1502,40 @@ def get_email_whitelisted_organizations(email: str, max_age_days: int = 7) -> li
     cursor = conn.cursor()
     try:
         cursor.execute("""
-            SELECT organization_id, added_by, created_at, role 
+            SELECT organization_id, added_by, created_at, role, permissions_json
             FROM organization_allowed_emails 
             WHERE email = ? COLLATE NOCASE 
               AND (created_at IS NOT NULL AND datetime(created_at, '+' || ? || ' days') >= datetime('now'))
         """, (email, max_age_days))
         rows = cursor.fetchall()
-        orgs = [{"organization_id": r[0], "added_by": r[1], "created_at": r[2], "role": r[3] or "member"} for r in rows]
+        orgs = []
+        for r in rows:
+            perms = None
+            if r[4]:
+                try:
+                    perms = sanitize_invite_permissions(json.loads(r[4]))
+                except Exception:
+                    perms = None
+            orgs.append({"organization_id": r[0], "added_by": r[1], "created_at": r[2], "role": r[3] or "member", "permissions": perms})
     except Exception:
-        # Fallback if role doesn't exist
-        cursor.execute("""
-            SELECT organization_id, added_by, created_at 
-            FROM organization_allowed_emails 
-            WHERE email = ? COLLATE NOCASE
-              AND (created_at IS NOT NULL AND datetime(created_at, '+' || ? || ' days') >= datetime('now'))
-        """, (email, max_age_days))
-        rows = cursor.fetchall()
-        orgs = [{"organization_id": r[0], "added_by": r[1], "created_at": r[2], "role": "member"} for r in rows]
+        try:
+            cursor.execute("""
+                SELECT organization_id, added_by, created_at, role 
+                FROM organization_allowed_emails 
+                WHERE email = ? COLLATE NOCASE 
+                  AND (created_at IS NOT NULL AND datetime(created_at, '+' || ? || ' days') >= datetime('now'))
+            """, (email, max_age_days))
+            rows = cursor.fetchall()
+            orgs = [{"organization_id": r[0], "added_by": r[1], "created_at": r[2], "role": r[3] or "member", "permissions": None} for r in rows]
+        except Exception:
+            cursor.execute("""
+                SELECT organization_id, added_by, created_at 
+                FROM organization_allowed_emails 
+                WHERE email = ? COLLATE NOCASE
+                  AND (created_at IS NOT NULL AND datetime(created_at, '+' || ? || ' days') >= datetime('now'))
+            """, (email, max_age_days))
+            rows = cursor.fetchall()
+            orgs = [{"organization_id": r[0], "added_by": r[1], "created_at": r[2], "role": "member", "permissions": None} for r in rows]
     conn.close()
     return orgs
 

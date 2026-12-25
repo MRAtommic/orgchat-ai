@@ -360,6 +360,26 @@ def has_org_permission(org_id, username, perm_key: str) -> bool:
     return bool(st.get(perm_key))
 
 
+def validate_invite_role_and_perms(org_id: int, inviter: str, role: str, raw_perms):
+    """Validate invite role & pre-configured permissions against inviter's own authority.
+    Returns (clean_role, clean_perms_or_none, error_message_or_none).
+    - Only Owner / Platform Super Admin can invite as role='admin'.
+    - Non-owner Admin cannot pre-grant any permission they do not hold themselves.
+    - Always enforces KB permission hierarchy (view >= edit >= delete).
+    """
+    clean_role = "admin" if str(role or "").strip().lower() == "admin" else "member"
+    is_owner = is_platform_superadmin(inviter) or bool(org_id and database.is_org_owner(org_id, inviter))
+    if clean_role == "admin" and not is_owner:
+        return None, None, "เฉพาะเจ้าขององค์กร (Owner) เท่านั้นที่เชิญในบทบาทผู้ดูแลองค์กรได้"
+
+    clean_perms = database.sanitize_invite_permissions(raw_perms)
+    if clean_perms is not None and not is_owner:
+        for k, v in clean_perms.items():
+            if v and not has_org_permission(org_id, inviter, k):
+                return None, None, f"ไม่สามารถกำหนดสิทธิ์ '{k}' ที่คุณเองไม่มีในองค์กรนี้ได้"
+    return clean_role, clean_perms, None
+
+
 def can_access_financial(org_id, username=None) -> bool:
     """True สำหรับ Platform Super Admin, Org Owner, หรือสมาชิก/Admin ที่มีสิทธิ์ can_view_financial จริงในองค์กรนี้"""
     return has_org_permission(org_id, username, "can_view_financial")

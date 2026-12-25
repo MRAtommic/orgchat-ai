@@ -7,7 +7,7 @@
   {% if not valid %}
   {{ face('lost') }}
   <h1>คำเชิญนี้ใช้ไม่ได้</h1>
-  <p class="px-muted">ลิงก์อาจหมดอายุหรือถูกยกเลิก ขอลิงก์ใหม่จากผู้ดูแลองค์กรของคุณ</p>
+  <p class="px-muted">{{ error_message or 'ลิงก์อาจหมดอายุหรือถูกยกเลิก ขอลิงก์ใหม่จากผู้ดูแลองค์กรของคุณ' }}</p>
   <a class="px-btn px-main" href="/">ไปหน้าแรก</a>
 
   {% else %}
@@ -16,6 +16,7 @@
     <div><dt>เชิญโดย</dt><dd>{{ inviter_display or invite.created_by }}</dd></div>
     <div><dt>สิทธิ์</dt><dd>{{ 'ผู้ดูแล' if invite.role == 'admin' else 'สมาชิก' }}</dd></div>
     {% if invite.department %}<div><dt>แผนก</dt><dd>{{ invite.department }}</dd></div>{% endif %}
+    {% if invite.max_uses and invite.max_uses > 0 %}<div><dt>สิทธิ์ที่เหลือ</dt><dd>{{ invite.remaining_uses }} จาก {{ invite.max_uses }} คน</dd></div>{% endif %}
     <div><dt>ใช้ได้ถึง</dt><dd><time datetime="{{ invite.expires_at }}">{{ invite.expires_at }}</time></dd></div>
   </dl>
 

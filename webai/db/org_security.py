@@ -296,10 +296,18 @@ def pending_invites(org_id: int) -> list:
     conn = _get_conn()
     out = []
     try:
-        rows = conn.execute("""
-            SELECT token, created_by, role, department, max_uses, used_count, expires_at, created_at
-            FROM org_invite_tokens WHERE organization_id = ? ORDER BY created_at DESC
-        """, (org_id,)).fetchall()
+        try:
+            rows = conn.execute("""
+                SELECT token, created_by, role, department, max_uses, used_count, expires_at, created_at, permissions_json
+                FROM org_invite_tokens WHERE organization_id = ? ORDER BY created_at DESC
+            """, (org_id,)).fetchall()
+            has_perms_col = True
+        except sqlite3.OperationalError:
+            rows = conn.execute("""
+                SELECT token, created_by, role, department, max_uses, used_count, expires_at, created_at
+                FROM org_invite_tokens WHERE organization_id = ? ORDER BY created_at DESC
+            """, (org_id,)).fetchall()
+            has_perms_col = False
         now = datetime.now()
         for r in rows:
             exp = r[6]
@@ -310,10 +318,17 @@ def pending_invites(org_id: int) -> list:
                 except Exception:
                     expired = False
             used_up = bool(r[4]) and (r[5] or 0) >= r[4]
+            perms = None
+            if has_perms_col and r[8]:
+                try:
+                    perms = json.loads(r[8])
+                except Exception:
+                    perms = None
             out.append({
                 "kind": "link", "token": r[0], "token_short": (r[0] or "")[:8] + "…", "created_by": r[1], "role": r[2] or "member",
                 "department": r[3] or "", "max_uses": r[4] or 0, "used_count": r[5] or 0,
-                "expires_at": exp, "created_at": r[7], "status": "expired" if expired else ("used_up" if used_up else "active"),
+                "expires_at": exp, "created_at": r[7], "permissions": perms,
+                "status": "expired" if expired else ("used_up" if used_up else "active"),
             })
     except sqlite3.OperationalError:
         pass

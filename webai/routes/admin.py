@@ -3154,9 +3154,10 @@ def invite_org_member():
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()   # ถ้าส่งมาด้วย = สร้าง user ใหม่
-    role = data.get("role", "member")
-    if role not in ("admin", "member"):
-        role = "member"
+    from routes.shared import validate_invite_role_and_perms
+    role, clean_perms, perm_err = validate_invite_role_and_perms(org_id, me, data.get("role", "member"), data.get("permissions"))
+    if perm_err:
+        return jsonify({"ok": False, "error": perm_err}), 403
     if not username:
         return jsonify({"ok": False, "error": "กรุณาระบุชื่อผู้ใช้"}), 400
 
@@ -3211,6 +3212,8 @@ def invite_org_member():
                 "current_plan": _mem_plan,
                 "upgrade_url": "/billing",
             }), 403
+        if clean_perms is not None:
+            database.apply_org_member_permissions_preset(org_id, username.lower(), clean_perms)
         return jsonify({
             "ok": True,
             "created_new_user": not user_exists,

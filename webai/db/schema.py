@@ -1284,6 +1284,14 @@ def init_db(conn=None):
     except Exception:
         pass
     try:
+        cursor.execute("ALTER TABLE organization_allowed_emails ADD COLUMN permissions_json TEXT DEFAULT NULL")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE org_invite_tokens ADD COLUMN permissions_json TEXT DEFAULT NULL")
+    except Exception:
+        pass
+    try:
         cursor.execute("ALTER TABLE organization_departments ADD COLUMN head_username TEXT DEFAULT ''")
     except Exception:
         pass

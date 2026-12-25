@@ -776,6 +776,9 @@ def _auto_join_whitelisted_orgs(username: str, email: str) -> tuple[int, str | N
                 worg_id, username, role=wrole, invited_by=winvited_by, max_users=wmax
             )
             if ok:
+                wperms = entry.get("permissions")
+                if wperms:
+                    database.apply_org_member_permissions_preset(worg_id, username, wperms)
                 joined += 1
                 existing_ids.add(worg_id)
                 logger.info(f"[WhitelistAutoJoin] user='{username}' joined org={worg_id} (role={wrole})")
@@ -2306,11 +2309,12 @@ def invite_org_member():
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่เชิญสมาชิกได้"}), 403
     data = request.get_json(silent=True) or {}
     invite_username = (data.get("username") or "").strip().lower()
-    role = data.get("role") or "member"
     if not invite_username:
         return jsonify({"ok": False, "error": "กรุณาระบุชื่อผู้ใช้ที่ต้องการเชิญ"}), 400
-    if role not in ("admin", "member"):
-        role = "member"
+    from routes.shared import validate_invite_role_and_perms
+    role, clean_perms, perm_err = validate_invite_role_and_perms(org_id, me, data.get("role") or "member", data.get("permissions"))
+    if perm_err:
+        return jsonify({"ok": False, "error": perm_err}), 403
     # Check max_users limit for current plan
     active_plan = billing.get_effective_plan(org_id)
     plan_config = billing.get_plan_config(active_plan)
@@ -2339,6 +2343,8 @@ def invite_org_member():
         return jsonify({"ok": False, "error": f"ไม่สามารถเชิญได้ เนื่องจากผู้ใช้ '{invite_username}' สังกัดองค์กรอื่นอยู่แล้วในระบบ"}), 400
         
     database.add_org_member(org_id, invite_username, role=role, invited_by=me)
+    if clean_perms is not None:
+        database.apply_org_member_permissions_preset(org_id, invite_username, clean_perms)
     return jsonify({"ok": True, "username": invite_username, "role": role})
 
 
@@ -2409,9 +2415,10 @@ def invite_email_org_member():
         
     data = request.get_json(force=True)
     email = data.get("email", "").strip().lower()
-    role = data.get("role", "member")
-    if role not in ("admin", "member"):
-        role = "member"
+    from routes.shared import validate_invite_role_and_perms
+    role, clean_perms, perm_err = validate_invite_role_and_perms(org_id, me, data.get("role", "member"), data.get("permissions"))
+    if perm_err:
+        return jsonify({"ok": False, "error": perm_err}), 403
         
     import re as _re
     if not email or not _re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
@@ -2428,22 +2435,29 @@ def invite_email_org_member():
             "error": f"แผน {active_plan.capitalize()} รองรับสูงสุด {max_users} คน กรุณาอัปเกรดแผนเพื่อเพิ่มสมาชิก"
         }), 403
         
-    # Add to allowed emails (whitelist) with role
-    success = database.add_whitelist_email(org_id, email, me, role=role)
+    # Add to allowed emails (whitelist) with role & optional pre-configured permissions
+    success = database.add_whitelist_email(org_id, email, me, role=role, permissions=clean_perms)
     already_exists = False
     if not success:
         # Check if already whitelisted in this organization
         if database.is_email_allowed(org_id, email):
             already_exists = True
-            # Gracefully update the role to the newly requested role
+            # Gracefully update the role & permissions to the newly requested values
             try:
                 import sqlite3
+                perms_json = json.dumps(clean_perms, ensure_ascii=False) if clean_perms is not None else None
                 conn = database._get_conn()
                 cursor = conn.cursor()
-                cursor.execute(
-                    "UPDATE organization_allowed_emails SET role = ?, added_by = ?, created_at = CURRENT_TIMESTAMP WHERE organization_id = ? AND email = ?",
-                    (role, me, org_id, email)
-                )
+                try:
+                    cursor.execute(
+                        "UPDATE organization_allowed_emails SET role = ?, permissions_json = ?, added_by = ?, created_at = CURRENT_TIMESTAMP WHERE organization_id = ? AND email = ?",
+                        (role, perms_json, me, org_id, email)
+                    )
+                except sqlite3.OperationalError:
+                    cursor.execute(
+                        "UPDATE organization_allowed_emails SET role = ?, added_by = ?, created_at = CURRENT_TIMESTAMP WHERE organization_id = ? AND email = ?",
+                        (role, me, org_id, email)
+                    )
                 conn.commit()
                 conn.close()
             except Exception as e:
@@ -2465,6 +2479,8 @@ def invite_email_org_member():
                     org_id, ex_uname, role=role, invited_by=me, max_users=max_users
                 )
                 if ok_add:
+                    if clean_perms is not None:
+                        database.apply_org_member_permissions_preset(org_id, ex_uname, clean_perms)
                     logger.info(f"[InviteEmail] Immediately added existing account '{ex_uname}' ({email}) to org={org_id} as {role}")
     except Exception as _ex_add_err:
         logger.warning(f"[InviteEmail] Immediate multi-org bind skipped for {email}: {_ex_add_err}")
@@ -2805,14 +2821,34 @@ def create_org_invite_token_route():
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่สร้างลิงก์เชิญได้"}), 403
     
     data = request.get_json(force=True) or {}
-    role = data.get("role", "member")
-    department = data.get("department", "")
-    expires_days = int(data.get("expires_days", 7))
+    from routes.shared import validate_invite_role_and_perms
+    role, clean_perms, perm_err = validate_invite_role_and_perms(org_id, me, data.get("role", "member"), data.get("permissions"))
+    if perm_err:
+        return jsonify({"ok": False, "error": perm_err}), 403
+    department = (data.get("department") or "").strip()
+    try:
+        expires_days = max(1, min(365, int(data.get("expires_days", 7))))
+    except (TypeError, ValueError):
+        expires_days = 7
+    try:
+        max_uses = max(0, min(500, int(data.get("max_uses", 0) or 0)))
+    except (TypeError, ValueError):
+        max_uses = 0
 
-    token = database.create_org_invite_token(org_id, me, role=role, department=department, expires_days=expires_days)
+    token = database.create_org_invite_token(
+        org_id, me, role=role, department=department,
+        expires_days=expires_days, max_uses=max_uses, permissions=clean_perms,
+    )
     base_url = request.host_url.rstrip('/')
     invite_url = f"{base_url}/join-org?code={token}"
-    return jsonify({"ok": True, "token": token, "invite_url": invite_url, "expires_days": expires_days})
+    return jsonify({
+        "ok": True,
+        "token": token,
+        "invite_url": invite_url,
+        "expires_days": expires_days,
+        "max_uses": max_uses,
+        "permissions": clean_perms,
+    })
 
 
 @auth_bp.route("/join-org", methods=["GET"])
@@ -2829,12 +2865,18 @@ def join_org_page():
             google_client_id=google_client_id
         )
         
-    info = database.get_org_invite_token_info(code)
-    if not info:
+    info = database.get_org_invite_token_info(code, include_exhausted=True)
+    if not info or info.get("is_expired") or info.get("is_used_up"):
+        err_msg = (
+            "ลิงก์เชิญนี้ถูกใช้งานครบตามจำนวนที่กำหนดแล้ว กรุณาขอลิงก์ใหม่จากผู้ดูแลองค์กร"
+            if (info and info.get("is_used_up"))
+            else "ลิงก์เชิญหรือ QR Code นี้ไม่ถูกต้อง หรือหมดอายุการใช้งานแล้ว"
+        )
         return render_template(
             "join_org.html",
             valid=False,
-            error="ลิงก์เชิญหรือ QR Code นี้ไม่ถูกต้อง หรือหมดอายุการใช้งานแล้ว",
+            error=err_msg,
+            error_message=err_msg,
             google_client_id=google_client_id
         )
         
@@ -2882,7 +2924,7 @@ def join_org_by_token_route():
     code = data.get("code", "").strip()
     if not code:
         return jsonify({"ok": False, "error": "กรุณาระบุรหัสเชิญ"}), 400
-    info = database.get_org_invite_token_info(code)
+    info = database.get_org_invite_token_info(code, include_exhausted=True)
     if not info:
         return jsonify({"ok": False, "error": "ลิงก์เชิญนี้ไม่ถูกต้องหรือหมดอายุแล้ว"}), 404
     
@@ -2892,6 +2934,11 @@ def join_org_by_token_route():
         session["org_role"] = "admin" if database.is_org_admin(org_id, me) else "member"
         session.pop("pending_invite_code", None)
         return jsonify({"ok": True, "message": "คุณเป็นสมาชิกขององค์กรนี้อยู่แล้ว", "org_id": org_id})
+
+    if info.get("is_expired"):
+        return jsonify({"ok": False, "error": "ลิงก์เชิญนี้หมดอายุแล้ว"}), 410
+    if info.get("is_used_up"):
+        return jsonify({"ok": False, "error": "ลิงก์เชิญนี้ถูกใช้งานครบตามจำนวนที่กำหนดแล้ว"}), 410
     
     active_plan = billing.get_effective_plan(org_id)
     plan_config = billing.get_plan_config(active_plan)
@@ -2902,10 +2949,16 @@ def join_org_by_token_route():
             "ok": False,
             "error": f"องค์กรนี้มีสมาชิกครบตามโควต้า ({max_users} คน) แล้ว"
         }), 403
+
+    # Atomic consumption of invite link slot (prevents race condition when max_uses > 0)
+    if not database.consume_org_invite_token(code):
+        return jsonify({"ok": False, "error": "ลิงก์เชิญนี้ถูกใช้งานครบตามจำนวนที่กำหนดแล้วหรือหมดอายุ"}), 410
         
     role = "admin" if info.get("role") == "admin" else "member"
     dept = info.get("department", "")
     database.add_org_member(org_id, me, role=role, invited_by=info.get("created_by", "link"), department=dept or None)
+    if info.get("permissions"):
+        database.apply_org_member_permissions_preset(org_id, me, info["permissions"])
     if dept:
         database.admin_update_user(me, department=dept, org_id=org_id)
     

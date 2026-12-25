@@ -283,6 +283,20 @@ function openOrgMembersMenu(btn) {
 const INVITE_OK = { invEmail: 'ส่งคำเชิญ', invLink: 'สร้างลิงก์', invNew: 'สร้างบัญชี', invOld: 'เพิ่ม' };
 
 function showInviteMemberModal() {
+  const iOwn = !!(state.isSuperAdmin || state.isOrgOwner || findMember(state.username)?.is_owner);
+  const myPermMap = {
+    can_view_kb: state.canViewKB,
+    can_edit_kb: state.canEditKB,
+    can_delete_kb: state.canDeleteKB,
+    can_view_financial: state.canViewFinancial,
+    can_manage_sales: state.canManageSales,
+    can_manage_leave: state.canManageLeave,
+    can_issue_salary_cert: state.canIssueSalaryCert,
+    can_broadcast_line: state.canBroadcastLine,
+    can_manage_peak: state.canManagePeak,
+  };
+  const canGrant = k => iOwn || !!myPermMap[k];
+
   const form = openFormModal('เชิญสมาชิก', `
     <div class="ui-tabs">
       <button type="button" class="active" data-pane="invEmail">อีเมล</button>
@@ -291,12 +305,23 @@ function showInviteMemberModal() {
       <button type="button" data-pane="invOld">มีบัญชีแล้ว</button>
     </div>
     <div id="invEmail" class="ui-form">
-      <label>อีเมล<textarea name="emails" class="ui-input" placeholder="a@company.com"></textarea><small>หลายคนให้ขึ้นบรรทัดใหม่ คนที่ได้รับเชิญเข้าสู่ระบบด้วย Google ได้ทันที</small></label>
+      <label>อีเมล<textarea name="emails" class="ui-input" placeholder="a@company.com"></textarea><small>หลายคนให้ขึ้นบรรทัดใหม่ คนที่ได้รับเชิญเข้าสู่ระบบด้วย Google ได้ทันทีพร้อมสิทธิ์ที่ตั้งไว้ด้านล่าง</small></label>
     </div>
     <div id="invLink" class="ui-form hidden">
-      <div class="ui-form half">
+      <div class="ui-form two">
         <label>ลิงก์ใช้ได้<select name="days" class="ui-input"><option value="1">1 วัน</option><option value="7" selected>7 วัน</option><option value="30">30 วัน</option></select></label>
-        <label>แผนก<input name="department" class="ui-input"></label>
+        <label>จำกัดจำนวนคนที่ใช้ลิงก์นี้ได้
+          <select name="max_uses_preset" class="ui-input">
+            <option value="0" selected>ไม่จำกัดจำนวนคน</option>
+            <option value="1">1 คน (ใช้ครั้งเดียว)</option>
+            <option value="5">สูงสุด 5 คน</option>
+            <option value="10">สูงสุด 10 คน</option>
+            <option value="25">สูงสุด 25 คน</option>
+            <option value="custom">กำหนดจำนวนเอง...</option>
+          </select>
+        </label>
+        <label id="invMaxUsesCustomWrap" class="hidden">จำนวนคนสูงสุด (1–500)<input type="number" name="max_uses_custom" class="ui-input" min="1" max="500" value="5"></label>
+        <label>แผนก<input name="department" class="ui-input" placeholder="เช่น ขาย, บัญชี, บุคคล"></label>
       </div>
       <div id="invLinkResult"></div>
     </div>
@@ -306,47 +331,116 @@ function showInviteMemberModal() {
       <label>ชื่อที่แสดง<input name="display_name" class="ui-input"></label>
     </div>
     <div id="invOld" class="ui-form hidden"><label>ชื่อผู้ใช้<input name="username" class="ui-input" autocomplete="off" autocapitalize="none"></label></div>
-    <label>บทบาท<select name="role" class="ui-input"><option value="member">สมาชิก</option><option value="admin">ผู้ดูแลองค์กร</option></select></label>`,
+    <label>บทบาท<select name="role" class="ui-input"><option value="member">สมาชิก</option>${iOwn ? '<option value="admin">ผู้ดูแลองค์กร</option>' : ''}</select></label>
+    <div>
+      <b>สิทธิ์ที่จะได้รับทันทีเมื่อเข้าร่วม</b>
+      <small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ตั้งค่าสิทธิ์รอไว้ได้เลย (เลือก "ผู้ดูแลองค์กร" จะติ๊กสิทธิ์พื้นฐานครบให้ และสามารถเอาบางช่องออกได้)</small>
+      ${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"${canGrant(k) ? '' : ' style="opacity:.45" title="คุณไม่มีสิทธิ์นี้จึงไม่สามารถแจกให้ผู้อื่นได้"'}><input type="checkbox" name="perm_${k}"${canGrant(k) ? '' : ' disabled'}>${label}</label>`).join('')}
+    </div>`,
   async f => {
+    const el = f.elements;
     const v = Object.fromEntries(new FormData(f)), pane = f.querySelector('.ui-tabs .active').dataset.pane;
     const need = (value, message) => { if (!value.trim()) throw new Error(message); return value.trim(); };
+    const permissions = Object.fromEntries(MEMBER_PERMISSIONS.map(([k]) => [k, !!(el[`perm_${k}`]?.checked)]));
+    const role = el.role.value;
+
     if (pane === 'invLink') {
-      const { invite_url } = await apiSend('/api/org/invite-token', 'POST', { role: v.role, department: v.department.trim(), expires_days: +v.days });
+      const preset = el.max_uses_preset.value;
+      const max_uses = preset === 'custom' ? Math.max(1, Math.min(500, parseInt(el.max_uses_custom.value, 10) || 1)) : parseInt(preset, 10) || 0;
+      const { invite_url, max_uses: savedMax, expires_days } = await apiSend('/api/org/invite-token', 'POST', {
+        role, department: v.department.trim(), expires_days: +v.days, max_uses, permissions,
+      });
+      const limitLabel = savedMax > 0 ? `ใช้ได้สูงสุด ${savedMax} คน` : 'ไม่จำกัดจำนวนคน';
+      const permNames = MEMBER_PERMISSIONS.filter(([k]) => permissions[k]).map(([, l]) => l);
       // สร้าง QR ในเครื่อง เพราะลิงก์มีโทเคนเชิญ
-      $('invLinkResult').innerHTML = `<div class="qr"></div><label>ลิงก์<input class="ui-input" readonly value="${escHtml(invite_url)}" onclick="this.select()"></label>`;
+      $('invLinkResult').innerHTML = `
+        <div class="qr"></div>
+        <p class="ui-muted" style="margin:6px 0">${escHtml(limitLabel)} · หมดอายุใน ${expires_days} วัน${permNames.length ? `<br>สิทธิ์: ${escHtml(permNames.join(', '))}` : ''}</p>
+        <label>ลิงก์<input class="ui-input" readonly value="${escHtml(invite_url)}" onclick="this.select()"></label>`;
       new QRCode($('invLinkResult').firstChild, { text: invite_url, width: 200, height: 200 });
       navigator.clipboard.writeText(invite_url).then(() => toast('คัดลอกลิงก์แล้ว', 'success'), () => {});
       return false;
     }
     if (pane === 'invEmail') {
-      const emails = need(v.emails, 'กรอกอีเมลก่อน').split(/[\s,;]+/);
+      const emails = need(v.emails, 'กรอกอีเมลก่อน').split(/[\s,;]+/).filter(Boolean);
       const failed = [];
       for (const email of emails) {
-        try { await apiSend('/api/org/invite-email', 'POST', { email, role: v.role }); } catch (e) { failed.push(`${email}: ${e.message}`); }
+        try { await apiSend('/api/org/invite-email', 'POST', { email, role, permissions }); } catch (e) { failed.push(`${email}: ${e.message}`); }
       }
       if (failed.length < emails.length) toast(`ส่งคำเชิญแล้ว ${emails.length - failed.length} คน`, 'success');
       if (failed.length) throw new Error(failed.join(', '));
     } else if (pane === 'invNew') {
-      await apiSend('/api/org/members', 'POST', { username: need(v.new_username, 'กรอกชื่อผู้ใช้ก่อน'), password: need(v.password, 'กรอกรหัสผ่านก่อน'), display_name: v.display_name.trim(), role: v.role });
+      await apiSend('/api/org/members', 'POST', {
+        username: need(v.new_username, 'กรอกชื่อผู้ใช้ก่อน'),
+        password: need(v.password, 'กรอกรหัสผ่านก่อน'),
+        display_name: v.display_name.trim(),
+        role,
+        permissions,
+      });
       toast('สร้างบัญชีแล้ว', 'success');
     } else {
-      await apiSend('/api/org/invite', 'POST', { username: need(v.username, 'กรอกชื่อผู้ใช้ก่อน'), role: v.role });
+      await apiSend('/api/org/invite', 'POST', { username: need(v.username, 'กรอกชื่อผู้ใช้ก่อน'), role, permissions });
       toast('เพิ่มเข้าองค์กรแล้ว', 'success');
     }
     loadOrgMembers();
-  }, { ok: INVITE_OK.invEmail });
+  }, { ok: INVITE_OK.invEmail, wide: true });
+
   form.querySelector('.ui-tabs').onclick = e => {
     if (e.target.dataset.pane) form.querySelector('footer .main').textContent = INVITE_OK[e.target.dataset.pane];
   };
+  const el = form.elements;
+  el.max_uses_preset?.addEventListener('change', () => {
+    $('invMaxUsesCustomWrap')?.classList.toggle('hidden', el.max_uses_preset.value !== 'custom');
+  });
+  // บังคับลำดับขั้นสิทธิ์คลังความรู้แบบเรียลไทม์ (ดู >= แก้ >= ลบ)
+  el.perm_can_delete_kb?.addEventListener('change', () => {
+    if (el.perm_can_delete_kb.checked) {
+      if (el.perm_can_edit_kb && !el.perm_can_edit_kb.disabled) el.perm_can_edit_kb.checked = true;
+      if (el.perm_can_view_kb && !el.perm_can_view_kb.disabled) el.perm_can_view_kb.checked = true;
+    }
+  });
+  el.perm_can_edit_kb?.addEventListener('change', () => {
+    if (el.perm_can_edit_kb.checked) {
+      if (el.perm_can_view_kb && !el.perm_can_view_kb.disabled) el.perm_can_view_kb.checked = true;
+    } else if (el.perm_can_delete_kb) {
+      el.perm_can_delete_kb.checked = false;
+    }
+  });
+  el.perm_can_view_kb?.addEventListener('change', () => {
+    if (!el.perm_can_view_kb.checked) {
+      if (el.perm_can_edit_kb) el.perm_can_edit_kb.checked = false;
+      if (el.perm_can_delete_kb) el.perm_can_delete_kb.checked = false;
+    }
+  });
+  // Auto-preset สิทธิ์พื้นฐานเมื่อสลับบทบาท
+  el.role?.addEventListener('change', () => {
+    const isAdm = el.role.value === 'admin';
+    MEMBER_PERMISSIONS.forEach(([k]) => {
+      const box = el[`perm_${k}`];
+      if (box && !box.disabled) box.checked = isAdm;
+    });
+  });
 }
 
 async function openInviteLinks() {
   try {
     const { invites = [] } = await apiSend('/api/org/invites', 'GET');
     const status = { active: ['ok', 'ใช้ได้'], expired: ['', 'หมดอายุ'], used_up: ['', 'ใช้ครบแล้ว'] };
+    const permShort = Object.fromEntries(MEMBER_PERMISSIONS);
+    const fmtPerms = p => {
+      if (!p || typeof p !== 'object') return '';
+      const names = Object.entries(p).filter(([, v]) => v).map(([k]) => permShort[k] || k);
+      return names.length ? `สิทธิ์: ${names.join(', ')}` : '';
+    };
     const modal = openInfoModal('ลิงก์เชิญ', invites.map(i => `
       <div class="ui-row">
-        <span class="grow"><b>${escHtml(i.token_short)}</b><small>${[i.role === 'admin' ? 'ผู้ดูแล' : 'สมาชิก', i.department && escHtml(i.department), `ใช้แล้ว ${i.used_count} ครั้ง`, i.expires_at && `ถึง ${escHtml(i.expires_at)}`].filter(Boolean).join(' · ')}</small></span>
+        <span class="grow"><b>${escHtml(i.token_short)}</b><small>${[
+          i.role === 'admin' ? 'ผู้ดูแล' : 'สมาชิก',
+          i.department && escHtml(i.department),
+          i.max_uses > 0 ? `ใช้แล้ว ${i.used_count} / ${i.max_uses} คน` : `ใช้แล้ว ${i.used_count} คน (ไม่จำกัด)`,
+          i.expires_at && `ถึง ${escHtml(i.expires_at)}`,
+          fmtPerms(i.permissions) && escHtml(fmtPerms(i.permissions)),
+        ].filter(Boolean).join(' · ')}</small></span>
         <span class="ui-tag ${status[i.status][0]}">${status[i.status][1]}</span>
         <button type="button" class="ui-btn danger" data-token="${escHtml(i.token)}">ยกเลิก</button>
       </div>`).join('') || '<p class="ui-empty">ยังไม่มีลิงก์เชิญ</p>');
