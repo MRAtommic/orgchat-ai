@@ -670,12 +670,14 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   const canFinancial = isSuperAdmin || state.isOrgOwner || state.canViewFinancial;
   const canSales = isSuperAdmin || state.isOrgOwner || state.canManageSales;
   const canReceiptRepl = canFinancial || state.canClaimExpense !== false;
+  const canKbView = isSuperAdmin || state.isOrgOwner || state.canViewKB;
 
   const _toggleBoth = (id, show) => {
     const d = $(id), m = $(`${id}-mobile`);
     if (d) d.classList.toggle('hidden', !show);
     if (m) m.classList.toggle('hidden', !show);
   };
+  _toggleBoth('nav-viz', canKbView);
   _toggleBoth('nav-dashboard', canFinancial);
   _toggleBoth('nav-wht', canFinancial);
   _toggleBoth('nav-drive', canFinancial);
@@ -814,6 +816,11 @@ function switchView(viewId) {
   }
   if (['quotation', 'crm'].includes(viewId) && !_hasSales) {
     toast('เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การขาย/ลูกค้า (CRM) เท่านั้นที่เข้าถึงหน้านี้ได้', 'error');
+    if (viewId !== 'home') switchView('home');
+    return;
+  }
+  if (['viz', 'csv-explorer'].includes(viewId) && !(state.isSuperAdmin || state.isOrgOwner || state.canViewKB)) {
+    toast('คุณไม่มีสิทธิ์เข้าถึงข้อมูลในคลังความรู้', 'error');
     if (viewId !== 'home') switchView('home');
     return;
   }

@@ -658,14 +658,33 @@ function renderDv() {
   else renderDvTable();
 }
 
+function fmtDvVal(raw, isNum) {
+  const s = String(raw ?? '');
+  if (!isNum) return { text: s, title: '' };
+  const t = s.trim();
+  if (!t || !/^-?[\d,]*\.\d{3,}$/.test(t)) return { text: t, title: '' };
+  const n = Number(t.replace(/,/g, ''));
+  if (!Number.isFinite(n)) return { text: t, title: '' };
+  return {
+    text: n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    title: `ค่าจริง: ${t}`,
+  };
+}
+
 function renderDvTable() {
   const cols = dv.headers.filter(h => !dv.hidden.has(h)), pages = Math.max(1, Math.ceil(dv.view.length / DV_PAGE));
   dv.page = Math.min(Math.max(dv.page, 1), pages);
   $('dvColumns').innerHTML = dv.headers.map((h, i) => `<label class="ui-check"><input type="checkbox" ${dv.hidden.has(h) ? '' : 'checked'} onchange="dv.hidden[this.checked ? 'delete' : 'add'](dv.headers[${i}]); renderDvTable()">${escHtml(h)}</label>`).join('');
   const num = new Set(cols.filter(h => dv.rows.some(r => r[h]) && dv.rows.every(r => /^-?[\d,]*\.?\d*$/.test(String(r[h] ?? '').trim()))));
-  $('dvTable').innerHTML = `
-    <thead><tr>${cols.map(h => `<th class="${num.has(h) ? 'n' : ''}" aria-sort="${dv.sort === h ? (dv.asc ? 'ascending' : 'descending') : 'none'}"><button type="button" class="ui-link" onclick="sortDv(${dv.headers.indexOf(h)})" title="เรียงตาม ${escHtml(h)}">${escHtml(h)}${dv.sort === h ? (dv.asc ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead>
-    <tbody>${dv.view.slice((dv.page - 1) * DV_PAGE, dv.page * DV_PAGE).map(r => `<tr>${cols.map(h => `<td class="${num.has(h) ? 'n' : ''}">${escHtml(String(r[h] ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  const useSpacer = cols.length > 0 && cols.length <= 4 && num.has(cols[0]);
+  const tableEl = $('dvTable');
+  tableEl.innerHTML = `
+    <thead><tr>${cols.map(h => `<th class="${num.has(h) ? 'n' : ''}" aria-sort="${dv.sort === h ? (dv.asc ? 'ascending' : 'descending') : 'none'}"><button type="button" class="ui-link" onclick="sortDv(${dv.headers.indexOf(h)})" title="เรียงตาม ${escHtml(h)}">${escHtml(h)}${dv.sort === h ? (dv.asc ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}${useSpacer ? '<th class="dv-fill" aria-hidden="true"></th>' : ''}</tr></thead>
+    <tbody>${dv.view.slice((dv.page - 1) * DV_PAGE, dv.page * DV_PAGE).map(r => `<tr>${cols.map(h => {
+      const f = fmtDvVal(r[h], num.has(h));
+      return `<td class="${num.has(h) ? 'n' : ''}"${f.title ? ` title="${escHtml(f.title)}"` : ''}>${escHtml(f.text)}</td>`;
+    }).join('')}${useSpacer ? '<td class="dv-fill"></td>' : ''}</tr>`).join('')}</tbody>`;
+  if (tableEl.parentElement) tableEl.parentElement.scrollTop = 0;
   $('dvPage').parentElement.classList.toggle('one', pages === 1);
   $('dvPage').textContent = `หน้า ${dv.page} จาก ${pages}`;
   $('dvPrev').disabled = dv.page === 1;

@@ -1294,7 +1294,12 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 .dv-plot { position: relative; height: 380px; margin: 20px 0 12px; }
 .dv-plot.hidden { display: none; }
 .ui-bar.one > :not(.ui-btn) { display: none; }
-#dvTable { margin: 8px 0; }
+#dvTable { margin: 0; }
+#dvTablePart { gap: 12px; }
+#dvTablePart > .ui-bar { margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+#dvTable thead th { position: sticky; top: 0; z-index: 1; background: var(--card); }
+#dvTable .dv-fill { width: 100%; padding: 0; }
+#dvTable th.n, #dvTable td.n { min-width: 88px; }
 #dvAi:empty { display: none; }
 @media (max-width: 639.98px) {
   .dv-filter { grid-template-columns: 1fr 1fr 40px; }
