@@ -35,7 +35,7 @@ function openFormModal(title, html, save, options) {
   if (remove) form.querySelector('footer .danger').onclick = e => run(e.currentTarget, remove);
   document.body.appendChild(modal);
   initIcons();
-  form.querySelector('.body :is(input, textarea, select)')?.focus();
+  form.querySelector('.body :is(input, textarea, select)')?.focus({ preventScroll: true });
   return form;
 }
 

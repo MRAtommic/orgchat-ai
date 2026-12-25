@@ -298,7 +298,7 @@ function showInviteMemberModal() {
   const canGrant = k => iOwn || !!myPermMap[k];
 
   const form = openFormModal('เชิญสมาชิก', `
-    <div class="ui-tabs">
+    <div class="ui-tabs" style="position:sticky;top:0;z-index:2;background:var(--surface,#181c24);padding:2px 0 8px">
       <button type="button" class="active" data-pane="invEmail">อีเมล</button>
       <button type="button" data-pane="invLink">ลิงก์และ QR</button>
       <button type="button" data-pane="invNew">สร้างบัญชีให้</button>
@@ -335,7 +335,9 @@ function showInviteMemberModal() {
     <div>
       <b>สิทธิ์ที่จะได้รับทันทีเมื่อเข้าร่วม</b>
       <small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ตั้งค่าสิทธิ์รอไว้ได้เลย (เลือก "ผู้ดูแลองค์กร" จะติ๊กสิทธิ์พื้นฐานครบให้ และสามารถเอาบางช่องออกได้)</small>
-      ${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"${canGrant(k) ? '' : ' style="opacity:.45" title="คุณไม่มีสิทธิ์นี้จึงไม่สามารถแจกให้ผู้อื่นได้"'}><input type="checkbox" name="perm_${k}"${canGrant(k) ? '' : ' disabled'}>${label}</label>`).join('')}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:4px 12px">
+        ${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"${canGrant(k) ? '' : ' style="opacity:.45" title="คุณไม่มีสิทธิ์นี้จึงไม่สามารถแจกให้ผู้อื่นได้"'}><input type="checkbox" name="perm_${k}"${canGrant(k) ? '' : ' disabled'}>${label}</label>`).join('')}
+      </div>
     </div>`,
   async f => {
     const el = f.elements;
