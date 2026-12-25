@@ -19,22 +19,23 @@ DATA_ROOT = os.environ.get("DATA_DIR", ".")
 BACKUP_BASE_DIR = os.path.join(DATA_ROOT, "uploads", "receipts_backup")
 
 
-def save_local_receipt_backup(content: bytes, original_filename: str) -> tuple[str, str, str]:
+def save_local_receipt_backup(content: bytes, original_filename: str, org_id: int | None = None) -> tuple[str, str, str]:
     """
-    Saves file bytes locally into uploads/receipts_backup/YYYY/MM/<unique_filename>.
+    Saves file bytes locally into uploads/receipts_backup/[org_<id>/]YYYY/MM/<unique_filename>.
     
     Returns:
         (rel_path, abs_path, web_url)
         where:
-        - rel_path: e.g. "2026/09/uuid_receipt.jpg" (for URL / database)
+        - rel_path: e.g. "org_2/2026/09/uuid_receipt.jpg" (for URL / database)
         - abs_path: absolute file system path
-        - web_url: "/uploads/receipts_backup/2026/09/uuid_receipt.jpg"
+        - web_url: "/uploads/receipts_backup/org_2/2026/09/uuid_receipt.jpg"
     """
     now = datetime.now()
     year_str = now.strftime("%Y")
     month_str = now.strftime("%m")
+    org_prefix = f"org_{int(org_id)}" if org_id is not None else ""
     
-    target_dir = os.path.join(BACKUP_BASE_DIR, year_str, month_str)
+    target_dir = os.path.join(BACKUP_BASE_DIR, org_prefix, year_str, month_str) if org_prefix else os.path.join(BACKUP_BASE_DIR, year_str, month_str)
     os.makedirs(target_dir, exist_ok=True)
     
     # Clean filename
@@ -49,7 +50,7 @@ def save_local_receipt_backup(content: bytes, original_filename: str) -> tuple[s
     with open(abs_path, "wb") as f:
         f.write(content)
         
-    rel_path = f"{year_str}/{month_str}/{saved_filename}"
+    rel_path = f"{org_prefix}/{year_str}/{month_str}/{saved_filename}" if org_prefix else f"{year_str}/{month_str}/{saved_filename}"
     web_url = f"/uploads/receipts_backup/{rel_path}"
     
     logger.info(f"💾 [OfflineStorage] Saved local backup: {abs_path} (size={len(content)} bytes)")

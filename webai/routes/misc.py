@@ -28,6 +28,7 @@ import billing
 
 from routes.shared import (
     platform_admin_required,
+    is_platform_superadmin, is_effective_org_admin,
     VERSION, socketio, _limiter, login_required, admin_required, superadmin_required,
     send_push_notification, batch_send_push_notification,
     get_weather_context, THAI_HOLIDAYS_2026, get_current_time,
@@ -132,7 +133,47 @@ def serve_social_uploads(filename):
 def serve_receipts_backup(filename):
     if not _safe_filename(filename):
         abort(403)
-    return send_from_directory('uploads/receipts_backup', filename)
+    user = session.get("user")
+    if is_platform_superadmin(user):
+        return send_from_directory('uploads/receipts_backup', filename)
+
+    # 1. Signed token issued by org-scoped expense API
+    tok = request.args.get("token")
+    if tok and verify_file_token(filename, "receipt", tok):
+        return send_from_directory('uploads/receipts_backup', filename)
+
+    # 2. Org-prefixed path: org_<id>/YYYY/MM/<file>
+    norm = filename.replace("\\", "/").lstrip("/")
+    m_org = re.match(r"^org_(\d+)/", norm)
+    if m_org:
+        file_org_id = int(m_org.group(1))
+        if database.is_org_member(file_org_id, user):
+            u_set = database.get_user_setting(user, org_id=file_org_id) or {}
+            if is_effective_org_admin(file_org_id, user) or u_set.get("can_view_financial"):
+                return send_from_directory('uploads/receipts_backup', filename)
+        abort(403)
+
+    # 3. Legacy unprefixed receipt path: check offline_upload_queue / drive_logs ownership
+    base = os.path.basename(norm)
+    conn = database._get_conn()
+    try:
+        row = conn.execute(
+            "SELECT org_id, username FROM offline_upload_queue WHERE local_path LIKE ? OR file_name = ? LIMIT 1",
+            (f"%{base}", base),
+        ).fetchone()
+        if row and row[0] is not None:
+            file_org_id = int(row[0])
+            if (row[1] and row[1].lower() == user.lower()) or (
+                database.is_org_member(file_org_id, user)
+                and (is_effective_org_admin(file_org_id, user) or (database.get_user_setting(user, org_id=file_org_id) or {}).get("can_view_financial"))
+            ):
+                return send_from_directory('uploads/receipts_backup', filename)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+    abort(403)
 
 
 @misc_bp.route('/uploads/profiles/<path:filename>')
@@ -140,7 +181,42 @@ def serve_receipts_backup(filename):
 def serve_profile_uploads(filename):
     if not _safe_filename(filename):
         abort(403)
-    return send_from_directory('uploads/profiles', filename)
+    user = session.get("user")
+    if is_platform_superadmin(user):
+        return send_from_directory('uploads/profiles', filename)
+
+    base = os.path.basename(filename.replace("\\", "/"))
+    if base.lower().startswith(f"{user.lower()}_"):
+        return send_from_directory('uploads/profiles', filename)
+
+    # Allow viewing profile photos of colleagues who share at least one organization
+    conn = database._get_conn()
+    try:
+        owner_row = conn.execute(
+            "SELECT username FROM user_profiles WHERE avatar_url LIKE ? OR background_url LIKE ? LIMIT 1",
+            (f"%{base}", f"%{base}"),
+        ).fetchone()
+        if owner_row:
+            owner = owner_row[0]
+            if owner.lower() == user.lower():
+                return send_from_directory('uploads/profiles', filename)
+            shared_org = conn.execute(
+                """
+                SELECT 1 FROM organization_members m1
+                JOIN organization_members m2 ON m1.organization_id = m2.organization_id
+                WHERE lower(m1.username) = lower(?) AND lower(m2.username) = lower(?)
+                LIMIT 1
+                """,
+                (user, owner),
+            ).fetchone()
+            if shared_org:
+                return send_from_directory('uploads/profiles', filename)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+    abort(403)
 
 
 @misc_bp.route('/uploads/group_chat/<path:filename>')
@@ -148,7 +224,28 @@ def serve_profile_uploads(filename):
 def serve_group_chat_uploads(filename):
     if not _safe_filename(filename):
         abort(403)
-    return send_from_directory('uploads/group_chat', filename)
+    user = session.get("user")
+    if is_platform_superadmin(user):
+        return send_from_directory('uploads/group_chat', filename)
+
+    base = os.path.basename(filename.replace("\\", "/"))
+    if base.lower().startswith(f"{user.lower()}_"):
+        return send_from_directory('uploads/group_chat', filename)
+
+    conn = database._get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT room_id FROM room_messages WHERE attachments LIKE ? LIMIT 10",
+            (f"%{base}%",),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    for (room_id,) in rows:
+        if room_id is not None and database.is_room_member(int(room_id), user):
+            return send_from_directory('uploads/group_chat', filename)
+
+    abort(403)
 
 
 @misc_bp.route('/uploads/dm_chat/<path:filename>')
@@ -156,7 +253,32 @@ def serve_group_chat_uploads(filename):
 def serve_dm_chat_uploads(filename):
     if not _safe_filename(filename):
         abort(403)
-    return send_from_directory('uploads/dm_chat', filename)
+    user = session.get("user")
+    if is_platform_superadmin(user):
+        return send_from_directory('uploads/dm_chat', filename)
+
+    base = os.path.basename(filename.replace("\\", "/"))
+    if base.lower().startswith(f"{user.lower()}_"):
+        return send_from_directory('uploads/dm_chat', filename)
+
+    conn = database._get_conn()
+    try:
+        row = conn.execute(
+            """
+            SELECT 1 FROM private_messages
+            WHERE attachments LIKE ?
+              AND (lower(sender) = lower(?) OR lower(recipient) = lower(?))
+            LIMIT 1
+            """,
+            (f"%{base}%", user, user),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row:
+        return send_from_directory('uploads/dm_chat', filename)
+
+    abort(403)
 
 
 @misc_bp.route('/uploads/group_profiles/<path:filename>')
@@ -164,7 +286,27 @@ def serve_dm_chat_uploads(filename):
 def serve_group_profile_uploads(filename):
     if not _safe_filename(filename):
         abort(403)
-    return send_from_directory('uploads/group_profiles', filename)
+    user = session.get("user")
+    if is_platform_superadmin(user):
+        return send_from_directory('uploads/group_profiles', filename)
+
+    base = os.path.basename(filename.replace("\\", "/"))
+    conn = database._get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT id, organization_id FROM chat_rooms WHERE avatar_url LIKE ? LIMIT 10",
+            (f"%{base}%",),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    for room_id, room_org_id in rows:
+        if (room_org_id and database.is_org_member(int(room_org_id), user)) or (
+            room_id and database.is_room_member(int(room_id), user)
+        ):
+            return send_from_directory('uploads/group_profiles', filename)
+
+    abort(403)
 
 
 @misc_bp.route("/")

@@ -3923,7 +3923,8 @@ def process_signature_background():
     upload_dir = os.path.join("static", "uploads", "signatures")
     os.makedirs(upload_dir, exist_ok=True)
     
-    unique_name = f"{uuid.uuid4().hex}_{int(time.time())}.png"
+    _sig_org_id = get_current_org_id() or 1
+    unique_name = f"org{_sig_org_id}_{uuid.uuid4().hex}_{int(time.time())}.png"
     dest_path = os.path.join(upload_dir, unique_name)
     
     try:

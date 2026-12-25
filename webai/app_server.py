@@ -546,6 +546,34 @@ def create_app():
     def _refresh_session_or_expire():
         from flask import session, request as _req
         import time as _time
+        # 🔒 ป้องกันการเข้าถึงลายเซ็นผู้มีอำนาจลงนาม (/static/uploads/signatures/*) โดยไม่ล็อกอินหรือข้ามองค์กร
+        if _req.path.startswith('/static/uploads/signatures/'):
+            from flask import abort as _abort_sig
+            from routes.shared import is_platform_superadmin as _is_sa_sig
+            _sig_user = session.get("user")
+            if not _sig_user:
+                _abort_sig(401)
+            if not _is_sa_sig(_sig_user):
+                _sig_name = os.path.basename(_req.path)
+                if not _sig_name or '..' in _req.path:
+                    _abort_sig(403)
+                _m_sig_org = re.match(r"^org(\d+)_", _sig_name)
+                if _m_sig_org:
+                    if not database.is_org_member(int(_m_sig_org.group(1)), _sig_user):
+                        _abort_sig(403)
+                else:
+                    _conn_sig = database._get_conn()
+                    try:
+                        _sig_rows = _conn_sig.execute(
+                            "SELECT organization_id FROM organization_profiles WHERE signature_url LIKE ? LIMIT 5",
+                            (f"%{_sig_name}",),
+                        ).fetchall()
+                    finally:
+                        _conn_sig.close()
+                    if not _sig_rows or not any(database.is_org_member(int(r[0]), _sig_user) for r in _sig_rows if r[0]):
+                        _abort_sig(403)
+            return
+
         # ข้ามสำหรับ static files และ uploads
         if _req.path.startswith('/static') or _req.path.startswith('/uploads'):
             return
