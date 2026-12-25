@@ -298,12 +298,6 @@ function showInviteMemberModal() {
   const canGrant = k => iOwn || !!myPermMap[k];
 
   const form = openFormModal('เชิญสมาชิก', `
-    <div class="ui-tabs" style="position:sticky;top:-8px;z-index:2;background:var(--card,#1e2128);padding:4px 0 8px">
-      <button type="button" class="active" data-pane="invEmail">อีเมล</button>
-      <button type="button" data-pane="invLink">ลิงก์และ QR</button>
-      <button type="button" data-pane="invNew">สร้างบัญชีให้</button>
-      <button type="button" data-pane="invOld">มีบัญชีแล้ว</button>
-    </div>
     <div id="invEmail" class="ui-form">
       <label>อีเมล<textarea name="emails" class="ui-input" placeholder="a@company.com"></textarea><small>หลายคนให้ขึ้นบรรทัดใหม่ คนที่ได้รับเชิญเข้าสู่ระบบด้วย Google ได้ทันทีพร้อมสิทธิ์ที่ตั้งไว้ด้านล่าง</small></label>
     </div>
@@ -387,9 +381,26 @@ function showInviteMemberModal() {
     loadOrgMembers();
   }, { ok: INVITE_OK.invEmail, wide: true });
 
-  form.querySelector('.body')?.scrollTo?.(0, 0);
-  form.querySelector('.ui-tabs').onclick = e => {
-    if (e.target.dataset.pane) form.querySelector('footer .main').textContent = INVITE_OK[e.target.dataset.pane];
+  // วางแถบเลือกช่องทางเชิญไว้นอก .body (ใต้หัวหน้าต่างตรงๆ) เพื่อไม่ให้ถูกเลื่อนหายหรือยุบตัวใน grid
+  const bodyEl = form.querySelector('.body');
+  const tabsEl = document.createElement('div');
+  tabsEl.className = 'ui-tabs';
+  tabsEl.style.cssText = 'flex:none;flex-wrap:wrap;padding:0 24px 12px;border-bottom:1px solid var(--line,rgba(255,255,255,.08))';
+  tabsEl.innerHTML = `
+    <button type="button" class="active" data-pane="invEmail">อีเมล</button>
+    <button type="button" data-pane="invLink">ลิงก์และ QR</button>
+    <button type="button" data-pane="invNew">สร้างบัญชีให้</button>
+    <button type="button" data-pane="invOld">มีบัญชีแล้ว</button>`;
+  form.insertBefore(tabsEl, bodyEl);
+  if (bodyEl) {
+    bodyEl.style.paddingTop = '16px';
+    bodyEl.scrollTop = 0;
+  }
+  tabsEl.onclick = e => {
+    const btn = e.target.closest('[data-pane]');
+    if (!btn) return;
+    form.querySelector('footer .main').textContent = INVITE_OK[btn.dataset.pane];
+    if (bodyEl) bodyEl.scrollTop = 0;
   };
   const el = form.elements;
   el.max_uses_preset?.addEventListener('change', () => {
