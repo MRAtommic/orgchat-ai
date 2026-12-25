@@ -2720,13 +2720,16 @@ def lunch_add():
 
 
 @admin_bp.route("/api/lunch/delete/<int:place_id>", methods=["DELETE"])
-@login_required
-@admin_required
+@org_admin_required
 def lunch_delete(place_id):
+    org_id = get_current_org_id()
     conn = database._get_conn()
     try:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM lunch_places WHERE id = ?", (place_id,))
+        if is_platform_superadmin():
+            cursor.execute("DELETE FROM lunch_places WHERE id = ?", (place_id,))
+        else:
+            cursor.execute("DELETE FROM lunch_places WHERE id = ? AND org_id = ?", (place_id, org_id))
         conn.commit()
     finally:
         conn.close()
@@ -2938,8 +2941,12 @@ def admin_update_persona(pid):
 def admin_delete_persona(pid):
     org_id = get_current_org_id()
     p = database.get_persona(pid)
-    is_sa = is_superadmin_user(session.get("user"))
-    if not p or (p.get("organization_id") != org_id and not is_sa):
+    is_sa = is_platform_superadmin()
+    if not p:
+        return jsonify({"ok": False, "error": "Persona not found"}), 404
+    if p.get("created_by") == "System" and not is_sa:
+        return jsonify({"ok": False, "error": "Unauthorized: Cannot delete system-wide personas"}), 403
+    if p.get("organization_id") != org_id and not is_sa:
         return jsonify({"ok": False, "error": "Unauthorized"}), 403
 
     database.delete_persona(pid)
