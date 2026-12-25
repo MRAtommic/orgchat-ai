@@ -548,6 +548,7 @@ def create_app():
         import time as _time
         # 🔒 ป้องกันการเข้าถึงลายเซ็นผู้มีอำนาจลงนาม (/static/uploads/signatures/*) โดยไม่ล็อกอินหรือข้ามองค์กร
         if _req.path.startswith('/static/uploads/signatures/'):
+            import re as _re_sig
             from flask import abort as _abort_sig
             from routes.shared import is_platform_superadmin as _is_sa_sig
             _sig_user = session.get("user")
@@ -557,7 +558,7 @@ def create_app():
                 _sig_name = os.path.basename(_req.path)
                 if not _sig_name or '..' in _req.path:
                     _abort_sig(403)
-                _m_sig_org = re.match(r"^org(\d+)_", _sig_name)
+                _m_sig_org = _re_sig.match(r"^org(\d+)_", _sig_name)
                 if _m_sig_org:
                     if not database.is_org_member(int(_m_sig_org.group(1)), _sig_user):
                         _abort_sig(403)

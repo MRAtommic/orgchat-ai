@@ -25,7 +25,7 @@ def sec_app(monkeypatch, tmp_path):
 
     # Create Org A (id=1 already exists) and Org B
     org_a = 1
-    org_b = database.create_organization("Company B", "company-b")
+    org_b, _ = database.create_organization("Company B", "company-b")
 
     # Users:
     # - superuser (platform superadmin)
