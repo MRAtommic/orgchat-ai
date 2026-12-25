@@ -42,6 +42,7 @@ import settings_manager
 from routes.shared import qint
 from routes.shared import (
     platform_admin_required,
+    is_platform_superadmin, is_effective_org_admin,
     VERSION, socketio, _limiter, login_required, admin_required, superadmin_required, org_admin_required, is_superadmin_user, leave_manager_required,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
@@ -119,7 +120,7 @@ _recon_lock = threading.Lock()
 @org_admin_required
 def admin_line_settings():
     org_id = get_current_org_id()
-    is_sys_admin = (session.get("role") == "admin")
+    is_sys_admin = is_platform_superadmin()
     
     # ไฟล์นี้ใช้ร่วมกันทุกองค์กร: ผู้ดูแลองค์กรเปลี่ยนได้แค่บุคลิกบอทขององค์กรตัวเอง
     # ค่าของบอทกลาง (token, secret, ข้อความทักทาย, ตอบอัตโนมัติ) เปลี่ยนได้เฉพาะผู้ดูแลระบบ
@@ -1701,11 +1702,10 @@ def tax_expense_data_api():
     try:
         from google_drive_service import google_manager
         username = session.get("user")
-        user_settings = database.get_user_setting(username)
-        user_role = user_settings.get("role", "user")
-        if user_role != "admin" and not user_settings.get("can_view_financial"):
-            return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงแดชบอร์ดรายจ่าย กรุณาติดต่อ Admin"}), 403
         org_id = get_current_org_id()
+        user_settings = database.get_user_setting(username, org_id=org_id)
+        if not is_effective_org_admin(org_id, username) and not user_settings.get("can_view_financial"):
+            return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงแดชบอร์ดรายจ่าย กรุณาติดต่อ Admin"}), 403
         google_manager.set_context(username, org_id)
 
         force_refresh = request.args.get("refresh", "0") == "1"
@@ -1942,9 +1942,8 @@ def wht_monthly_report_api():
         from google_drive_service import google_manager
         username = session.get("user")
         org_id = get_current_org_id()
-        user_settings = database.get_user_setting(username)
-        user_role = user_settings.get("role", "user")
-        if user_role != "admin" and not user_settings.get("can_view_financial"):
+        user_settings = database.get_user_setting(username, org_id=org_id)
+        if not is_effective_org_admin(org_id, username) and not user_settings.get("can_view_financial"):
             return jsonify({"ok": False, "error": "ไม่มีสิทธิ์เข้าถึง"}), 403
 
         google_manager.set_context(username, org_id)
@@ -3522,13 +3521,9 @@ def api_admin_leave_status():
         if user_orgs:
             org_id = user_orgs[0]["id"]
 
-    is_authorized = False
-    if session.get("role") == "admin":
-        is_authorized = True
-    elif org_id and database.is_org_admin(org_id, admin_user):
-        is_authorized = True
-    else:
-        u_settings = database.get_user_setting(admin_user)
+    is_authorized = is_effective_org_admin(org_id, admin_user)
+    if not is_authorized:
+        u_settings = database.get_user_setting(admin_user, org_id=org_id)
         if u_settings and u_settings.get("can_manage_leave"):
             is_authorized = True
         elif org_id:
@@ -3609,13 +3604,9 @@ def api_admin_leave_batch_status():
             continue
 
         org_id = leave.get("org_id") or leave.get("organization_id") or get_current_org_id()
-        is_authorized = False
-        if session.get("role") == "admin":
-            is_authorized = True
-        elif org_id and database.is_org_admin(org_id, admin_user):
-            is_authorized = True
-        else:
-            u_settings = database.get_user_setting(admin_user)
+        is_authorized = is_effective_org_admin(org_id, admin_user)
+        if not is_authorized:
+            u_settings = database.get_user_setting(admin_user, org_id=org_id)
             if u_settings and u_settings.get("can_manage_leave"):
                 is_authorized = True
 
@@ -4927,8 +4918,9 @@ def api_dashboard_all_expenses():
     """Fetches and standardizes all expense records from Google Sheets."""
     try:
         _username = session.get("user")
-        _us = database.get_user_setting(_username)
-        if _us.get("role") != "admin" and not _us.get("can_view_financial"):
+        _org_id = get_current_org_id()
+        _us = database.get_user_setting(_username, org_id=_org_id)
+        if not is_effective_org_admin(_org_id, _username) and not _us.get("can_view_financial"):
             return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงแดชบอร์ดรายจ่าย กรุณาติดต่อ Admin"}), 403
         from google_drive_service import google_manager
         username = session.get("user")
@@ -5149,10 +5141,10 @@ def api_dashboard_update_expense():
     try:
         from google_drive_service import google_manager
         username = session.get("user")
-        _us = database.get_user_setting(username)
-        if _us.get("role") != "admin" and not _us.get("can_view_financial"):
+        org_id = session.get("org_id") or get_current_org_id()
+        _us = database.get_user_setting(username, org_id=org_id)
+        if not is_effective_org_admin(org_id, username) and not _us.get("can_view_financial"):
             return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขข้อมูลรายจ่าย กรุณาติดต่อ Admin"}), 403
-        org_id = session.get("org_id")
         google_manager.set_context(username, org_id)
 
         data = request.get_json() or {}
@@ -5267,9 +5259,8 @@ def api_dashboard_delete_expense():
         from google_drive_service import google_manager
         username = session.get("user")
         org_id = session.get("org_id") or get_current_org_id()
-        user_settings = database.get_user_setting(username)
-        user_role = user_settings.get("role", "user")
-        if user_role != "admin" and not database.is_org_admin(org_id, username) and not user_settings.get("can_view_financial"):
+        user_settings = database.get_user_setting(username, org_id=org_id)
+        if not is_effective_org_admin(org_id, username) and not user_settings.get("can_view_financial"):
             return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขหรือลบรายการรายจ่าย กรุณาติดต่อ Admin"}), 403
 
         google_manager.set_context(username, org_id)
@@ -5591,9 +5582,8 @@ def api_dashboard_create_payment_voucher():
 
         org_id = session.get("org_id") or get_current_org_id()
         username = session.get("user")
-        user_settings = database.get_user_setting(username)
-        user_role = user_settings.get("role", "user")
-        if user_role != "admin" and not database.is_org_admin(org_id, username) and not user_settings.get("can_view_financial"):
+        user_settings = database.get_user_setting(username, org_id=org_id)
+        if not is_effective_org_admin(org_id, username) and not user_settings.get("can_view_financial"):
             return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างใบสำคัญจ่าย กรุณาติดต่อ Admin"}), 403
 
         google_manager.set_context(username, org_id)

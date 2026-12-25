@@ -37,7 +37,7 @@ from google_drive_service import google_manager, GoogleWorkspaceManager
 from task_tracker import db_task_tracker
 
 from routes.shared import (
-    VERSION, socketio, _limiter, login_required, admin_required,
+    VERSION, socketio, _limiter, login_required, admin_required, org_admin_required,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
     get_weather_context, THAI_HOLIDAYS_2026, get_current_time,
@@ -979,7 +979,7 @@ def update_delete_post(pid):
 
 
 @social_bp.route("/api/posts/<int:pid>/pin", methods=["POST"])
-@admin_required
+@org_admin_required
 def pin_post_route(pid):
     org_id = get_current_org_id()
     if not check_post_access(pid, org_id):

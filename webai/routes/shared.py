@@ -323,16 +323,32 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
+def is_platform_superadmin(username=None) -> bool:
+    """True เฉพาะผู้ดูแลแพลตฟอร์มจริง (SUPERADMIN_USERS / email เจ้าของระบบ / role=='superadmin') เท่านั้น"""
+    u = username if username is not None else session.get("user")
+    if not u:
+        return False
+    return bool(is_superadmin_user(u))
+
+
+def is_effective_org_admin(org_id, username=None) -> bool:
+    """True ถ้าเป็น Platform Super Admin หรือเป็น Admin ขององค์กร org_id นี้จริง"""
+    u = username if username is not None else session.get("user")
+    if not u:
+        return False
+    if is_platform_superadmin(u):
+        return True
+    return bool(org_id and database.is_org_admin(org_id, u))
+
+
 def admin_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if "user" not in session:
             return jsonify({"ok": False, "error": "กรุณาเข้าสู่ระบบก่อนใช้งาน"}), 401
         me = session.get("user")
-        # Direct DB verification to avoid stale cookie session
-        u_settings = database.get_user_setting(me)
-        is_admin_db = u_settings and u_settings.get("role") in ("admin", "superadmin")
-        if not is_admin_db and session.get("role") != "admin":
+        # เฉพาะ Platform Super Admin เท่านั้น (ป้องกันบัญชี role='admin' ธรรมดาเข้าถึงเครื่องมือทั้งแพลตฟอร์ม)
+        if not is_platform_superadmin(me):
             return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์เข้าถึงส่วนนี้"}), 403
         return f(*args, **kwargs)
     return decorated_function
@@ -346,8 +362,7 @@ def org_admin_required(f):
         org_id = get_current_org_id()
         if not org_id:
             return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
-        # System admin (role="admin") มีสิทธิ์จัดการทุก org โดยอัตโนมัติ
-        if session.get("role") != "admin" and not database.is_org_admin(org_id, me):
+        if not is_effective_org_admin(org_id, me):
             return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่มีสิทธิ์เข้าถึงส่วนนี้"}), 403
         return f(*args, **kwargs)
     return decorated_function
@@ -361,8 +376,7 @@ def leave_manager_required(f):
         org_id = get_current_org_id()
         if not org_id:
             return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
-        # System admin (role="admin") หรือ Org admin มีสิทธิ์จัดการโดยอัตโนมัติ
-        if session.get("role") == "admin" or database.is_org_admin(org_id, me):
+        if is_effective_org_admin(org_id, me):
             return f(*args, **kwargs)
         # ตรวจสอบสิทธิ์ can_manage_leave ของผู้ใช้งาน (แยกตามองค์กร)
         u_settings = database.get_user_setting(me, org_id=org_id)
@@ -433,14 +447,9 @@ def superadmin_required(f):
         user = session.get("user")
         if not user:
             return jsonify({"ok": False, "error": "Unauthorized"}), 401
-        
-        # Verify role from DB directly to avoid stale session data
-        settings = database.get_user_setting(user)
-        is_admin_in_db = settings and settings.get("role") in ("admin", "superadmin")
-        
-        if not is_superadmin_user(user) and not is_admin_in_db:
+        # เฉพาะ Platform Super Admin เท่านั้น (ไม่รวม role='admin' ธรรมดา)
+        if not is_platform_superadmin(user):
             return jsonify({"ok": False, "error": "Super admin only"}), 403
-            
         return f(*args, **kwargs)
     return decorated_function
 

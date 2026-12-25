@@ -30,6 +30,7 @@ from google_drive_service import google_manager, GoogleWorkspaceManager
 
 from routes.shared import (
     VERSION, socketio, _limiter, login_required, admin_required,
+    is_platform_superadmin, is_effective_org_admin,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
     get_weather_context, THAI_HOLIDAYS_2026, get_current_time,
@@ -149,7 +150,7 @@ def auth_google_start():
                 logger.error(f"Error checking org role for OAuth: {e}")
             finally:
                 conn.close()
-        if user_role != "admin" and org_role != "admin":
+        if not is_effective_org_admin(org_id, username):
             return jsonify({"ok": False, "error": "เฉพาะ Admin เท่านั้นที่เชื่อมต่อ Google ระดับองค์กรได้"}), 403
         if not billing.has_feature(org_id, "google_sheets"):
             plan = billing.get_effective_plan(org_id)
@@ -2179,8 +2180,8 @@ def update_org_member_role(username):
     if not database.is_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่เปลี่ยนตำแหน่งได้"}), 403
 
-    # 🛡️ Owner Check: Only Org Owner / Super Admin can grant or revoke Admin roles
-    is_owner = database.is_org_owner(org_id, me) or session.get("role") == "admin"
+    # 🛡️ Owner Check: Only Org Owner / Platform Super Admin can grant or revoke Admin roles
+    is_owner = database.is_org_owner(org_id, me) or is_platform_superadmin(me)
     if not is_owner:
         return jsonify({"ok": False, "error": "เฉพาะ Admin ใหญ่ (ผู้ก่อตั้ง/Owner) เท่านั้นที่มีสิทธิ์แต่งตั้งหรือปลดตำแหน่ง Admin ค่ะ"}), 403
 
@@ -2588,7 +2589,7 @@ def update_org_member_permissions(username):
     if not database.is_org_member(org_id, username):
         return jsonify({"ok": False, "error": "ไม่พบสมาชิกคนนี้ในองค์กร"}), 404
 
-    is_owner = database.is_org_owner(org_id, me) or session.get("role") == "admin"
+    is_owner = database.is_org_owner(org_id, me) or is_platform_superadmin(me)
     is_target_admin = database.is_org_admin(org_id, username)
 
     # 🛡️ Safety Rule 1: Admin cannot edit their own permissions/privileges (prevents self-promotion)
@@ -2920,7 +2921,7 @@ def remove_org_member(username):
     if not database.is_org_member(org_id, username):
         return jsonify({"ok": False, "error": "ไม่พบสมาชิกคนนี้ในองค์กร"}), 404
 
-    is_owner = database.is_org_owner(org_id, me) or session.get("role") == "admin"
+    is_owner = database.is_org_owner(org_id, me) or is_platform_superadmin(me)
     is_target_admin = database.is_org_admin(org_id, username)
     is_target_owner = database.is_org_owner(org_id, username)
 
@@ -3006,7 +3007,7 @@ def org_announcements_api():
     
     if request.method == "POST":
         me = session.get("user")
-        if not database.is_org_admin(org_id, me) and session.get("role") != "admin":
+        if not is_effective_org_admin(org_id, me):
             return jsonify({"ok": False, "error": "เฉพาะ Admin เท่านั้นที่สามารถสร้างประกาศได้"}), 403
         data = request.get_json() or {}
         title = data.get("title", "").strip()
@@ -3032,7 +3033,7 @@ def org_announcements_api():
 def delete_org_announcement_api(aid):
     org_id = get_current_org_id()
     me = session.get("user")
-    if not database.is_org_admin(org_id, me) and session.get("role") != "admin":
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin เท่านั้นที่สามารถลบประกาศได้"}), 403
     database.delete_org_announcement(aid, org_id)
     database.log_event(f"Deleted org announcement ID: {aid}", user=me, org_id=org_id)
@@ -3969,7 +3970,7 @@ def create_org_department_route():
     org_id = get_current_org_id()
     if not org_id:
         return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
-    if not database.is_org_admin(org_id, me) and session.get("role") != "admin":
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่สามารถสร้างแผนกได้"}), 403
 
     data = request.get_json(force=True) or {}
@@ -3994,7 +3995,7 @@ def update_org_department_route(dept_id):
     org_id = get_current_org_id()
     if not org_id:
         return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
-    if not database.is_org_admin(org_id, me) and session.get("role") != "admin":
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่สามารถแก้ไขแผนกได้"}), 403
 
     data = request.get_json(force=True) or {}
@@ -4019,7 +4020,7 @@ def delete_org_department_route(dept_id):
     org_id = get_current_org_id()
     if not org_id:
         return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
-    if not database.is_org_admin(org_id, me) and session.get("role") != "admin":
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่สามารถลบแผนกได้"}), 403
 
     data = request.get_json(silent=True) or {}

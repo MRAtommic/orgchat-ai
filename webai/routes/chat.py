@@ -55,7 +55,8 @@ LINE_CONFIG_FILE = "line_config.json"
 _kb_filenames_cache = {}
 
 from routes.shared import (
-    platform_admin_required,
+    platform_admin_required, org_admin_required,
+    is_platform_superadmin, is_effective_org_admin,
     VERSION, socketio, _limiter, login_required, admin_required,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
@@ -401,7 +402,7 @@ def generate_global_summary():
             }
             if not search_query: search_query = ""
         else:
-            if str(category_id) not in visible_cat_ids and not (session.get("role") == "admin" or database.is_org_admin(org_id, user)):
+            if str(category_id) not in visible_cat_ids and not is_effective_org_admin(org_id, user):
                 return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงหมวดหมู่นี้"}), 403
             
             cat_val = int(category_id) if str(category_id).isdigit() else category_id
@@ -804,7 +805,7 @@ def update_group_profile_route(gid):
     rooms_data = database.get_rooms_for_user(user, org_id=org_id)
     room = next((r for r in rooms_data.get("rooms", []) if r.get("id") == gid), None)
     
-    is_admin = session.get("role") == "admin" or database.is_org_admin(org_id, user)
+    is_admin = is_effective_org_admin(org_id, user)
     is_owner = room and room.get("owner") == user
     
     if not room or (not is_owner and not is_admin):
@@ -848,12 +849,21 @@ def update_group_profile_route(gid):
 
 
 @chat_bp.route("/api/groups/<int:gid>", methods=["DELETE"])
-@admin_required
+@org_admin_required
 def delete_group_route(gid):
     user = session.get("user")
+    org_id = get_current_org_id()
+    if not is_platform_superadmin(user):
+        conn = database._get_conn()
+        try:
+            row = conn.execute("SELECT organization_id FROM chat_rooms WHERE id = ?", (gid,)).fetchone()
+        finally:
+            conn.close()
+        if not row or row[0] != org_id:
+            return jsonify({"ok": False, "error": "ไม่พบกลุ่มนี้ในองค์กรของคุณ"}), 403
     ok = database.delete_room(gid)
     if ok:
-        database.log_event(f"Deleted group room ID: {gid}", user=user, org_id=get_current_org_id())
+        database.log_event(f"Deleted group room ID: {gid}", user=user, org_id=org_id)
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": "ไม่พบกลุ่มที่ต้องการลบ"}), 404
 
@@ -888,11 +898,21 @@ def get_room_members(room_id):
 
 
 @chat_bp.route("/api/groups/<int:room_id>/members/<username>", methods=["DELETE"])
-@admin_required
+@org_admin_required
 def remove_room_member_route(room_id, username):
+    me = session.get("user")
+    org_id = get_current_org_id()
+    if not is_platform_superadmin(me):
+        conn = database._get_conn()
+        try:
+            row = conn.execute("SELECT organization_id FROM chat_rooms WHERE id = ?", (room_id,)).fetchone()
+        finally:
+            conn.close()
+        if not row or row[0] != org_id:
+            return jsonify({"ok": False, "error": "ไม่พบกลุ่มนี้ในองค์กรของคุณ"}), 403
     ok, msg = database.remove_room_member(room_id, username)
     if ok:
-        database.log_event(f"Removed user {username} from room {room_id}", user=session.get("user"), org_id=get_current_org_id())
+        database.log_event(f"Removed user {username} from room {room_id}", user=me, org_id=org_id)
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": msg}), 400
 

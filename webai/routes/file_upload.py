@@ -47,7 +47,7 @@ import web_crawler
 import tts_engine
 
 from routes.shared import (
-    VERSION, socketio, _limiter, login_required, admin_required,
+    VERSION, socketio, _limiter, login_required, admin_required, org_admin_required,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
     get_weather_context, THAI_HOLIDAYS_2026, get_current_time,
@@ -432,7 +432,7 @@ def get_drive_contents():
 
 
 @file_bp.route('/api/drive/rename', methods=['POST'])
-@admin_required
+@org_admin_required
 def rename_drive_file():
     data = request.json or {}
     file_id = data.get('file_id')
@@ -450,7 +450,7 @@ def rename_drive_file():
 
 
 @file_bp.route('/api/drive/delete', methods=['DELETE', 'POST'])
-@admin_required
+@org_admin_required
 def delete_drive_file():
     data = request.json or {}
     file_id = data.get('file_id')
