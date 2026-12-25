@@ -683,19 +683,28 @@
           <div style="display:flex; gap:8px; align-items:center;">
             <div class="search-wrap">
               <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-              <input class="inp-sm" id="log-q" placeholder="ค้นหา..." oninput="filterLogs()" style="width:180px;padding-left:32px;">
+              <input class="inp-sm" id="log-q" placeholder="ค้นหาผู้ใช้ / กิจกรรม / IP..." oninput="filterLogs()" style="width:200px;padding-left:32px;">
             </div>
-            <select class="inp-sm" id="log-type" onchange="filterLogs()" style="width:140px;">
-              <option value="">ทุกประเภท</option>
-              <option value="superadmin">[SuperAdmin]</option>
-              <option value="broadcast">[BROADCAST]</option>
+            <select class="inp-sm" id="log-org" onchange="loadLogs()" style="width:150px;">
+              <option value="">ทุกองค์กร</option>
             </select>
+            <select class="inp-sm" id="log-type" onchange="loadLogs()" style="width:165px;">
+              <option value="">ทุกประเภท</option>
+              <option value="auth">ประวัติเข้า-ออกระบบ</option>
+              <option value="security">ความปลอดภัย / WAF</option>
+              <option value="superadmin">คำสั่ง Super Admin</option>
+              <option value="broadcast">ประกาศ [BROADCAST]</option>
+            </select>
+            <input class="inp-sm" type="date" id="log-from" onchange="loadLogs()" title="ตั้งแต่วันที่" style="width:130px;">
+            <input class="inp-sm" type="date" id="log-to" onchange="loadLogs()" title="ถึงวันที่" style="width:130px;">
             <select class="inp-sm" id="log-limit" onchange="loadLogs()" style="width:100px;">
               <option value="50">50 รายการ</option>
               <option value="100" selected>100 รายการ</option>
               <option value="200">200 รายการ</option>
+              <option value="500">500 รายการ</option>
             </select>
             <button class="btn btn-ghost btn-xs" onclick="loadLogs()">โหลดใหม่</button>
+            <button class="btn btn-ghost btn-xs" onclick="exportLogsCSV()">ส่งออก CSV</button>
           </div>
         </div>
 
@@ -1912,17 +1921,61 @@ async function clearCache() {
 /* ═══════════════════════════════════════════════════════════
    LOGS
    ═══════════════════════════════════════════════════════════ */
+const _SA_LOG_LABELS = {
+  USER_LOGIN: 'เข้าสู่ระบบ', USER_LOGIN_2FA: 'เข้าสู่ระบบ (2FA)', USER_LOGIN_GOOGLE: 'เข้าสู่ระบบด้วย Google',
+  USER_LOGIN_LINE: 'เข้าสู่ระบบด้วย LINE', USER_LOGIN_QR: 'เข้าสู่ระบบด้วย QR',
+  LOGIN_FAILED: 'เข้าสู่ระบบผิดพลาด', LOGIN_2FA_FAILED: 'ยืนยัน 2FA ไม่ผ่าน', ACCOUNT_LOCKOUT: 'บัญชีถูกล็อกชั่วคราว',
+  USER_LOGOUT: 'ออกจากระบบ', '2FA_ENABLED': 'เปิด 2FA', '2FA_DISABLED': 'ปิด 2FA',
+  PASSWORD_RESET: 'รีเซ็ตรหัสผ่าน', ORG_SWITCH: 'สลับองค์กร',
+  SUPERADMIN_AUDIT_EXPORTED: 'ส่งออกบันทึกทั้งระบบ', WAF_ATTACK_BLOCKED: 'บล็อกการโจมตี WAF',
+};
+
+function _buildLogParams() {
+  const p = new URLSearchParams();
+  const limit = document.getElementById('log-limit')?.value || '100';
+  const orgId = document.getElementById('log-org')?.value || '';
+  const cat = document.getElementById('log-type')?.value || '';
+  const q = (document.getElementById('log-q')?.value || '').trim();
+  const from = document.getElementById('log-from')?.value || '';
+  const to = document.getElementById('log-to')?.value || '';
+  p.set('limit', limit);
+  if (orgId) p.set('org_id', orgId);
+  if (cat) p.set('category', cat);
+  if (q) p.set('q', q);
+  if (from) p.set('from', from);
+  if (to) p.set('to', to);
+  return p;
+}
+
+async function _populateLogOrgFilter() {
+  const sel = document.getElementById('log-org');
+  if (!sel || sel.options.length > 1) return;
+  try {
+    if (!_orgs.length) {
+      const r = await fetch('/api/superadmin/orgs');
+      const d = await r.json();
+      if (d.ok && Array.isArray(d.orgs)) _orgs = d.orgs;
+    }
+    _orgs.forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o.id;
+      opt.textContent = `${o.name} (#${o.id})`;
+      sel.appendChild(opt);
+    });
+  } catch (_) {}
+}
+
 async function loadLogs() {
   try {
-    const limit = document.getElementById('log-limit')?.value || 100;
-    const r = await fetch(`/api/superadmin/logs?limit=${limit}`);
+    await _populateLogOrgFilter();
+    const r = await fetch(`/api/superadmin/logs?${_buildLogParams().toString()}`);
     if (!r.ok) {
       const text = await r.text();
       throw new Error(text || `HTTP error ${escHtml(r.status)}`);
     }
     const d = await r.json();
-    _logs = d.ok ? d.events : [];
-    filterLogs();
+    _logs = d.ok ? (d.logs || d.events || []) : [];
+    renderLogs(_logs, d.total || _logs.length);
   } catch (e) {
     console.error("Failed to load logs:", e);
     toast("เกิดข้อผิดพลาดในการโหลด Logs: " + e.message, "error");
@@ -1933,39 +1986,57 @@ async function loadLogs() {
   }
 }
 function filterLogs() {
-  const q = (document.getElementById('log-q')?.value||'').toLowerCase();
-  const typeF = document.getElementById('log-type')?.value||'';
-  let list = _logs.filter(e => {
-    const text = e.event || e.event_text || '';
-    const mQ = !q || text.toLowerCase().includes(q) || (e.user||'').toLowerCase().includes(q);
-    const mT = !typeF
-      || (typeF==='superadmin' && text.includes('[SuperAdmin]'))
-      || (typeF==='broadcast' && text.includes('[BROADCAST]'));
-    return mQ && mT;
+  const q = (document.getElementById('log-q')?.value || '').toLowerCase();
+  const list = !q ? _logs : _logs.filter(e => {
+    const hay = `${e.action||''} ${e.details||''} ${e.user||''} ${e.org_name||''} ${e.ip||''}`.toLowerCase();
+    return hay.includes(q);
   });
-  renderLogs(list);
+  renderLogs(list, list.length);
 }
-function renderLogs(list) {
+function renderLogs(list, total) {
   const wrap = document.getElementById('logs-wrap');
   if (!list.length) {
-    wrap.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted);font-size:14px;">ไม่มี event logs</div>';
+    wrap.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted);font-size:14px;">ไม่มีบันทึกกิจกรรมตามเงื่อนไขที่เลือก</div>';
     return;
   }
-  wrap.innerHTML = list.map(e => {
-    const text = e.event || e.event_text || '';
-    const isSA = text.includes('[SuperAdmin]');
-    const isBC = text.includes('[BROADCAST]');
-    return `<div class="log-row">
-      <span class="log-time">${(e.time||e.timestamp||'').substring(0,16).replace('T',' ')}</span>
-      <span class="log-user">${escHtml(e.user||'—')}</span>
-      <span class="log-text ${isSA?'super':isBC?'broadcast':''}">${text}</span>
-    </div>`;
-  }).join('');
+  wrap.innerHTML = `
+    <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead>
+          <tr style="border-bottom:1px solid var(--border);text-align:left;color:var(--muted)">
+            <th style="padding:10px 12px">เวลา</th>
+            <th style="padding:10px 12px">องค์กร</th>
+            <th style="padding:10px 12px">ผู้ใช้</th>
+            <th style="padding:10px 12px">กิจกรรม / รายละเอียด</th>
+            <th style="padding:10px 12px">IP</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${list.map(e => {
+            const act = String(e.action || e.event || '');
+            const label = _SA_LOG_LABELS[act.toUpperCase()] || act;
+            const det = e.details && e.details !== act ? e.details : '';
+            const isSA = act.includes('SUPERADMIN') || det.includes('[SuperAdmin]');
+            const isFail = act.includes('FAILED') || act.includes('LOCKOUT') || act.includes('WAF');
+            const color = isFail ? 'var(--error,#ef4444)' : (isSA ? 'var(--accent,#60a5fa)' : 'inherit');
+            return `<tr style="border-bottom:1px solid var(--border)">
+              <td style="padding:9px 12px;white-space:nowrap;color:var(--muted)">${escHtml((e.time||'').substring(0,19).replace('T',' '))}</td>
+              <td style="padding:9px 12px;white-space:nowrap">${escHtml(e.org_name || 'ระบบกลาง')}</td>
+              <td style="padding:9px 12px;white-space:nowrap;font-weight:500">${escHtml(e.user || '—')}</td>
+              <td style="padding:9px 12px"><span style="font-weight:600;color:${color}">${escHtml(label)}</span>${det ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${escHtml(det)}</div>` : ''}</td>
+              <td style="padding:9px 12px;white-space:nowrap;font-family:monospace;font-size:12px">${escHtml(e.ip || '127.0.0.1')}</td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+    ${total > list.length ? `<div style="padding:10px 12px;font-size:12px;color:var(--muted)">แสดง ${list.length} จาก ${total} รายการ</div>` : ''}`;
 }
 
 function exportLogsCSV() {
-  const rows = [['time','user','event'], ..._logs.map(e => [e.time||e.timestamp||'', e.user||'', e.event||e.event_text||''])];
-  downloadCSV(rows, 'event_logs.csv');
+  const p = _buildLogParams();
+  p.delete('limit');
+  window.location.href = `/api/superadmin/logs/export?${p.toString()}`;
 }
 
 /* ═══════════════════════════════════════════════════════════

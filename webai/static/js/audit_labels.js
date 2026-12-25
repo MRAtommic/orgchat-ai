@@ -1,6 +1,12 @@
 // แปลรหัสกิจกรรมในบันทึกเป็นภาษาไทย
 const AUDIT_ACTIONS = {
-  USER_LOGIN: 'เข้าสู่ระบบ', LOGIN_SUCCESS: 'เข้าสู่ระบบ', LOGIN_FAILED: 'เข้าสู่ระบบผิดพลาด', ACCOUNT_LOCKOUT: 'บัญชีถูกล็อกชั่วคราว', USER_LOGOUT: 'ออกจากระบบ',
+  USER_LOGIN: 'เข้าสู่ระบบ', USER_LOGIN_2FA: 'เข้าสู่ระบบ (2FA)', USER_LOGIN_GOOGLE: 'เข้าสู่ระบบด้วย Google',
+  USER_LOGIN_LINE: 'เข้าสู่ระบบด้วย LINE', USER_LOGIN_QR: 'เข้าสู่ระบบด้วย QR',
+  LOGIN_SUCCESS: 'เข้าสู่ระบบ', LOGIN_FAILED: 'เข้าสู่ระบบผิดพลาด', LOGIN_2FA_FAILED: 'ยืนยัน 2FA ไม่ผ่าน',
+  ACCOUNT_LOCKOUT: 'บัญชีถูกล็อกชั่วคราว', USER_LOGOUT: 'ออกจากระบบ',
+  '2FA_ENABLED': 'เปิดยืนยัน 2 ชั้น (2FA)', '2FA_DISABLED': 'ปิดยืนยัน 2 ชั้น (2FA)',
+  PASSWORD_RESET: 'รีเซ็ตรหัสผ่าน', ORG_SWITCH: 'สลับองค์กร',
+  SUPERADMIN_AUDIT_EXPORTED: 'ส่งออกบันทึกทั้งระบบ (Super Admin)',
   CHAT_QUERY: 'ถาม AI', AI_CHAT: 'ถาม AI', AI_RAG_QUERY: 'ถาม AI จากเอกสาร', FILE_UPLOAD: 'อัปโหลดไฟล์เข้าคลังความรู้', FILE_DELETE: 'ลบไฟล์',
   UPDATE_CLEARANCE: 'ปรับระดับสิทธิ์เอกสาร', CATEGORY_DEPT_ACCESS: 'กำหนดแผนกที่ใช้เอกสารได้', APPROVAL_DECIDED: 'พิจารณาคำขอเบิกเงิน',
   LINE_RICHMENU_SETUP: 'สร้างเมนู LINE', ORG_SECURITY_POLICY_UPDATED: 'แก้นโยบายความปลอดภัย', ORG_AUDIT_EXPORTED: 'ดาวน์โหลดบันทึกกิจกรรม',

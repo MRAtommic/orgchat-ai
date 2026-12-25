@@ -1520,6 +1520,14 @@
                   <div class="ui-card">
                     <header><h2>บันทึกกิจกรรม</h2><button type="button" class="ui-btn" onclick="exportOrgAudit()"><i data-lucide="download"></i>CSV</button></header>
                     <form class="ui-form four" id="auditForm" onsubmit="event.preventDefault(); loadOrgAudit()">
+                      <label>ประเภท
+                        <select name="category" class="ui-input" onchange="loadOrgAudit()">
+                          <option value="">ทั้งหมด</option>
+                          <option value="auth">ประวัติเข้า-ออกระบบ</option>
+                          <option value="security">ความปลอดภัย</option>
+                          <option value="admin">จัดการองค์กร/สิทธิ์</option>
+                        </select>
+                      </label>
                       <label>ผู้ใช้<input name="user" class="ui-input" autocomplete="off"></label>
                       <label>คำค้น<input name="action" class="ui-input" autocomplete="off"></label>
                       <label>ตั้งแต่<input name="from" type="date" class="ui-input" data-no-th-hint="1"></label>
@@ -2845,7 +2853,7 @@
   <script src="/static/js/appearance.js?v=f65fde46"></script>
   <script src="/static/js/chat.js?v=sc2026r"></script>
   <script src="/static/js/teamwork.js?v=0cdc178c"></script>
-  <script src="/static/js/audit_labels.js?v=c8814af7"></script>
+  <script src="/static/js/audit_labels.js?v=c8814af8"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=f98c0ee9"></script>
   <script src="/static/js/org.js?v=sc2026d"></script>

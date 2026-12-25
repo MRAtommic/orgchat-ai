@@ -256,6 +256,7 @@ def _audit_query(org_id):
     where, params = ["org_id = ?"], [org_id]
     user = (args.get("user") or "").strip()
     action = (args.get("action") or "").strip()
+    category = (args.get("category") or "").strip().lower()
     d_from, d_to = (args.get("from") or "").strip(), (args.get("to") or "").strip()
     if user:
         where.append("username LIKE ? COLLATE NOCASE")
@@ -263,6 +264,12 @@ def _audit_query(org_id):
     if action:
         where.append("(action LIKE ? OR details LIKE ?)")
         params += [f"%{action}%", f"%{action}%"]
+    if category == "auth":
+        where.append("(action LIKE '%LOGIN%' OR action IN ('USER_LOGOUT','ACCOUNT_LOCKOUT','2FA_ENABLED','2FA_DISABLED','PASSWORD_RESET','ORG_SWITCH') OR action LIKE 'Logged in%')")
+    elif category == "security":
+        where.append("(action LIKE 'SECURITY_%' OR action LIKE 'WAF_%' OR action IN ('LOGIN_FAILED','LOGIN_2FA_FAILED','ACCOUNT_LOCKOUT','ORG_SECURITY_POLICY_UPDATED'))")
+    elif category == "admin":
+        where.append("(action LIKE 'ORG_%' OR action LIKE 'Permissions%' OR action LIKE 'Role%' OR action LIKE 'Created%' OR action LIKE 'Deleted%')")
     if re.match(r"^\d{4}-\d{2}-\d{2}$", d_from):
         where.append("timestamp >= ?")
         params.append(d_from + " 00:00:00")

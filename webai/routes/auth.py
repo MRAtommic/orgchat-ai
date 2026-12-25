@@ -54,6 +54,39 @@ def _stamp_session_ua():
     except Exception:
         pass
 
+
+def _short_ua_label() -> str:
+    """Summarize User-Agent into a concise browser/OS label for login history."""
+    try:
+        ua = (request.headers.get("User-Agent") or "").strip()
+        if not ua:
+            return "Unknown device"
+        low = ua.lower()
+        browser = "LINE" if "line/" in low else ("Edge" if "edg/" in low else ("Chrome" if "chrome/" in low else ("Firefox" if "firefox/" in low else ("Safari" if "safari/" in low else "Browser"))))
+        os_name = "iOS" if any(x in low for x in ("iphone", "ipad")) else ("Android" if "android" in low else ("Windows" if "windows" in low else ("macOS" if "mac os" in low else ("Linux" if "linux" in low else "Device"))))
+        return f"{browser} / {os_name}"
+    except Exception:
+        return "Browser"
+
+
+def _log_auth_audit(username: str, action: str, details: str = "", org_id=None) -> None:
+    """Record authentication/login event to audit_logs with real client IP, device summary, and accurate org_id."""
+    try:
+        oid = org_id or session.get("org_id")
+        if not oid and username:
+            try:
+                oid = database.get_user_primary_org_id(username)
+            except Exception:
+                oid = None
+        if not oid:
+            oid = 1
+        ip = get_client_ip()
+        ua = _short_ua_label()
+        full_details = f"{details} ({ua})" if details else ua
+        database.log_audit_event(username or "Unknown", action, full_details, ip, int(oid))
+    except Exception as e:
+        logger.warning(f"Failed to record auth audit ({action}): {e}")
+
 auth_bp = Blueprint('auth', __name__)
 
 from redis_manager import RedisManager
@@ -259,6 +292,7 @@ def _resolve_and_login_google_email(email: str, display_name: str = "") -> tuple
     session["session_version"] = database.get_user_session_version(username)
     _stamp_session_ua()
     _org_ctx = _finalize_login_orgs(username)
+    _log_auth_audit(username, "USER_LOGIN_GOOGLE", f"Google OAuth ({email})", org_id=_org_ctx.get("org_id"))
     return {
         "ok": True,
         "user": username,
@@ -1176,6 +1210,7 @@ def enable_2fa():
     
     _2fa_setup_secret_pop(username)
     session.pop('_2fa_need', None)
+    _log_auth_audit(username, "2FA_ENABLED", f"type={fa_type}")
     
     return jsonify({
         "ok": True,
@@ -1241,6 +1276,7 @@ def disable_2fa():
     conn.execute("UPDATE user_settings SET totp_enabled = 0, totp_secret = NULL, totp_backup_codes = NULL, totp_type = NULL WHERE username = ?", (username,))
     conn.commit()
     conn.close()
+    _log_auth_audit(username, "2FA_DISABLED", "Disabled 2FA")
     
     return jsonify({"ok": True, "message": "ปิดใช้งาน 2FA เรียบร้อยแล้ว"})
 
@@ -1383,6 +1419,7 @@ def qr_poll(token):
         _u_settings = database.get_user_setting(user)
         session["role"] = _u_settings.get("role", "user")
         _set_session_org(user)
+        _log_auth_audit(user, "USER_LOGIN_QR", "QR Code Login")
         return jsonify({"ok": True, "status": "approved", "user": user, "role": session["role"], "org_role": session.get("org_role")})
 
     return jsonify({"ok": True, "status": "pending"})
@@ -1547,6 +1584,7 @@ def api_login_google():
         session["session_version"] = database.get_user_session_version(username)
         _stamp_session_ua()
         _org_ctx = _finalize_login_orgs(username)
+        _log_auth_audit(username, "USER_LOGIN_GOOGLE", f"Google Sign-In ({email})", org_id=_org_ctx.get("org_id"))
         return jsonify({
             "ok": True,
             "user": username,
@@ -1562,6 +1600,10 @@ def api_login_google():
 
 @auth_bp.route("/api/logout", methods=["POST"])
 def api_logout():
+    _u = session.get("user")
+    _oid = session.get("org_id")
+    if _u:
+        _log_auth_audit(_u, "USER_LOGOUT", "User logged out", org_id=_oid)
     session.clear()  # Clear entire session securely on logout
     return jsonify({"ok": True})
 
@@ -1796,6 +1838,7 @@ def api_reset_password():
     ok = database.consume_reset_token(token, password)
     if not ok:
         return jsonify({"ok": False, "error": "ลิ้งค์ไม่ถูกต้องหรือหมดอายุแล้วค่ะ"})
+    _log_auth_audit(session.get("user") or "User", "PASSWORD_RESET", "Reset password via token")
     return jsonify({"ok": True})
 
 
@@ -2160,6 +2203,7 @@ def switch_org(target_org_id):
     session["org_role"] = match["role"]
     session.pop("pending_org_select", None)
     _stamp_session_ua()
+    _log_auth_audit(user, "ORG_SWITCH", f"Switched to {match['name']} (org_id={target_org_id})", org_id=target_org_id)
     return jsonify({
         "ok": True,
         "org_id": target_org_id,
@@ -3817,7 +3861,7 @@ def line_login_callback():
             session["session_version"] = database.get_user_session_version(matched_user)
             _stamp_session_ua()
             _set_session_org(matched_user)
-            database.log_event("Logged in via LINE Login SSO", user=matched_user, org_id=get_current_org_id())
+            _log_auth_audit(matched_user, "USER_LOGIN_LINE", "LINE Login SSO", org_id=get_current_org_id())
             
             # Cross-domain return: if user started on localhost, redirect back to localhost with secure exchange token
             if origin_host and ("localhost" in origin_host or "127.0.0.1" in origin_host) and not request.host.startswith("localhost") and not request.host.startswith("127.0.0.1"):
@@ -3876,6 +3920,7 @@ def line_exchange_token():
     session["session_version"] = database.get_user_session_version(username)
     _stamp_session_ua()
     _set_session_org(username)
+    _log_auth_audit(username, "USER_LOGIN_LINE", "LINE SSO Token Exchange", org_id=get_current_org_id())
     return redirect("/?login_success=line")
 
 

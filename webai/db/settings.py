@@ -59,9 +59,21 @@ def remove_push_subscription(username, subscription_json):
     conn.commit()
     conn.close()
 
-def log_event(event_text="", user="System", org_id=1, details="", ip_address="127.0.0.1", action=None, **kwargs):
+def log_event(event_text="", user="System", org_id=1, details="", ip_address=None, action=None, **kwargs):
     """Log an event to the events table and trigger tamper-evident audit logging."""
     actual_event = action if action is not None else event_text
+    # ดึง IP จริงจาก Flask request context (รองรับ CF-Connecting-IP / X-Forwarded-For) หากไม่ได้ส่งมาหรือเป็น loopback default
+    resolved_ip = ip_address
+    if not resolved_ip or resolved_ip == "127.0.0.1":
+        try:
+            from flask import has_request_context
+            if has_request_context():
+                from routes.shared import get_client_ip
+                resolved_ip = get_client_ip()
+        except Exception:
+            pass
+    if not resolved_ip:
+        resolved_ip = "127.0.0.1"
     try:
         conn = _get_conn()
         cursor = conn.cursor()
@@ -72,7 +84,7 @@ def log_event(event_text="", user="System", org_id=1, details="", ip_address="12
         logger.warning(f"Failed to log event into events table: {e}")
     try:
         from db.security import log_audit_event
-        log_audit_event(username=user or "System", action=str(actual_event)[:50], details=str(details or actual_event), ip_address=ip_address, org_id=org_id)
+        log_audit_event(username=user or "System", action=str(actual_event)[:50], details=str(details or actual_event), ip_address=resolved_ip, org_id=org_id)
     except Exception as e:
         logger.debug(f"Audit log trigger in log_event: {e}")
 

@@ -4,7 +4,7 @@ Admin Blueprint — Admin Dashboard, User Management, Settings, Whitelist,
 Superadmin Panel, Leave/Lunch, Schedules, Billing, LINE Group Management,
 Expense Form, Reconciliation
 """
-from flask import Blueprint, request, jsonify, render_template, render_template_string, send_from_directory, send_file, abort, redirect, session
+from flask import Blueprint, Response, request, jsonify, render_template, render_template_string, send_from_directory, send_file, abort, redirect, session
 import os
 from pathlib import Path
 import sys
@@ -4121,12 +4121,110 @@ def superadmin_system():
     })
 
 
+def _superadmin_audit_where():
+    args = request.args
+    where, params = ["1=1"], []
+    org_id_raw = (args.get("org_id") or "").strip()
+    user = (args.get("user") or "").strip()
+    q = (args.get("q") or "").strip()
+    category = (args.get("category") or "").strip().lower()
+    d_from, d_to = (args.get("from") or "").strip(), (args.get("to") or "").strip()
+    if org_id_raw.isdigit():
+        where.append("a.org_id = ?")
+        params.append(int(org_id_raw))
+    if user:
+        where.append("a.username LIKE ? COLLATE NOCASE")
+        params.append(f"%{user}%")
+    if q:
+        where.append("(a.action LIKE ? OR a.details LIKE ? OR a.username LIKE ? OR a.ip_address LIKE ?)")
+        params += [f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"]
+    if category == "auth":
+        where.append("(a.action LIKE '%LOGIN%' OR a.action IN ('USER_LOGOUT','ACCOUNT_LOCKOUT','2FA_ENABLED','2FA_DISABLED','PASSWORD_RESET','ORG_SWITCH') OR a.action LIKE 'Logged in%')")
+    elif category == "security":
+        where.append("(a.action LIKE 'SECURITY_%' OR a.action LIKE 'WAF_%' OR a.action IN ('LOGIN_FAILED','LOGIN_2FA_FAILED','ACCOUNT_LOCKOUT','ORG_SECURITY_POLICY_UPDATED'))")
+    elif category == "superadmin":
+        where.append("(a.action LIKE '%SuperAdmin%' OR a.details LIKE '%[SuperAdmin]%' OR a.action LIKE 'SUPERADMIN_%')")
+    elif category == "broadcast":
+        where.append("(a.action LIKE '%BROADCAST%' OR a.details LIKE '%[BROADCAST]%')")
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", d_from):
+        where.append("a.timestamp >= ?")
+        params.append(d_from + " 00:00:00")
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", d_to):
+        where.append("a.timestamp <= ?")
+        params.append(d_to + " 23:59:59")
+    return " AND ".join(where), params
+
+
 @admin_bp.route("/api/superadmin/logs")
 @superadmin_required
 def superadmin_logs():
     limit = qint("limit", 100, 1, 500)
-    events = database.get_events(limit=limit)
-    return jsonify({"ok": True, "events": events})
+    offset = qint("offset", 0, 0, 100000)
+    where, params = _superadmin_audit_where()
+    conn = database._get_conn()
+    try:
+        total = conn.execute(f"SELECT COUNT(*) FROM audit_logs a WHERE {where}", params).fetchone()[0]
+        rows = conn.execute(
+            f"""
+            SELECT a.id, a.timestamp, a.org_id, COALESCE(o.name, 'ระบบกลาง') AS org_name,
+                   a.username, a.action, a.details, a.ip_address
+            FROM audit_logs a
+            LEFT JOIN organizations o ON o.id = a.org_id
+            WHERE {where}
+            ORDER BY a.id DESC
+            LIMIT ? OFFSET ?
+            """,
+            params + [limit, offset],
+        ).fetchall()
+    finally:
+        conn.close()
+    logs = [
+        {
+            "id": r[0],
+            "time": r[1],
+            "org_id": r[2],
+            "org_name": r[3],
+            "user": r[4],
+            "username": r[4],
+            "action": r[5],
+            "details": r[6] or "",
+            "event": f"{r[5]} — {r[6]}" if (r[6] and r[6] != r[5]) else r[5],
+            "ip": r[7] or "127.0.0.1",
+        }
+        for r in rows
+    ]
+    return jsonify({"ok": True, "total": total, "logs": logs, "events": logs})
+
+
+@admin_bp.route("/api/superadmin/logs/export")
+@superadmin_required
+def superadmin_logs_export():
+    import csv as _csv
+    where, params = _superadmin_audit_where()
+    conn = database._get_conn()
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT a.timestamp, COALESCE(o.name, 'ระบบกลาง'), a.username, a.action, a.details, a.ip_address
+            FROM audit_logs a
+            LEFT JOIN organizations o ON o.id = a.org_id
+            WHERE {where}
+            ORDER BY a.id DESC
+            LIMIT 10000
+            """,
+            params,
+        ).fetchall()
+    finally:
+        conn.close()
+    buf = io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(["เวลา", "องค์กร", "ผู้ใช้", "กิจกรรม", "รายละเอียด", "IP"])
+    for r in rows:
+        w.writerow([("'" + str(c) if isinstance(c, str) and c[:1] in "=+-@" else (c or "")) for c in r])
+    database.log_audit_event(session.get("user") or "SuperAdmin", "SUPERADMIN_AUDIT_EXPORTED", f"rows={len(rows)}", get_client_ip(), get_current_org_id() or 1)
+    fn = f"platform_audit_logs_{datetime.now():%Y%m%d_%H%M}.csv"
+    return Response(("\ufeff" + buf.getvalue()).encode("utf-8"), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={fn}"})
 
 
 @admin_bp.route("/api/superadmin/org/create", methods=["POST"])
