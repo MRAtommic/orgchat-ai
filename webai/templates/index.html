@@ -520,7 +520,7 @@
           <summary title="เงินและลูกค้า"><i data-lucide="wallet"></i><span>เงินและลูกค้า</span></summary>
           {{ nav_pro('dashboard', 'chart-pie', 'รายจ่ายองค์กร') }}
           {{ nav('quotation', 'file-text', 'ใบเสนอราคา') }}
-          {{ nav('wht', 'stamp', 'หัก ณ ที่จ่าย (ภ.ง.ด.)') }}
+          {{ nav('wht', 'stamp', 'ออกหนังสือ 50 ทวิ') }}
           {{ nav('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ') }}
           {{ nav('crm', 'contact', 'ลูกค้า (CRM)') }}
           {{ nav('reconciliation', 'scale', 'กระทบยอด', 'hidden') }}
@@ -537,7 +537,7 @@
           <summary title="ผู้ดูแล"><i data-lucide="shield"></i><span>ผู้ดูแล</span></summary>
           {{ nav('org', 'users-round', 'จัดการองค์กร', '' if (is_org_admin or is_admin) else 'hidden') }}
           {{ nav('salary-cert', 'badge-check', 'หนังสือรับรองเงินเดือน', '' if (is_org_admin or is_admin or is_superadmin) else 'hidden') }}
-          {{ nav('admin', 'gauge', 'แผงควบคุม', '' if is_admin else 'hidden') }}
+          {{ nav('admin', 'gauge', 'แผงควบคุม', '' if is_superadmin else 'hidden') }}
           {{ nav('line-groups', 'message-circle', 'LINE', '' if (is_admin or is_org_admin) else 'hidden') }}
           {% if is_superadmin %}{{ nav('super-admin', 'crown', 'Super Admin') }}{% endif %}
         </details>
@@ -1136,7 +1136,10 @@
         <!-- Leave Management View -->
         <section id="view-leave" class="view ui g-work hidden">
           <div class="ui-wrap fit">
-            <header class="ui-head"><h1>ลางาน</h1></header>
+            <header class="ui-head">
+              <h1>ลางาน</h1>
+              {% if is_org_admin or is_admin or is_superadmin %}<button type="button" class="ui-btn" onclick="showView('org'); loadOrgMembers(); switchOrgTab('leave')"><i data-lucide="clipboard-check"></i>อนุมัติคำขอลา (แอดมิน)</button>{% endif %}
+            </header>
             <div class="ui-tabs">
               <button type="button" class="active" data-pane="leaveMine">ขอลา</button>
               <button type="button" data-pane="leaveCalendarCard" id="leaveCalendarTitle">ปฏิทินวันลา</button>
@@ -1199,6 +1202,7 @@
           <div class="ui-wrap fit">
             <header class="ui-head">
               <h1>ลงเวลาเข้างาน</h1>
+              {% if is_org_admin or is_admin or is_superadmin %}<button type="button" class="ui-btn" onclick="showView('org'); loadOrgMembers(); switchOrgTab('attendance')"><i data-lucide="users"></i>สรุปเวลาทีม (แอดมิน)</button>{% endif %}
               <button type="button" class="ui-icon" onclick="initAttendanceSystem()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
             </header>
 
@@ -2201,14 +2205,14 @@
           <h1>รายจ่ายองค์กร</h1>
           <button type="button" class="ui-icon" onclick="loadDashboardData()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
           <button type="button" class="ui-btn exp-ready" onclick="downloadFullExcel()">ดาวน์โหลด Excel</button>
-          <button type="button" class="ui-btn main exp-ready" onclick="showView('chat')" title="ส่งรูปบิลหรือสลิปให้ AI อ่านแล้วบันทึก">เพิ่มรายจ่าย</button>
+          <button type="button" class="ui-btn main exp-ready" onclick="showView('chat')" title="ส่งรูปบิลหรือสลิปให้ AI อ่านแล้วบันทึก"><i data-lucide="sparkles"></i>ส่งสลิปให้ AI ลงรายจ่าย</button>
         </header>
         <div class="ui-tabs exp-ready" id="expTabs">
           <button type="button" data-tab="all" class="active" onclick="switchTab('all')">รายการ</button>
           <button type="button" data-tab="cat" onclick="switchTab('cat')">แยกตามหมวด</button>
           <button type="button" data-tab="vat" onclick="switchTab('vat')">รายการที่มีภาษี</button>
           <button type="button" data-tab="unclear" onclick="switchTab('unclear')">ต้องตรวจสอบ <span id="expUnclearCount"></span></button>
-          <button type="button" data-tab="pnd" onclick="switchTab('pnd')">ภ.ง.ด. รายเดือน</button>
+          <button type="button" data-tab="pnd" onclick="switchTab('pnd')">สรุปยื่น ภ.ง.ด.3/53</button>
           <button type="button" data-tab="trend" onclick="switchTab('trend')">แนวโน้ม</button>
         </div>
 
@@ -2746,7 +2750,7 @@
       {% for group, title, items in [
         ('main', 'ทั่วไป', [('attendance', 'clock', 'ลงเวลา'), ('feed', 'newspaper', 'ฟีดทีม'), ('notifications', 'bell', 'แจ้งเตือน')]),
         ('work', 'งานและทีม', [('leave', 'umbrella', 'ลางาน'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด')]),
-        ('money', 'เงินและลูกค้า', [('dashboard', 'chart-pie', 'รายจ่าย'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('wht', 'stamp', 'หัก ณ ที่จ่าย'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ'), ('crm', 'contact', 'ลูกค้า')]),
+        ('money', 'เงินและลูกค้า', [('dashboard', 'chart-pie', 'รายจ่าย'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('wht', 'stamp', 'ออกหนังสือ 50 ทวิ'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ'), ('crm', 'contact', 'ลูกค้า')]),
         ('know', 'ความรู้และ AI', [('kb', 'database', 'คลังความรู้'), ('search', 'search', 'ค้นหาทุกที่'), ('summary', 'file-text', 'สรุปเอกสาร'), ('wiki', 'book-open', 'วิกิองค์กร'), ('drive', 'cloud', 'Google Drive'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')])] %}
       <p>{{ title }}</p>
       <div class="mm-grid g-{{ group }}">{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>

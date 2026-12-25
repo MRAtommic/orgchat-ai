@@ -22,7 +22,9 @@ if %errorlevel%==0 (
 )
 
 echo [%date% %time%] starting app_server.py >> logs\supervisor.log
-if exist ".venv\Scripts\python.exe" (
+if exist "..\.venv\Scripts\python.exe" (
+  "..\.venv\Scripts\python.exe" app_server.py
+) else if exist ".venv\Scripts\python.exe" (
   ".venv\Scripts\python.exe" app_server.py
 ) else (
   python app_server.py
