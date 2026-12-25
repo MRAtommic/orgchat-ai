@@ -280,9 +280,9 @@ async function loadOrgSecurity() {
   });
   if (!$('orgSecMembers')) return;
   const yes = v => v ? '<span class="om-yes" title="ได้"><i data-lucide="check"></i><span class="sr-only">ได้</span></span>' : '<span class="om-no" title="ไม่ได้">–<span class="sr-only">ไม่ได้</span></span>';
-  const perms = ['can_view_financial', 'can_manage_leave', 'can_view_kb', 'can_edit_kb', 'can_delete_kb', 'can_broadcast_line'];
+  const perms = ['can_view_financial', 'can_manage_sales', 'can_manage_leave', 'can_view_kb', 'can_edit_kb', 'can_delete_kb', 'can_broadcast_line'];
   fillBox($('orgSecMembers'), '/api/org/security/members', ({ members = [] }) => `<table class="ui-table">
-    <tr><th>ชื่อ</th><th>ยืนยันสองชั้น</th><th>LINE</th><th>ดูรายจ่าย</th><th>อนุมัติลา</th><th>ดูคลัง</th><th>แก้คลัง</th><th>ลบในคลัง</th><th>ประกาศ LINE</th></tr>
+    <tr><th>ชื่อ</th><th>ยืนยันสองชั้น</th><th>LINE</th><th>ดูรายจ่าย</th><th>ขาย/CRM</th><th>อนุมัติลา</th><th>ดูคลัง</th><th>แก้คลัง</th><th>ลบในคลัง</th><th>ประกาศ LINE</th></tr>
     ${members.map(m => `<tr><td class="om-who-td">${personAvatar(m)}<span>${escHtml(m.display_name)}<small>${memberRole(m)}${m.is_active ? '' : ' · ระงับอยู่'}</small></span></td><td class="nw">${m.totp_enabled ? `<span class="ui-tag ok">${m.totp_type === 'email' ? 'อีเมล' : 'แอป'}</span>` : '<span class="ui-tag warn">ยังไม่เปิด</span>'}</td><td class="nw">${m.line_linked ? '<span class="ui-tag ok">เชื่อมแล้ว</span>' : '<span class="om-no">–</span>'}</td>${perms.map(k => `<td class="nw">${yes(m[k] || m.is_owner || m.role === 'admin')}</td>`).join('')}</tr>`).join('')}</table>`);
 }
 async function saveOrgSecurityPolicy(e) {

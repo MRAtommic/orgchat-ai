@@ -222,37 +222,42 @@ def members_security(org_id: int) -> list:
         rows = conn.execute("""
             SELECT om.username, om.role, om.joined_at,
                    COALESCE(up.display_name, om.username) AS display_name,
-                   COALESCE(up.department, '') AS department,
+                   COALESCE(up.avatar_url, '') AS avatar_url,
+                   COALESCE(oms.department, up.department, '') AS department,
                    COALESCE(s.email, '') AS email,
-                   COALESCE(s.is_active, 1) AS is_active,
+                   COALESCE(oms.is_active, s.is_active, 1) AS is_active,
                    COALESCE(s.totp_enabled, 0) AS totp_enabled,
                    COALESCE(s.totp_type, 'authenticator') AS totp_type,
-                   COALESCE(s.can_view_financial,0) AS can_view_financial,
-                   COALESCE(s.can_manage_leave,0) AS can_manage_leave,
-                   COALESCE(s.can_view_kb,0) AS can_view_kb,
-                   COALESCE(s.can_edit_kb,0) AS can_edit_kb,
-                   COALESCE(s.can_delete_kb,0) AS can_delete_kb,
-                   COALESCE(s.can_broadcast_line,0) AS can_broadcast_line,
-                   COALESCE(s.can_manage_peak,0) AS can_manage_peak,
+                   COALESCE(oms.can_view_financial, s.can_view_financial, 0) AS can_view_financial,
+                   COALESCE(oms.can_manage_sales, 0) AS can_manage_sales,
+                   COALESCE(oms.can_manage_leave, s.can_manage_leave, 0) AS can_manage_leave,
+                   COALESCE(oms.can_view_kb, s.can_view_kb, 0) AS can_view_kb,
+                   COALESCE(oms.can_edit_kb, s.can_edit_kb, 0) AS can_edit_kb,
+                   COALESCE(oms.can_delete_kb, s.can_delete_kb, 0) AS can_delete_kb,
+                   COALESCE(oms.can_broadcast_line, s.can_broadcast_line, 0) AS can_broadcast_line,
+                   COALESCE(oms.can_manage_peak, s.can_manage_peak, 0) AS can_manage_peak,
                    CASE WHEN COALESCE(up.line_user_id,'') <> '' THEN 1 ELSE 0 END AS line_linked
             FROM organization_members om
-            LEFT JOIN user_profiles up ON om.username = up.username
-            LEFT JOIN user_settings s ON om.username = s.username
+            LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
+            LEFT JOIN user_settings s ON om.username = s.username COLLATE NOCASE
+            LEFT JOIN org_member_settings oms ON oms.organization_id = om.organization_id AND oms.username = om.username COLLATE NOCASE
             WHERE om.organization_id = ?
             ORDER BY CASE om.role WHEN 'admin' THEN 0 ELSE 1 END, om.joined_at
         """, (org_id,)).fetchall()
         owner = conn.execute("SELECT owner_username FROM organizations WHERE id = ?", (org_id,)).fetchone()
     except sqlite3.OperationalError:
-        # older DBs without line_user_id on user_settings
+        # older DBs without line_user_id or org_member_settings.can_manage_sales
         rows = conn.execute("""
             SELECT om.username, om.role, om.joined_at,
                    COALESCE(up.display_name, om.username) AS display_name,
+                   COALESCE(up.avatar_url, '') AS avatar_url,
                    COALESCE(up.department, '') AS department,
                    COALESCE(s.email, '') AS email,
                    COALESCE(s.is_active, 1) AS is_active,
                    COALESCE(s.totp_enabled, 0) AS totp_enabled,
                    COALESCE(s.totp_type, 'authenticator') AS totp_type,
                    COALESCE(s.can_view_financial,0) AS can_view_financial,
+                   0 AS can_manage_sales,
                    COALESCE(s.can_manage_leave,0) AS can_manage_leave,
                    COALESCE(s.can_view_kb,0) AS can_view_kb,
                    COALESCE(s.can_edit_kb,0) AS can_edit_kb,
@@ -261,8 +266,8 @@ def members_security(org_id: int) -> list:
                    COALESCE(s.can_manage_peak,0) AS can_manage_peak,
                    0 AS line_linked
             FROM organization_members om
-            LEFT JOIN user_profiles up ON om.username = up.username
-            LEFT JOIN user_settings s ON om.username = s.username
+            LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
+            LEFT JOIN user_settings s ON om.username = s.username COLLATE NOCASE
             WHERE om.organization_id = ?
         """, (org_id,)).fetchall()
         owner = conn.execute("SELECT owner_username FROM organizations WHERE id = ?", (org_id,)).fetchone()
@@ -273,7 +278,7 @@ def members_security(org_id: int) -> list:
     for r in rows:
         d = {k: r[k] for k in r.keys()}
         d["is_owner"] = d["username"].lower() == owner_name
-        for k in ("is_active", "totp_enabled", "can_view_financial", "can_manage_leave", "can_view_kb", "can_edit_kb",
+        for k in ("is_active", "totp_enabled", "can_view_financial", "can_manage_sales", "can_manage_leave", "can_view_kb", "can_edit_kb",
                   "can_delete_kb", "can_broadcast_line", "can_manage_peak", "line_linked"):
             d[k] = bool(d[k])
         out.append(d)

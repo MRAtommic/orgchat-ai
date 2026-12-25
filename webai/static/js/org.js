@@ -34,7 +34,7 @@ const optionList = (first, values, selected) => `<option value="">${first}</opti
 const distinct = (rows, key) => [...new Set(rows.map(r => (r[key] || '').trim()).filter(Boolean))].sort();
 const keepSelect = (id, first, values) => { $(id).innerHTML = optionList(first, values, $(id).value); };
 const shortTime = ts => serverDate(ts).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const personAvatar = (m, css = '') => `<span class="ui-avatar ${css}">${m.avatar_url ? `<img src="${_safeUrl(m.avatar_url)}" alt="">` : escHtml(nameInitial(m.display_name || m.full_name || m.username))}</span>`;
+const personAvatar = (m, css = '') => `<span class="ui-avatar ${css}">${m.avatar_url ? `<img src="${_safeUrl(m.avatar_url)}" alt="" referrerpolicy="no-referrer">` : escHtml(nameInitial(m.display_name || m.full_name || m.username))}</span>`;
 
 function downloadCsv(name, rows) {
   // เติม ' หน้าสูตร กัน Excel รันข้อความที่คนอื่นพิมพ์มา
