@@ -453,6 +453,52 @@ def create_organization(name: str, owner_username: str) -> tuple:
 create_org = create_organization
 
 
+ORG_FEATURE_PERMISSIONS = (
+    "can_view_kb",
+    "can_edit_kb",
+    "can_delete_kb",
+    "can_view_financial",
+    "can_manage_sales",
+    "can_manage_leave",
+    "can_issue_salary_cert",
+    "can_broadcast_line",
+    "can_manage_peak",
+)
+
+
+def normalize_kb_permissions(perms: dict) -> dict:
+    """Enforce KB permission hierarchy: view >= edit >= delete.
+    - delete=True  => edit=True, view=True
+    - edit=True    => view=True
+    - view=False   => edit=False, delete=False
+    - edit=False   => delete=False
+    Only mutates keys when at least one KB key is present in perms.
+    """
+    if not isinstance(perms, dict):
+        return perms
+    kb_keys = ("can_view_kb", "can_edit_kb", "can_delete_kb")
+    if not any(k in perms for k in kb_keys):
+        return perms
+    out = dict(perms)
+    v = bool(out.get("can_view_kb", False))
+    e = bool(out.get("can_edit_kb", False))
+    d = bool(out.get("can_delete_kb", False))
+    if d:
+        e = True
+        v = True
+    elif e:
+        v = True
+    if not v:
+        e = False
+        d = False
+    elif not e:
+        d = False
+    out["can_view_kb"] = v
+    out["can_edit_kb"] = e
+    out["can_delete_kb"] = d
+    return out
+
+
 def add_org_member(org_id: int, username: str, role: str = 'member', invited_by: str = None, department: str = None):
     conn = _get_conn()
     cursor = conn.cursor()
@@ -469,10 +515,11 @@ def add_org_member(org_id: int, username: str, role: str = 'member', invited_by:
         INSERT OR IGNORE INTO org_member_settings (
             organization_id, username, department, is_active,
             can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-            can_manage_leave, can_use_ai, can_claim_expense,
+            can_manage_sales, can_manage_leave, can_issue_salary_cert,
+            can_use_ai, can_claim_expense,
             can_broadcast_line, can_manage_peak
-        ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-    """, (org_id, username, department or 'General', is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+        ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+    """, (org_id, username, department or 'General', is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
     conn.commit()
     conn.close()
 
@@ -509,10 +556,11 @@ def add_org_member_with_quota(org_id: int, username: str, role: str,
             INSERT OR IGNORE INTO org_member_settings (
                 organization_id, username, department, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_leave, can_use_ai, can_claim_expense,
+                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak
-            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
         # Auto-add to the org's default chat room (matches signup_create_user_and_join_org behavior)
         default_room = cur.execute(
             "SELECT id FROM chat_rooms WHERE organization_id = ? ORDER BY id ASC LIMIT 1",
@@ -582,22 +630,31 @@ def get_org_members(org_id: int) -> list:
 
     conn.close()
 
-    return [{"username": r[0], "role": r[1], "joined_at": r[2],
-             "display_name": r[3], "avatar_url": r[4],
-             "department": r[5] or "", "position": r[6] or "", "invited_by": r[7],
-             "is_active": bool(r[8]), "can_view_financial": bool(r[9]),
-             "email": r[10] or "",
-             "can_view_kb": bool(r[11]), "can_edit_kb": bool(r[12]), "can_delete_kb": bool(r[13]),
-             "notes": r[14] or "",
-             "google_connected": bool(r[15]),
-             "google_email": r[16] or "",
-             "manager_username": r[17] or "",
-             "can_manage_leave": bool(r[18]),
-             "can_broadcast_line": bool(r[19]),
-             "can_manage_peak": bool(r[20]),
-             "can_issue_salary_cert": bool(r[21]),
-             "can_manage_sales": bool(r[22]),
-             "is_owner": (r[0].lower() == (owner_username or "").lower())} for r in rows]
+    result = []
+    for r in rows:
+        is_own = (r[0].lower() == (owner_username or "").lower())
+        result.append({
+            "username": r[0], "role": r[1], "joined_at": r[2],
+            "display_name": r[3], "avatar_url": r[4],
+            "department": r[5] or "", "position": r[6] or "", "invited_by": r[7],
+            "is_active": bool(r[8]),
+            "can_view_financial": True if is_own else bool(r[9]),
+            "email": r[10] or "",
+            "can_view_kb": True if is_own else bool(r[11]),
+            "can_edit_kb": True if is_own else bool(r[12]),
+            "can_delete_kb": True if is_own else bool(r[13]),
+            "notes": r[14] or "",
+            "google_connected": bool(r[15]),
+            "google_email": r[16] or "",
+            "manager_username": r[17] or "",
+            "can_manage_leave": True if is_own else bool(r[18]),
+            "can_broadcast_line": True if is_own else bool(r[19]),
+            "can_manage_peak": True if is_own else bool(r[20]),
+            "can_issue_salary_cert": True if is_own else bool(r[21]),
+            "can_manage_sales": True if is_own else bool(r[22]),
+            "is_owner": is_own,
+        })
+    return result
 
 
 
@@ -899,17 +956,49 @@ def remove_org_member(org_id: int, username: str) -> bool:
 
 
 
-def update_org_member_role(org_id: int, username: str, new_role: str) -> bool:
-    """Change a member's role within an organization. Returns True if a row was updated."""
+def update_org_member_role(org_id: int, username: str, new_role: str, apply_admin_defaults: bool = True) -> bool:
+    """Change a member's role within an organization. Returns True if a row was updated.
+    When promoting member -> admin and apply_admin_defaults=True, grants baseline admin
+    permissions across all 9 feature flags in org_member_settings (which Owner can later customize).
+    """
     if new_role not in ('admin', 'member'):
         return False
     conn = _get_conn()
     cursor = conn.cursor()
+    old_row = cursor.execute(
+        "SELECT role FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+        (org_id, username)
+    ).fetchone()
+    if not old_row:
+        conn.close()
+        return False
+    old_role = old_row[0]
     cursor.execute(
         "UPDATE organization_members SET role = ? WHERE organization_id = ? AND username = ? COLLATE NOCASE",
         (new_role, org_id, username)
     )
     affected = cursor.rowcount
+    if affected > 0 and new_role == 'admin' and old_role != 'admin' and apply_admin_defaults:
+        cursor.execute("""
+            INSERT INTO org_member_settings (
+                organization_id, username, department, is_active,
+                can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
+                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_use_ai, can_claim_expense,
+                can_broadcast_line, can_manage_peak
+            ) VALUES (?, ?, 'General', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+            ON CONFLICT(organization_id, username) DO UPDATE SET
+                can_view_kb = 1,
+                can_edit_kb = 1,
+                can_delete_kb = 1,
+                can_view_financial = 1,
+                can_manage_sales = 1,
+                can_manage_leave = 1,
+                can_issue_salary_cert = 1,
+                can_broadcast_line = 1,
+                can_manage_peak = 1,
+                updated_at = CURRENT_TIMESTAMP
+        """, (org_id, username))
     conn.commit()
     conn.close()
     return affected > 0

@@ -148,8 +148,8 @@ def serve_receipts_backup(filename):
     if m_org:
         file_org_id = int(m_org.group(1))
         if database.is_org_member(file_org_id, user):
-            u_set = database.get_user_setting(user, org_id=file_org_id) or {}
-            if is_effective_org_admin(file_org_id, user) or u_set.get("can_view_financial"):
+            from routes.shared import can_access_financial
+            if can_access_financial(file_org_id, user):
                 return send_from_directory('uploads/receipts_backup', filename)
         abort(403)
 
@@ -163,9 +163,10 @@ def serve_receipts_backup(filename):
         ).fetchone()
         if row and row[0] is not None:
             file_org_id = int(row[0])
+            from routes.shared import can_access_financial
             if (row[1] and row[1].lower() == user.lower()) or (
                 database.is_org_member(file_org_id, user)
-                and (is_effective_org_admin(file_org_id, user) or (database.get_user_setting(user, org_id=file_org_id) or {}).get("can_view_financial"))
+                and can_access_financial(file_org_id, user)
             ):
                 return send_from_directory('uploads/receipts_backup', filename)
     except Exception as e:
@@ -397,12 +398,11 @@ def status():
     stats = rag_engine.kb_stats()
     quota_info = rag_engine.get_quota_status()
     
-    user_settings = database.get_user_setting(session.get("user"))
-    
     user = session.get("user")
     is_superadmin = is_superadmin_user(user) if user else False
     
     org_id = get_current_org_id()
+    user_settings = database.get_user_setting(user, org_id=org_id) or {}
     org_role = session.get("org_role")
     if user and org_id:
         try:
@@ -418,21 +418,24 @@ def status():
         except Exception:
             pass
 
+    is_org_owner = bool(org_id and user and database.is_org_owner(org_id, user))
+    _full_perm = bool(is_superadmin or is_org_owner)
     response = jsonify({
         "api_key_set": has_key,
         "quota_info": quota_info,
         "provider": provider,
         "is_admin": user_settings.get("role") == "admin",
         "is_superadmin": is_superadmin,
-        "can_view_kb": bool(user_settings.get("can_view_kb")),
-        "can_edit_kb": bool(user_settings.get("can_edit_kb")),
-        "can_delete_kb": bool(user_settings.get("can_delete_kb")),
-        "can_view_financial": bool(user_settings.get("can_view_financial")),
-        "can_manage_leave": bool(user_settings.get("can_manage_leave")),
-        "can_broadcast_line": bool(user_settings.get("can_broadcast_line")),
-        "can_manage_peak": bool(user_settings.get("can_manage_peak")),
-        "can_issue_salary_cert": bool(user_settings.get("can_issue_salary_cert")),
-        "can_manage_sales": bool(user_settings.get("can_manage_sales")),
+        "is_org_owner": is_org_owner,
+        "can_view_kb": _full_perm or bool(user_settings.get("can_view_kb")),
+        "can_edit_kb": _full_perm or bool(user_settings.get("can_edit_kb")),
+        "can_delete_kb": _full_perm or bool(user_settings.get("can_delete_kb")),
+        "can_view_financial": _full_perm or bool(user_settings.get("can_view_financial")),
+        "can_manage_leave": _full_perm or bool(user_settings.get("can_manage_leave")),
+        "can_broadcast_line": _full_perm or bool(user_settings.get("can_broadcast_line")),
+        "can_manage_peak": _full_perm or bool(user_settings.get("can_manage_peak")),
+        "can_issue_salary_cert": _full_perm or bool(user_settings.get("can_issue_salary_cert")),
+        "can_manage_sales": _full_perm or bool(user_settings.get("can_manage_sales")),
         "can_use_ai": bool(user_settings.get("can_use_ai", True)),
         "can_claim_expense": bool(user_settings.get("can_claim_expense", True)),
         "user": session.get("user"),

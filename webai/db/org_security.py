@@ -231,6 +231,7 @@ def members_security(org_id: int) -> list:
                    COALESCE(oms.can_view_financial, s.can_view_financial, 0) AS can_view_financial,
                    COALESCE(oms.can_manage_sales, 0) AS can_manage_sales,
                    COALESCE(oms.can_manage_leave, s.can_manage_leave, 0) AS can_manage_leave,
+                   COALESCE(oms.can_issue_salary_cert, 0) AS can_issue_salary_cert,
                    COALESCE(oms.can_view_kb, s.can_view_kb, 0) AS can_view_kb,
                    COALESCE(oms.can_edit_kb, s.can_edit_kb, 0) AS can_edit_kb,
                    COALESCE(oms.can_delete_kb, s.can_delete_kb, 0) AS can_delete_kb,
@@ -259,6 +260,7 @@ def members_security(org_id: int) -> list:
                    COALESCE(s.can_view_financial,0) AS can_view_financial,
                    0 AS can_manage_sales,
                    COALESCE(s.can_manage_leave,0) AS can_manage_leave,
+                   0 AS can_issue_salary_cert,
                    COALESCE(s.can_view_kb,0) AS can_view_kb,
                    COALESCE(s.can_edit_kb,0) AS can_edit_kb,
                    COALESCE(s.can_delete_kb,0) AS can_delete_kb,
@@ -274,13 +276,18 @@ def members_security(org_id: int) -> list:
     finally:
         conn.close()
     owner_name = ((owner[0] if owner else "") or "").lower()
+    perm_keys = (
+        "can_view_financial", "can_manage_sales", "can_manage_leave", "can_issue_salary_cert",
+        "can_view_kb", "can_edit_kb", "can_delete_kb", "can_broadcast_line", "can_manage_peak",
+    )
     out = []
     for r in rows:
         d = {k: r[k] for k in r.keys()}
         d["is_owner"] = d["username"].lower() == owner_name
-        for k in ("is_active", "totp_enabled", "can_view_financial", "can_manage_sales", "can_manage_leave", "can_view_kb", "can_edit_kb",
-                  "can_delete_kb", "can_broadcast_line", "can_manage_peak", "line_linked"):
+        for k in ("is_active", "totp_enabled", "line_linked"):
             d[k] = bool(d[k])
+        for k in perm_keys:
+            d[k] = True if d["is_owner"] else bool(d[k])
         out.append(d)
     return out
 

@@ -3,7 +3,7 @@
 // File Preview Refs
 // Helper: Check if can edit KB
 function canEditKB() {
-  if (state.isAdmin || state.isOrgAdmin) return true;
+  if (state.isSuperAdmin || state.isOrgOwner) return true;
   return !!state.canEditKB;
 }
 

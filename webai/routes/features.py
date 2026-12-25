@@ -1040,24 +1040,9 @@ def browser_agent_execute():
 # ══════════════════════════════════════════════════════════════
 
 def _can_issue_salary_cert(org_id: int, username: str) -> bool:
-    """Strictly allow Org Admin, System Admin/Superadmin, or members explicitly granted can_issue_salary_cert in this org."""
-    if not org_id or not username:
-        return False
-    role = (session.get("role") or "").lower()
-    if role in ("admin", "superadmin"):
-        return True
-    try:
-        if database.is_org_admin(org_id, username):
-            return True
-    except Exception:
-        pass
-    try:
-        s = database.get_user_setting(username, org_id=org_id) or {}
-        if s.get("can_issue_salary_cert"):
-            return True
-    except Exception:
-        pass
-    return False
+    """Strictly allow Platform Super Admin, Org Owner, or Admin/member with can_issue_salary_cert in this org."""
+    from routes.shared import has_org_permission
+    return has_org_permission(org_id, username, "can_issue_salary_cert")
 
 
 @features_bp.route("/api/hr/salary-certificates/next-no", methods=["GET"])

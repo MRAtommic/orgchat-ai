@@ -595,6 +595,7 @@ async function loadStatus() {
     state.hasOrg = data.has_org === true;
     state.orgId = data.org_id ?? null;
     state.isOrgAdmin = data.org_role === 'admin';
+    state.isOrgOwner = !!data.is_org_owner;
     state.orgPlan = data.org_plan || 'free';
     state.orgFeatures = data.org_features || {};
 
@@ -651,8 +652,8 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     navOrg.classList.toggle('hidden', !(state.isOrgAdmin || isAdmin));
   }
 
-  // nav-salary-cert (หนังสือรับรองเงินเดือน): แสดงเฉพาะ org admin / system admin / หรือสมาชิกที่ได้รับสิทธิ์ can_issue_salary_cert
-  const canSalaryCert = isAdmin || isSuperAdmin || state.isOrgAdmin || state.canIssueSalaryCert;
+  // nav-salary-cert (หนังสือรับรองเงินเดือน): แสดงตามสิทธิ์จริง (Super Admin / Owner / หรือผู้ที่มี can_issue_salary_cert)
+  const canSalaryCert = isSuperAdmin || state.isOrgOwner || state.canIssueSalaryCert;
   const navSalaryCert = $('nav-salary-cert');
   if (navSalaryCert) navSalaryCert.classList.toggle('hidden', !canSalaryCert);
   const navSalaryCertMobile = $('nav-salary-cert-mobile');
@@ -661,13 +662,13 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   // แสดงหมวด "ผู้ดูแล" หากมีสิทธิ์ใดๆ ในหมวดนี้อย่างน้อย 1 เมนู
   const navGroupAdmin = $('nav-group-admin');
   if (navGroupAdmin) {
-    const showAdminGroup = isAdmin || isSuperAdmin || state.isOrgAdmin || state.canIssueSalaryCert || state.canBroadcastLine;
+    const showAdminGroup = isSuperAdmin || state.isOrgAdmin || state.isOrgOwner || state.canIssueSalaryCert || state.canBroadcastLine;
     navGroupAdmin.classList.toggle('hidden', !showAdminGroup);
   }
 
-  // Financial, Drive, Sales/CRM, and Receipt Replacement nav permissions (Desktop + Mobile)
-  const canFinancial = isSuperAdmin || isAdmin || state.isOrgAdmin || state.canViewFinancial;
-  const canSales = isSuperAdmin || isAdmin || state.isOrgAdmin || state.canManageSales;
+  // Financial, Drive, Sales/CRM, and Receipt Replacement nav permissions (Desktop + Mobile — เคารพติ๊กจริงแม้เป็น Admin)
+  const canFinancial = isSuperAdmin || state.isOrgOwner || state.canViewFinancial;
+  const canSales = isSuperAdmin || state.isOrgOwner || state.canManageSales;
   const canReceiptRepl = canFinancial || state.canClaimExpense !== false;
 
   const _toggleBoth = (id, show) => {
@@ -803,8 +804,8 @@ function switchView(viewId) {
     toast('เฉพาะ Admin องค์กรเท่านั้น', 'error');
     return;
   }
-  const _hasFin = !!(state.isSuperAdmin || state.isAdmin || state.isOrgAdmin || state.canViewFinancial);
-  const _hasSales = !!(state.isSuperAdmin || state.isAdmin || state.isOrgAdmin || state.canManageSales);
+  const _hasFin = !!(state.isSuperAdmin || state.isOrgOwner || state.canViewFinancial);
+  const _hasSales = !!(state.isSuperAdmin || state.isOrgOwner || state.canManageSales);
   const _hasReceiptRepl = _hasFin || state.canClaimExpense !== false;
   if (['drive', 'dashboard', 'wht'].includes(viewId) && !_hasFin) {
     toast('เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่เข้าถึงหน้านี้ได้', 'error');

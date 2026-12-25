@@ -341,26 +341,33 @@ def is_effective_org_admin(org_id, username=None) -> bool:
     return bool(org_id and database.is_org_admin(org_id, u))
 
 
-def can_access_financial(org_id, username=None) -> bool:
-    """True สำหรับ Org Admin, Platform Super Admin, หรือสมาชิกที่ได้รับสิทธิ์ can_view_financial ในองค์กรนี้"""
+def has_org_permission(org_id, username, perm_key: str) -> bool:
+    """Single Source of Truth สำหรับสิทธิ์ฟังก์ชันรายองค์กร:
+    - Platform Super Admin หรือ เจ้าขององค์กร (Owner) → True เสมอ
+    - ผู้ดูแลองค์กรทั่วไป (role == 'admin') และสมาชิกทั่วไป → อ่านค่าติ๊กจริงจาก org_member_settings เท่านั้น
+      (เพื่อให้เจ้าขององค์กรสามารถถอดสิทธิ์บางอย่างออกจาก Admin ได้จริง)
+    """
     u = username if username is not None else session.get("user")
-    if not u or not org_id:
+    if not u:
         return False
-    if is_effective_org_admin(org_id, u):
+    if is_platform_superadmin(u):
+        return True
+    if not org_id:
+        return False
+    if database.is_org_owner(org_id, u):
         return True
     st = database.get_user_setting(u, org_id=org_id) or {}
-    return bool(st.get("can_view_financial"))
+    return bool(st.get(perm_key))
+
+
+def can_access_financial(org_id, username=None) -> bool:
+    """True สำหรับ Platform Super Admin, Org Owner, หรือสมาชิก/Admin ที่มีสิทธิ์ can_view_financial จริงในองค์กรนี้"""
+    return has_org_permission(org_id, username, "can_view_financial")
 
 
 def can_access_sales(org_id, username=None) -> bool:
-    """True สำหรับ Org Admin, Platform Super Admin, หรือสมาชิกที่ได้รับสิทธิ์ can_manage_sales ในองค์กรนี้"""
-    u = username if username is not None else session.get("user")
-    if not u or not org_id:
-        return False
-    if is_effective_org_admin(org_id, u):
-        return True
-    st = database.get_user_setting(u, org_id=org_id) or {}
-    return bool(st.get("can_manage_sales"))
+    """True สำหรับ Platform Super Admin, Org Owner, หรือสมาชิก/Admin ที่มีสิทธิ์ can_manage_sales จริงในองค์กรนี้"""
+    return has_org_permission(org_id, username, "can_manage_sales")
 
 
 def can_access_receipt_replacement(org_id, username=None) -> bool:
@@ -409,13 +416,9 @@ def leave_manager_required(f):
         org_id = get_current_org_id()
         if not org_id:
             return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
-        if is_effective_org_admin(org_id, me):
+        if has_org_permission(org_id, me, "can_manage_leave"):
             return f(*args, **kwargs)
-        # ตรวจสอบสิทธิ์ can_manage_leave ของผู้ใช้งาน (แยกตามองค์กร)
-        u_settings = database.get_user_setting(me, org_id=org_id)
-        if u_settings and u_settings.get("can_manage_leave"):
-            return f(*args, **kwargs)
-        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการวันลาหรือ Admin เท่านั้นที่มีสิทธิ์เข้าถึงส่วนนี้"}), 403
+        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการวันลาหรือเจ้าขององค์กรเท่านั้นที่มีสิทธิ์เข้าถึงส่วนนี้"}), 403
     return decorated_function
 
 
@@ -565,25 +568,17 @@ def get_current_org_id():
 
 def can_edit_knowledge_base():
     user = session.get("user")
-    if not user: return False
+    if not user:
+        return False
     org_id = get_current_org_id()
-    if org_id and database.is_org_admin(org_id, user):
-        return True
-    settings = database.get_user_setting(user, org_id=org_id)
-    if settings.get("role") in ("admin", "superadmin"):   # superadmin (ผู้ดูแลระบบสูงสุด) ต้องมีสิทธิ์อย่างน้อยเท่าแอดมิน — เดิมถูกปฏิเสธ 403
-        return True
-    return bool(settings.get("can_edit_kb", False))
+    return has_org_permission(org_id, user, "can_edit_kb")
 
 def can_view_knowledge_base():
     user = session.get("user")
-    if not user: return False
+    if not user:
+        return False
     org_id = get_current_org_id()
-    if org_id and database.is_org_admin(org_id, user):
-        return True
-    settings = database.get_user_setting(user, org_id=org_id)
-    if settings.get("role") in ("admin", "superadmin"):   # superadmin (ผู้ดูแลระบบสูงสุด) ต้องมีสิทธิ์อย่างน้อยเท่าแอดมิน — เดิมถูกปฏิเสธ 403
-        return True
-    return bool(settings.get("can_view_kb", False))
+    return has_org_permission(org_id, user, "can_view_kb")
 
 def user_can_access_kb_file(user, org_id, file_info) -> bool:
     """สิทธิ์เข้าถึงไฟล์ในคลังความรู้ = เห็นหมวดของไฟล์นั้น (รวมสิทธิ์ตามแผนก)
@@ -605,14 +600,10 @@ def user_can_access_kb_file(user, org_id, file_info) -> bool:
 
 def can_delete_knowledge_base():
     user = session.get("user")
-    if not user: return False
+    if not user:
+        return False
     org_id = get_current_org_id()
-    if org_id and database.is_org_admin(org_id, user):
-        return True
-    settings = database.get_user_setting(user, org_id=org_id)
-    if settings.get("role") in ("admin", "superadmin"):   # superadmin (ผู้ดูแลระบบสูงสุด) ต้องมีสิทธิ์อย่างน้อยเท่าแอดมิน — เดิมถูกปฏิเสธ 403
-        return True
-    return bool(settings.get("can_delete_kb", False))
+    return has_org_permission(org_id, user, "can_delete_kb")
 
 def is_admin():
     return "user" in session and session.get("role") in ("admin", "superadmin")

@@ -2677,7 +2677,16 @@ def update_org_member_permissions(username):
         update_kwargs["can_manage_sales"] = bool(data["can_manage_sales"])
     if "notes" in data:
         update_kwargs["notes"] = data["notes"]
-        
+
+    # 🛡️ Enforce KB permission hierarchy (view >= edit >= delete)
+    update_kwargs = database.normalize_kb_permissions(update_kwargs)
+
+    # 🛡️ Owner always keeps all 9 feature permissions enabled
+    if database.is_org_owner(org_id, username):
+        for _pk in database.ORG_FEATURE_PERMISSIONS:
+            if _pk in update_kwargs:
+                update_kwargs[_pk] = True
+
     database.admin_update_user(username, org_id=org_id, **update_kwargs)
     database.log_event(f"Permissions updated for {username} by {me}", user=me, org_id=org_id)
     return jsonify({"ok": True})

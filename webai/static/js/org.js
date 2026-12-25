@@ -171,11 +171,13 @@ const peopleOptions = (first, people, selected = '') => `<option value="">${firs
   `<option value="${escHtml(m.username)}"${m.username.toLowerCase() === selected.toLowerCase() ? ' selected' : ''}>${escHtml(m.display_name || m.username)}</option>`).join('')}`;
 
 async function openOrgMemberEditModal(username) {
+  await ensureOrgMembers();
   const m = findMember(username);
+  if (!m) return toast('ไม่พบข้อมูลสมาชิก', 'error');
   if (!_orgDepartmentsCache.length) _orgDepartmentsCache = (await apiFetch('/api/org/departments').catch(() => ({}))).departments || [];
   const depts = [...new Set([..._orgDepartmentsCache.map(d => d.department_name), ...distinct(_orgMembersCache, 'department')])];
   const url = `/api/org/members/${encodeURIComponent(username)}`;
-  openFormModal(m.display_name || username, `
+  const form = openFormModal(m.display_name || username, `
     <div class="ui-form two">
       <label>ชื่อที่แสดง<input name="display_name" class="ui-input" value="${escHtml(m.display_name || '')}"></label>
       <label>ตำแหน่ง<input name="position" class="ui-input" value="${escHtml(m.position || '')}"></label>
@@ -184,20 +186,56 @@ async function openOrgMemberEditModal(username) {
       <label>บทบาท<select name="role" class="ui-input"${m.is_owner ? ' disabled' : ''}><option value="member">สมาชิก</option><option value="admin"${m.role === 'admin' ? ' selected' : ''}>ผู้ดูแลองค์กร</option></select></label>
       <label>หมายเหตุ<input name="notes" class="ui-input" value="${escHtml(m.notes || '')}"></label>
     </div>
-    <div><b>สิทธิ์</b>${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"><input type="checkbox" name="${k}"${m[k] ? ' checked' : ''}>${label}</label>`).join('')}</div>
+    <div>
+      <b>สิทธิ์</b>
+      ${m.is_owner ? '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">เจ้าขององค์กรมีสิทธิ์ครบทุกฟังก์ชันโดยอัตโนมัติ</small>' : '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ระบบบังคับสิทธิ์จริงตามช่องที่ติ๊ก (แม้เป็นผู้ดูแลองค์กรก็สามารถเอาติ๊กบางช่องออกได้)</small>'}
+      ${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"><input type="checkbox" name="${k}"${(m.is_owner || m[k]) ? ' checked' : ''}${m.is_owner ? ' disabled' : ''}>${label}</label>`).join('')}
+    </div>
     ${state.isAdmin ? `<div><b>บัญชี</b><label class="ui-check"><input type="checkbox" name="is_active"${m.is_active === false ? '' : ' checked'}>เข้าสู่ระบบได้</label></div>` : ''}`,
   async f => {
     const v = f.elements;
     if (!m.is_owner && v.role.value !== m.role) await apiSend(`${url}/role`, 'POST', { role: v.role.value });
     await apiSend(`${url}/permissions`, 'PUT', {
       ...Object.fromEntries(['display_name', 'position', 'department', 'notes'].map(k => [k, v[k].value.trim()])),
-      ...Object.fromEntries(MEMBER_PERMISSIONS.map(([k]) => [k, v[k].checked])),
+      ...Object.fromEntries(MEMBER_PERMISSIONS.map(([k]) => [k, m.is_owner ? true : v[k].checked])),
       ...(v.is_active && { is_active: v.is_active.checked }),
     });
     if (v.manager.value !== (m.manager_username || '')) await apiSend(`${url}/manager`, 'POST', { manager_username: v.manager.value });
     toast('บันทึกแล้ว', 'success');
-    loadOrgMembers();
+    await loadOrgMembers();
+    if ($('orgSecMembers') && typeof loadOrgSecurity === 'function') loadOrgSecurity();
   }, { wide: true });
+
+  if (form && !m.is_owner) {
+    const v = form.elements;
+    // บังคับลำดับขั้นสิทธิ์คลังความรู้แบบเรียลไทม์ (ดู >= แก้ >= ลบ)
+    v.can_delete_kb?.addEventListener('change', () => {
+      if (v.can_delete_kb.checked) {
+        if (v.can_edit_kb) v.can_edit_kb.checked = true;
+        if (v.can_view_kb) v.can_view_kb.checked = true;
+      }
+    });
+    v.can_edit_kb?.addEventListener('change', () => {
+      if (v.can_edit_kb.checked) {
+        if (v.can_view_kb) v.can_view_kb.checked = true;
+      } else if (v.can_delete_kb) {
+        v.can_delete_kb.checked = false;
+      }
+    });
+    v.can_view_kb?.addEventListener('change', () => {
+      if (!v.can_view_kb.checked) {
+        if (v.can_edit_kb) v.can_edit_kb.checked = false;
+        if (v.can_delete_kb) v.can_delete_kb.checked = false;
+      }
+    });
+    // เมื่อเปลี่ยนบทบาทเป็น ผู้ดูแลองค์กร → ติ๊กสิทธิ์พื้นฐาน Admin ให้ครบอัตโนมัติ (สามารถเอาบางช่องออกก่อนบันทึกได้)
+    v.role?.addEventListener('change', () => {
+      if (v.role.value === 'admin') {
+        MEMBER_PERMISSIONS.forEach(([k]) => { if (v[k]) v[k].checked = true; });
+        toast('เลือกสิทธิ์พื้นฐานของผู้ดูแลองค์กรให้แล้ว สามารถเอาติ๊กบางช่องออกได้', 'info');
+      }
+    });
+  }
 }
 
 function openMemberPassword(username) {
