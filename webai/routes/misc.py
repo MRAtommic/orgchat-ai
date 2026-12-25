@@ -168,8 +168,8 @@ def serve_receipts_backup(filename):
                 and (is_effective_org_admin(file_org_id, user) or (database.get_user_setting(user, org_id=file_org_id) or {}).get("can_view_financial"))
             ):
                 return send_from_directory('uploads/receipts_backup', filename)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"serve_receipts_backup legacy lookup failed for {base}: {e}")
     finally:
         conn.close()
 
@@ -211,8 +211,8 @@ def serve_profile_uploads(filename):
             ).fetchone()
             if shared_org:
                 return send_from_directory('uploads/profiles', filename)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"serve_profile_uploads org lookup failed for {base}: {e}")
     finally:
         conn.close()
 

@@ -160,3 +160,14 @@ def test_uploads_and_signatures_idor_blocked(sec_app):
     with app.test_client() as c:
         _login_session(c, "org_a_admin", "user", sec_app["org_a"], "admin")
         assert c.get(rec_url).status_code == 200
+
+
+def test_org_personas_stored_in_db_isolated(sec_app):
+    """Ensure org_personas are stored per-org in SQLite app_settings without cross-org overwrite."""
+    import database
+    org_a = sec_app["org_a"]
+    org_b = sec_app["org_b"]
+    database.set_org_persona_id(org_a, "1")
+    database.set_org_persona_id(org_b, "2")
+    assert database.get_org_persona_id(org_a) == "1"
+    assert database.get_org_persona_id(org_b) == "2"
