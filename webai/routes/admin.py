@@ -132,18 +132,20 @@ def admin_line_settings():
             pid = str(data.get("selected_persona_id") or "default")
             if pid != "default" and not (pid.isdigit() and database.get_persona(int(pid), org_id)):
                 return jsonify({"ok": False, "error": "ไม่พบบุคลิกนี้ในองค์กรของคุณ"}), 400
-            config.setdefault("org_personas", {})[str(org_id)] = pid
+            database.set_org_persona_id(org_id, pid)
 
         if is_sys_admin:
+            changed = False
             for key in ("channel_access_token", "channel_secret", "greeting_message", "ai_auto_responder_enabled"):
                 if key in data:
                     config[key] = data[key]
-
-        save_line_config(config)
+                    changed = True
+            if changed:
+                save_line_config(config)
         return jsonify({"ok": True, "message": "บันทึกการตั้งค่า LINE เรียบร้อยแล้วค่ะ"})
 
     config = get_line_config()
-    selected = config.get("org_personas", {}).get(str(org_id), "default")
+    selected = database.get_org_persona_id(org_id, fallback_map=config.get("org_personas"))
     if not is_sys_admin:
         # ไม่ส่งค่าของบอทกลางหรือขององค์กรอื่นออกไป
         return jsonify({"ok": True, "config": {"selected_persona_id": selected}, "is_system_admin": False})

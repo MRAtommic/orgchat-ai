@@ -1352,8 +1352,7 @@ def handle_bot_response(cid, user_text, ctype, original_sender=None, image_data=
         now = get_current_time() # Format: 2026-03-19 18:35:22
         
         config = get_line_config()
-        org_personas = config.get("org_personas", {})
-        selected_persona_id = org_personas.get(str(org_id), "default")
+        selected_persona_id = database.get_org_persona_id(org_id, fallback_map=config.get("org_personas"))
         persona = None
         if selected_persona_id and str(selected_persona_id).isdigit():
             persona = database.get_persona(int(selected_persona_id), org_id)  # เฉพาะบุคลิกขององค์กรนี้

@@ -4003,8 +4003,7 @@ def process_line_command(text, user_id, reply_token, group_id=None):
             # Trigger LINE typing/loading animation (dots / จุดไข่ปลา) immediately so user sees instant response
             show_loading_animation(user_id, loading_seconds=30)
             config = get_line_config()
-            org_personas = config.get("org_personas", {})
-            selected_persona_id = org_personas.get(str(_line_org_id), "default")
+            selected_persona_id = database.get_org_persona_id(_line_org_id, fallback_map=config.get("org_personas"))
             persona = None
             if selected_persona_id and str(selected_persona_id).isdigit():
                 persona = database.get_persona(int(selected_persona_id), _line_org_id)  # เฉพาะบุคลิกขององค์กรนี้

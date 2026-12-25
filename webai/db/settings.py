@@ -335,6 +335,30 @@ def get_all_app_settings():
     conn.close()
     return {r[0]: r[1] for r in rows}
 
+
+def get_org_persona_id(org_id, fallback_map=None) -> str:
+    """Read selected AI persona ID for an organization from SQLite (atomic, race-free).
+    Falls back to legacy line_config.json org_personas map if not yet migrated."""
+    if not org_id:
+        return "default"
+    val = get_app_setting(f"org_persona:{int(org_id)}")
+    if val is not None and str(val).strip() != "":
+        return str(val).strip()
+    if isinstance(fallback_map, dict):
+        legacy = fallback_map.get(str(org_id))
+        if legacy:
+            return str(legacy)
+    return "default"
+
+
+def set_org_persona_id(org_id, persona_id) -> bool:
+    """Persist selected AI persona ID for an organization in SQLite app_settings."""
+    if not org_id:
+        return False
+    pid = str(persona_id or "default").strip() or "default"
+    set_app_setting(f"org_persona:{int(org_id)}", pid)
+    return True
+
 def get_line_permissions(username: str, org_id: int = None) -> str:
     """Retrieve the LINE permissions string for a user (per-org when org_id is given)."""
     try:
