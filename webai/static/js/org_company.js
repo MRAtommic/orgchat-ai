@@ -116,10 +116,13 @@ function openAnnouncementModal() {
   openFormModal('เพิ่มประกาศ', `
     <label>หัวข้อ<input name="title" class="ui-input" required></label>
     <label>รายละเอียด<textarea name="content" class="ui-input" required></textarea></label>
-    <label>ความสำคัญ<select name="priority" class="ui-input"><option value="normal">ทั่วไป</option><option value="important">สำคัญ</option><option value="update">อัปเดตระบบหรือวิธีทำงาน</option></select></label>`,
+    <label>ความสำคัญ<select name="priority" class="ui-input"><option value="normal">ทั่วไป</option><option value="important">สำคัญ</option><option value="update">อัปเดตระบบหรือวิธีทำงาน</option></select></label>
+    <label class="ui-check"><input type="checkbox" name="send_line" value="1">ส่งเข้ากลุ่ม LINE ขององค์กรพร้อมกัน</label>`,
   async f => {
-    await apiSend('/api/org/announcements', 'POST', Object.fromEntries(new FormData(f)));
-    toast('ประกาศแล้ว', 'success');
+    const payload = Object.fromEntries(new FormData(f));
+    payload.send_line = Boolean(f.elements.send_line?.checked);
+    const res = await apiSend('/api/org/announcements', 'POST', payload);
+    toast(res && res.line_sent ? 'ประกาศแล้ว และส่งเข้ากลุ่ม LINE เรียบร้อย' : 'ประกาศแล้ว', 'success');
     loadOrgAnnouncements();
   }, { ok: 'ประกาศ' });
 }

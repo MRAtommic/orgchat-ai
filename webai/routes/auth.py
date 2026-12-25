@@ -3022,7 +3022,17 @@ def org_announcements_api():
             notification_db.notify_org_members_except(org_id, me, 'system', f"📢 ประกาศองค์กร: {title}", content, '#org-announcements')
         except Exception as e:
             logger.error(f"⚠️ Failed to send in-app announcement notification: {e}")
-        return jsonify({"ok": True, "id": ann_id})
+
+        line_sent = False
+        if data.get("send_line"):
+            try:
+                from routes.chat import push_to_org_line_groups
+                push_to_org_line_groups(org_id, f"📢 ประกาศองค์กร: {title}\n\n{content}")
+                line_sent = True
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to push org announcement to LINE groups (org={org_id}): {e}")
+
+        return jsonify({"ok": True, "id": ann_id, "line_sent": line_sent})
     else:
         announcements = database.get_org_announcements(org_id)
         return jsonify({"ok": True, "announcements": announcements})
