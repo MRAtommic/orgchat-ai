@@ -527,10 +527,31 @@ function driveMenu(btn, id, name) {
 /* ── ช่วยตอบแชทลูกค้า ─────────────────────────────────────── */
 
 async function initReplyAssistantView() {
-  const { files = [] } = await apiFetch('/api/files').catch(() => ({}));
-  const select = $('raForm').elements.file_id, now = select.value;
-  select.innerHTML = '<option value="">ทุกไฟล์ในคลังความรู้</option>' + files.map(f => `<option value="${escHtml(f.file_id)}">${escHtml(f.name)}</option>`).join('');
-  select.value = files.some(f => f.file_id === now) ? now : '';
+  const select = $('raForm')?.elements?.file_id;
+  if (!select) return;
+  const now = select.value;
+  const hasKb = !!(state.isSuperAdmin || state.isOrgOwner || state.canViewKB);
+  if (!hasKb) {
+    select.innerHTML = '<option value="__none__">ไม่ใช้คลังความรู้ (ร่างตอบทั่วไป)</option>';
+    select.value = '__none__';
+    return;
+  }
+  const [{ files = [] }, { categories = [] }] = await Promise.all([
+    apiFetch('/api/files').catch(() => ({})),
+    apiFetch('/api/kb/categories').catch(() => ({})),
+  ]);
+  const groups = [
+    `<optgroup label="ทั่วไป"><option value="">ทุกไฟล์ในคลังความรู้ (ที่ฉันมีสิทธิ์ดู)</option><option value="__none__">ไม่ใช้คลังความรู้ (ร่างตอบทั่วไป)</option></optgroup>`,
+  ];
+  if (categories.length) {
+    groups.push(`<optgroup label="ตามหมวดหมู่เอกสาร">${categories.map(c => `<option value="cat:${escHtml(String(c.id))}">หมวด: ${escHtml(c.name)}</option>`).join('')}</optgroup>`);
+  }
+  if (files.length) {
+    groups.push(`<optgroup label="เฉพาะไฟล์">${files.map(f => `<option value="${escHtml(f.file_id)}">${escHtml(f.name)}</option>`).join('')}</optgroup>`);
+  }
+  select.innerHTML = groups.join('');
+  const validValues = new Set([...select.options].map(o => o.value));
+  select.value = validValues.has(now) ? now : '';
 }
 
 async function generateAIDraft() {
@@ -538,8 +559,26 @@ async function generateAIDraft() {
   btn.disabled = true;
   btn.textContent = 'AI กำลังร่างคำตอบ';
   try {
-    const res = await apiSend('/api/reply-assistant/generate', 'POST', Object.fromEntries(new FormData($('raForm'))));
+    const body = Object.fromEntries(new FormData($('raForm')));
+    body.scope = body.file_id || '';
+    const res = await apiSend('/api/reply-assistant/generate', 'POST', body);
     $('raDraft').value = res.draft || '';
+    const warnEl = $('raWarning');
+    if (warnEl) {
+      warnEl.textContent = res.warning || '';
+      warnEl.classList.toggle('hidden', !res.warning);
+    }
+    const srcEl = $('raSources');
+    if (srcEl) {
+      const srcs = Array.isArray(res.sources) ? res.sources : [];
+      if (res.used_kb && srcs.length) {
+        srcEl.innerHTML = `<span>อ้างอิงจาก:</span>` + srcs.map(s => `<span class="ui-tag ok">${escHtml(s.name)}${s.location ? ` (${escHtml(s.location)})` : ''}</span>`).join('');
+        srcEl.classList.remove('hidden');
+      } else {
+        srcEl.innerHTML = `<span class="ui-tag">ร่างตอบทั่วไป (ไม่ได้อ้างอิงไฟล์ในคลังความรู้)</span>`;
+        srcEl.classList.remove('hidden');
+      }
+    }
     $('raTips').textContent = res.tips || '';
     $('raTips').classList.toggle('hidden', !res.tips);
     $('raEmpty').classList.add('hidden');

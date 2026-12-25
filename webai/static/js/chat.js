@@ -678,6 +678,7 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     if (m) m.classList.toggle('hidden', !show);
   };
   _toggleBoth('nav-viz', canKbView);
+  _toggleBoth('nav-reply-assistant', isSuperAdmin || state.isOrgOwner || state.canUseAI !== false);
   _toggleBoth('nav-dashboard', canFinancial);
   _toggleBoth('nav-wht', canFinancial);
   _toggleBoth('nav-drive', canFinancial);
@@ -816,6 +817,11 @@ function switchView(viewId) {
   }
   if (['quotation', 'crm'].includes(viewId) && !_hasSales) {
     toast('เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การขาย/ลูกค้า (CRM) เท่านั้นที่เข้าถึงหน้านี้ได้', 'error');
+    if (viewId !== 'home') switchView('home');
+    return;
+  }
+  if (viewId === 'reply-assistant' && !state.isSuperAdmin && !state.isOrgOwner && state.canUseAI === false) {
+    toast('บัญชีของคุณถูกปิดสิทธิ์การใช้งาน AI ในองค์กรนี้', 'error');
     if (viewId !== 'home') switchView('home');
     return;
   }
