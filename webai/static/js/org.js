@@ -298,7 +298,7 @@ function showInviteMemberModal() {
   const canGrant = k => iOwn || !!myPermMap[k];
 
   const form = openFormModal('เชิญสมาชิก', `
-    <div class="ui-tabs" style="position:sticky;top:0;z-index:2;background:var(--surface,#181c24);padding:2px 0 8px">
+    <div class="ui-tabs" style="position:sticky;top:-8px;z-index:2;background:var(--card,#1e2128);padding:4px 0 8px">
       <button type="button" class="active" data-pane="invEmail">อีเมล</button>
       <button type="button" data-pane="invLink">ลิงก์และ QR</button>
       <button type="button" data-pane="invNew">สร้างบัญชีให้</button>
@@ -387,6 +387,7 @@ function showInviteMemberModal() {
     loadOrgMembers();
   }, { ok: INVITE_OK.invEmail, wide: true });
 
+  form.querySelector('.body')?.scrollTo?.(0, 0);
   form.querySelector('.ui-tabs').onclick = e => {
     if (e.target.dataset.pane) form.querySelector('footer .main').textContent = INVITE_OK[e.target.dataset.pane];
   };
