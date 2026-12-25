@@ -892,7 +892,10 @@ def get_persona(persona_id, org_id: int | None = None) -> dict | None:
     conn = _get_conn()
     cursor = conn.cursor()
     if org_id is not None:
-        cursor.execute("SELECT * FROM ai_personas WHERE id = ? AND (organization_id = ? OR organization_id IS NULL)", (persona_id, org_id))
+        cursor.execute(
+            "SELECT * FROM ai_personas WHERE id = ? AND (organization_id = ? OR organization_id IS NULL OR created_by = 'System')",
+            (persona_id, org_id),
+        )
     else:
         cursor.execute("SELECT * FROM ai_personas WHERE id = ?", (persona_id,))
     columns = [column[0] for column in cursor.description]

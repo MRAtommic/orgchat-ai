@@ -135,6 +135,39 @@ function tourGo(d) {
   if (_tour >= _tourSteps.length) endTour(); else showTourStep();
 }
 
+function _positionTourSpot(step) {
+  if (_tour < 0 || !step) return;
+  const spot = $('tourSpot'), card = $('tourCard');
+  if (!spot || !card) return;
+  const el = step.target && document.querySelector(step.target);
+  const r = el && el.getBoundingClientRect();
+  const seen = r && r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+  const box = seen ? [r.left - 4, r.top - 4, r.width + 8, r.height + 8] : [innerWidth / 2, innerHeight / 2, 0, 0];
+  ['left', 'top', 'width', 'height'].forEach((k, i) => { spot.style[k] = `${box[i]}px`; });
+
+  if (innerWidth <= 640) {
+    // ถ้าปุ่มเป้าหมายอยู่ครึ่งล่างของจอ (เช่น แถบเมนูล่าง) ให้ย้ายการ์ดไปด้านบน จะได้ไม่บังจุดที่ชี้
+    const targetAtBottom = seen && r.top > innerHeight * 0.55;
+    card.classList.toggle('tour-dock-top', !!targetAtBottom);
+  } else {
+    card.classList.remove('tour-dock-top');
+    let x = seen ? r.right + 18 : (innerWidth - card.offsetWidth) / 2;
+    if (x + card.offsetWidth > innerWidth - 16) x = Math.max(16, (seen ? r.left - card.offsetWidth - 18 : (innerWidth - card.offsetWidth) / 2));
+    const y = (seen ? r.top + r.height / 2 : innerHeight / 2) - card.offsetHeight / 2;
+    card.style.left = `${Math.max(16, Math.min(x, innerWidth - card.offsetWidth - 16))}px`;
+    card.style.top = `${Math.max(16, Math.min(y, innerHeight - card.offsetHeight - 16))}px`;
+  }
+}
+
+let _tourScrollRaf = 0;
+function _syncTourOnScroll() {
+  if (_tour < 0 || _tourScrollRaf) return;
+  _tourScrollRaf = requestAnimationFrame(() => {
+    _tourScrollRaf = 0;
+    _positionTourSpot(_tourSteps[_tour]);
+  });
+}
+
 function showTourStep() {
   const step = _tourSteps[_tour];
   if (!step) return;
@@ -163,33 +196,21 @@ function showTourStep() {
   if (skipBtn) skipBtn.hidden = last;
   spot.hidden = card.hidden = false;
 
-  setTimeout(() => {
-    if (_tour < 0) return;
+  const align = () => {
+    if (_tour < 0 || _tourSteps[_tour] !== step) return;
     const el = step.target && document.querySelector(step.target);
     const group = el && el.closest('details');
     if (group) group.open = true;
-    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    const r = el && el.getBoundingClientRect();
-    const seen = r && r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth;
-    const box = seen ? [r.left - 4, r.top - 4, r.width + 8, r.height + 8] : [innerWidth / 2, innerHeight / 2, 0, 0];
-    ['left', 'top', 'width', 'height'].forEach((k, i) => { spot.style[k] = `${box[i]}px`; });
-
-    if (innerWidth <= 640) {
-      // ถ้าปุ่มเป้าหมายอยู่ครึ่งล่างของจอ (เช่น แถบเมนูล่าง) ให้ย้ายการ์ดไปด้านบน จะได้ไม่บังจุดที่ชี้
-      const targetAtBottom = seen && r.top > innerHeight * 0.55;
-      card.classList.toggle('tour-dock-top', !!targetAtBottom);
-    } else {
-      card.classList.remove('tour-dock-top');
-      let x = seen ? r.right + 18 : (innerWidth - card.offsetWidth) / 2;
-      if (x + card.offsetWidth > innerWidth - 16) x = Math.max(16, (seen ? r.left - card.offsetWidth - 18 : (innerWidth - card.offsetWidth) / 2));
-      const y = (seen ? r.top + r.height / 2 : innerHeight / 2) - card.offsetHeight / 2;
-      card.style.left = `${Math.max(16, Math.min(x, innerWidth - card.offsetWidth - 16))}px`;
-      card.style.top = `${Math.max(16, Math.min(y, innerHeight - card.offsetHeight - 16))}px`;
-    }
-  }, 160);
+    if (el) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    _positionTourSpot(step);
+    requestAnimationFrame(() => _positionTourSpot(step));
+  };
+  align();
+  setTimeout(align, 180);
 }
 addEventListener('keydown', e => { if (e.key === 'Escape' && _tour >= 0) endTour(); });
 addEventListener('resize', () => { if (_tour >= 0) showTourStep(); });
+document.addEventListener('scroll', _syncTourOnScroll, true);
 
 // เปิดทัวร์/เช็กลิสต์ต้อนรับอัตโนมัติสำหรับผู้ใช้ที่เข้าใช้งานครั้งแรก
 function maybeAutoStartOnboarding() {

@@ -429,12 +429,12 @@ button.kp:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; 
   .kp:nth-child(3n + 1) { border-left: 0; }
   .kp:nth-child(n + 4) { border-top: 1px solid var(--line); }
   .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .week, .home-side { grid-column: span 2; }
+  .week, .home-side, #myLineBannerAlert { grid-column: span 2; }
   .home-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 1240px) {
-  .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) 340px; }
-  .week { grid-column: span 3; }
+  .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .week, #myLineBannerAlert { grid-column: span 2; }
 }
 /* พอดีจอ: แถวล่างยืดเต็มที่เหลือ รายการเลื่อนในการ์ด */
 @media (min-width: 1024px) and (min-height: 600px) { .fit:has(> .home-grid) { height: auto; min-height: 100%; } }
