@@ -33,15 +33,15 @@
 
 {% block script %}
 <script>
-  async function _getLineLinkCsrf() {
+  async function _getLineLinkCsrf(forceRefresh = false) {
     const inp = document.getElementById('csrfTokenInput');
-    if (inp && inp.value) return inp.value;
+    if (!forceRefresh && inp && inp.value) return inp.value;
     try {
       const d = await (await fetch('/api/csrf-token')).json();
       const tok = d?.csrf_token || '';
-      if (inp) inp.value = tok;
-      return tok;
-    } catch { return ''; }
+      if (inp && tok) inp.value = tok;
+      return tok || (inp ? inp.value : '');
+    } catch { return inp ? inp.value : ''; }
   }
 </script>
 {% if google_client_id %}
@@ -50,7 +50,7 @@
   async function linkWithGoogle(credential, move = false) {
     const box = $('linkError'), text = box.lastElementChild;
     box.hidden = true;
-    const csrf = await _getLineLinkCsrf();
+    const csrf = await _getLineLinkCsrf(true);
     const res = await fetch('/line/link_magic/google', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify({ token: {{ token | tojson }}, credential, confirm_move: move }),

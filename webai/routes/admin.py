@@ -1203,14 +1203,26 @@ def billing_status():
                             _created_ts = int(cs.get("created") or 0)
                             _age_ok = (not _created_ts) or (time.time() - _created_ts <= 7 * 86400)
                             if _age_ok and database.stripe_try_claim_event(_claim_key):
-                                days = int(meta.get("days", "30"))
-                                end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
-                                billing.set_org_plan(org_id, target_plan, end_iso)
-                                customer_id = cs.get("customer")
-                                if customer_id:
-                                    database.set_org_stripe_info(org_id, customer_id, None, end_iso)
-                                logger.info(f"[Billing Poll] Org {org_id} → {target_plan} (Stripe verified via polling, expires {end_iso})")
-                                status = billing.get_billing_status(org_id)
+                                _upgraded = False
+                                try:
+                                    days = int(meta.get("days", "30"))
+                                    end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
+                                    billing.set_org_plan(org_id, target_plan, end_iso)
+                                    _upgraded = True
+                                    customer_id = cs.get("customer")
+                                    if customer_id:
+                                        try:
+                                            database.set_org_stripe_info(org_id, customer_id, None, end_iso)
+                                        except Exception as _ce:
+                                            logger.warning(f"[Billing Poll] set_org_stripe_info failed for org {org_id}: {_ce}")
+                                    logger.info(f"[Billing Poll] Org {org_id} → {target_plan} (Stripe verified via polling, expires {end_iso})")
+                                    status = billing.get_billing_status(org_id)
+                                finally:
+                                    if not _upgraded:
+                                        try:
+                                            database.stripe_remove_event_claim(_claim_key)
+                                        except Exception as _re:
+                                            logger.warning(f"[Billing Poll] Failed to release claim {_claim_key}: {_re}")
         except Exception as _pe:
             logger.debug(f"[Billing Poll] Stripe check failed for sid={sid[:20]}...: {_pe}")
 

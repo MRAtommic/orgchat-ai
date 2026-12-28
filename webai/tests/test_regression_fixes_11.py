@@ -90,6 +90,29 @@ finally:
     else:
         os.environ["STRIPE_SECRET_KEY"] = orig_secret
 
+# 1e. billing poll releases claim if set_org_plan raises before upgrading
+database.admin_create_user("rf_owner3", PW, role="user", email="rf3@test.com")
+oid3, _ = database.create_organization("RF Org 3", "rf_owner3")
+orig_set_plan = billing.set_org_plan
+def _boom_plan(*a, **k):
+    raise RuntimeError("transient db error")
+billing.set_org_plan = _boom_plan
+_pay_mod.is_configured = lambda: True
+os.environ["STRIPE_SECRET_KEY"] = "sk_test_fake"
+fake_stripe.checkout.Session.retrieve = lambda sid, api_key=None: _FakeCS(oid3, "pro")
+try:
+    c3, h3 = login("rf_owner3")
+    c3.get("/api/billing/status?sid=cs_live_poll_fail_001", headers=h3)
+    check("1e. billing poll releases claim when set_org_plan fails",
+          not database.stripe_is_event_processed("poll_sid:cs_live_poll_fail_001"))
+finally:
+    billing.set_org_plan = orig_set_plan
+    _pay_mod.is_configured = orig_is_cfg
+    if orig_secret is None:
+        os.environ.pop("STRIPE_SECRET_KEY", None)
+    else:
+        os.environ["STRIPE_SECRET_KEY"] = orig_secret
+
 # ── Fix 2: superadmin.html openEditRowModal / submitEditRow no rowEscaped ref ──
 sa_html = (WEBAI / "templates" / "superadmin.html").read_text(encoding="utf-8")
 check("2a. superadmin.html has no undefined rowEscaped reference", "rowEscaped" not in sa_html)
@@ -105,6 +128,13 @@ rem_2 = kb.collection.get(where={"$and": [{"source": "Wiki: SharedTitle"}, {"org
 check("3a. delete_by_source removes org1 chunks only", len(rem_1) == 0 and len(rem_2) == 1, f"rem_1={rem_1}, rem_2={rem_2}")
 social_src = (WEBAI / "routes" / "social.py").read_text(encoding="utf-8")
 check("3b. social.py no longer swallows TypeError on delete_by_source", "except TypeError:\n            pass" not in social_src)
+
+# 3c. ingest_text scopes file_id/chunk IDs by org_id so same-title wikis never overwrite across orgs
+rag_engine.ingest_text("Org 1 handbook content", source_name="Wiki: SameHandbook", org_id=oid1)
+rag_engine.ingest_text("Org 2 handbook content", source_name="Wiki: SameHandbook", org_id=oid2)
+same_1 = kb.collection.get(where={"$and": [{"source": "Wiki: SameHandbook"}, {"organization_id": oid1}]}).get("ids", [])
+same_2 = kb.collection.get(where={"$and": [{"source": "Wiki: SameHandbook"}, {"organization_id": oid2}]}).get("ids", [])
+check("3c. ingest_text same-title wiki keeps both orgs' chunks", len(same_1) == 1 and len(same_2) == 1 and same_1[0] != same_2[0], f"same_1={same_1}, same_2={same_2}")
 
 # ── Fix 4: 2FA challenge unified for Google Login, LINE Callback & /login?require_2fa=1 ──
 import pyotp
@@ -220,7 +250,9 @@ r_magic = app.test_client().get("/line/link_magic?token=magic_tok_rf1")
 html_magic = r_magic.get_data(as_text=True)
 import re as _re
 m_tok = _re.search(r'id="csrfTokenInput"\s+value="([^"]+)"', html_magic)
-check("10. /line/link_magic renders non-empty server-side csrf_token", r_magic.status_code == 200 and m_tok and len(m_tok.group(1)) >= 16, f"match={m_tok}")
+check("10a. /line/link_magic renders non-empty server-side csrf_token", r_magic.status_code == 200 and m_tok and len(m_tok.group(1)) >= 16, f"match={m_tok}")
+ll_tpl = (WEBAI / "templates" / "line_link.html").read_text(encoding="utf-8")
+check("10b. line_link.html force-refreshes CSRF token for Google button", "_getLineLinkCsrf(true)" in ll_tpl)
 
 # ── Fix 11: plans-modal.js never silently hijacks PromptPay error into Stripe Portal ──
 pm_js = (WEBAI / "static" / "js" / "plans-modal.js").read_text(encoding="utf-8")

@@ -1606,20 +1606,21 @@ def ingest_text(text: str, source_name: str, department: str = "General", catego
         return {"status": "empty"}
 
     import hashlib
-    source_id = hashlib.sha256(source_name.encode()).hexdigest()[:12]
+    _oid = int(org_id) if org_id is not None else 1
+    source_id = hashlib.sha256(f"{_oid}:{source_name}".encode()).hexdigest()[:12]
 
     # First, clear previous version of this source within this org if it exists
-    _get_kb().delete_by_source(source_name, org_id=org_id)
+    _get_kb().delete_by_source(source_name, org_id=_oid)
 
     chunks = _chunk_text(text)
     chunk_metas = []
     for _ in chunks:
-        m = {"department": department, "source": source_name, "type": "wiki", "organization_id": org_id}
+        m = {"department": department, "source": source_name, "type": "wiki", "organization_id": _oid}
         m["category_id"] = category_id
         chunk_metas.append(m)
 
     try:
-        _get_kb().add_chunks(chunks, source_name=source_name, file_id=f"text_{source_id}", metadatas=chunk_metas)
+        _get_kb().add_chunks(chunks, source_name=source_name, file_id=f"text_o{_oid}_{source_id}", metadatas=chunk_metas)
         return {"status": "ok", "chunks": len(chunks), "source": source_name}
     except Exception as e:
         logger.error(f"❌ ingest_text Error: {e}")
