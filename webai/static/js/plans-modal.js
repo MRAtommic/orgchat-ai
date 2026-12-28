@@ -183,14 +183,16 @@ async function planPayGo(e, plan) {
   try {
     location.href = (await apiSend(`/api/b/${e.target.elements.by.value}`, 'POST', { plan })).url;
   } catch (x) {
-    // Active Stripe subscription upgrading Pro -> Ultra: seamlessly open Customer Portal instead of dead-ending on 409
-    if (/subscription|รายเดือน/.test(x.message || '')) {
-      try {
-        location.href = (await apiSend('/api/b/p', 'POST')).url;
-        return;
-      } catch (_) {}
-    }
     err.textContent = x.message || 'เปิดหน้าชำระเงินไม่ได้ ลองอีกครั้ง หรือติดต่อทีมงาน';
+    if (/subscription|รายเดือน/.test(x.message || '')) {
+      const portalBtn = document.createElement('button');
+      portalBtn.type = 'button';
+      portalBtn.className = 'ui-link';
+      portalBtn.style.marginLeft = '6px';
+      portalBtn.textContent = 'จัดการแพ็กเกจเดิม';
+      portalBtn.onclick = () => planOpenPortal();
+      err.append(' ', portalBtn);
+    }
     err.hidden = false;
     btn.disabled = false;
     btn.lastElementChild.textContent = label;

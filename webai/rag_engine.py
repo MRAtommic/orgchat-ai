@@ -1035,10 +1035,14 @@ class KnowledgeBase:
             logger.warning(f"⚠️ ChromaDB deletion warning: {e}")
             # Fallback: ingest might overwrite anyway, so we continue
 
-    def delete_by_source(self, source_name: str):
-        """Used for deleting specific Wiki pages or similar by source string."""
+    def delete_by_source(self, source_name: str, org_id: int = None):
+        """Used for deleting specific Wiki pages or similar by source string (optionally scoped to org)."""
         try:
-            self.collection.delete(where={"source": source_name})
+            if org_id is not None:
+                where = {"$and": [{"source": source_name}, {"organization_id": int(org_id)}]}
+            else:
+                where = {"source": source_name}
+            self.collection.delete(where=where)
         except Exception as e:
             logger.warning(f"⚠️ ChromaDB source deletion warning: {e}")
 
@@ -1604,8 +1608,8 @@ def ingest_text(text: str, source_name: str, department: str = "General", catego
     import hashlib
     source_id = hashlib.sha256(source_name.encode()).hexdigest()[:12]
 
-    # First, clear previous version of this source if it exists
-    _get_kb().delete_by_source(source_name)
+    # First, clear previous version of this source within this org if it exists
+    _get_kb().delete_by_source(source_name, org_id=org_id)
 
     chunks = _chunk_text(text)
     chunk_metas = []

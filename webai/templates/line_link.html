@@ -8,7 +8,7 @@
   <h1>เชื่อม LINE กับบัญชีของคุณ</h1>
   <p class="px-muted">เข้าสู่ระบบครั้งเดียว แล้วส่งเอกสารผ่าน LINE ได้เลย</p>
   <form method="POST" action="/line/link_magic?token={{ token | urlencode }}" id="linkMagicForm">
-    <input type="hidden" name="csrf_token" id="csrfTokenInput" value="">
+    <input type="hidden" name="csrf_token" id="csrfTokenInput" value="{{ csrf_token or '' }}">
     <div class="px-error" role="alert" id="linkError"{{ '' if error_text else ' hidden' }}>{{ icon('alert') }}<span>{{ error_text }}</span></div>
     <div class="px-field">
       <label for="username">ชื่อผู้ใช้</label>
@@ -34,15 +34,15 @@
 {% block script %}
 <script>
   async function _getLineLinkCsrf() {
+    const inp = document.getElementById('csrfTokenInput');
+    if (inp && inp.value) return inp.value;
     try {
       const d = await (await fetch('/api/csrf-token')).json();
       const tok = d?.csrf_token || '';
-      const inp = document.getElementById('csrfTokenInput');
       if (inp) inp.value = tok;
       return tok;
     } catch { return ''; }
   }
-  _getLineLinkCsrf();
 </script>
 {% if google_client_id %}
 <script src="https://accounts.google.com/gsi/client" async defer></script>

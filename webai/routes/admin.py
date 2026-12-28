@@ -1202,7 +1202,7 @@ def billing_status():
                             from datetime import timedelta as _td, timezone as _tz
                             _created_ts = int(cs.get("created") or 0)
                             _age_ok = (not _created_ts) or (time.time() - _created_ts <= 7 * 86400)
-                            if _age_ok and database.stripe_mark_event_processed(_claim_key, "checkout.session.poll"):
+                            if _age_ok and database.stripe_try_claim_event(_claim_key):
                                 days = int(meta.get("days", "30"))
                                 end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
                                 billing.set_org_plan(org_id, target_plan, end_iso)

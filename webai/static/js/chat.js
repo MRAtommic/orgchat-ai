@@ -4614,6 +4614,19 @@ async function handleGoogleLogin(response) {
     });
     const data = await res.json();
 
+    if (data.requires_2fa || data.require_2fa) {
+      if (data.pre_auth_token && typeof handle2FAChallenge === 'function') {
+        handle2FAChallenge(data.pre_auth_token, data.totp_type, { hasEmail: data.has_email, emailMasked: data.email_masked });
+      } else {
+        loginError.textContent = 'บัญชีนี้เปิดยืนยันตัวตน 2 ชั้น กรุณาลองเข้าสู่ระบบใหม่อีกครั้ง';
+        loginError.classList.remove('hidden');
+      }
+      loginBtn.disabled = false;
+      loginBtn.innerHTML = 'เข้าสู่ระบบ';
+      initIcons();
+      return;
+    }
+
     if (data.ok) {
       state.user = data.user;
       state.username = typeof data.user === 'object' ? data.user.username : data.user;
@@ -9291,6 +9304,18 @@ document.addEventListener('DOMContentLoaded', () => {
   // ─── Authentication Logic ───────────────────
   const loginBtn = $('loginBtn');
   if (loginBtn) loginBtn.onclick = initAuth;
+  // Resume 2FA challenge redirected from LINE / Google / join_org flow
+  if (window._pending2FA && window._pending2FA.pre_auth_token && typeof handle2FAChallenge === 'function') {
+    const _p2fa = window._pending2FA;
+    window._pending2FA = null;
+    handle2FAChallenge(_p2fa.pre_auth_token, _p2fa.totp_type, { hasEmail: _p2fa.has_email, emailMasked: _p2fa.email_masked });
+    if (window.location.search.includes('require_2fa=')) {
+      const _u = new URL(window.location.href);
+      _u.searchParams.delete('require_2fa');
+      history.replaceState(null, '', _u.pathname + _u.search + _u.hash);
+    }
+    return;
+  }
   // พิมพ์ได้ทันทีบนคอม ส่วนจอสัมผัสไม่โฟกัส เพราะคีย์บอร์ดจะเด้งมาบังฟอร์ม
   if (!loginOverlay.classList.contains('hidden') && document.activeElement === document.body && matchMedia('(pointer: fine)').matches) {
     loginUsername.focus({ preventScroll: true });

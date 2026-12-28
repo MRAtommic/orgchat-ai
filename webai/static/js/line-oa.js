@@ -24,7 +24,7 @@ function drawLineStats(n, on) {
 async function loadLineGroups() {
   // Non-admin members who only have can_broadcast_line should jump straight to the Broadcast tab
   if (!(state.isAdmin || state.isOrgAdmin || state.isSuperAdmin) && state.canBroadcastLine) {
-    if (typeof switchLineSubTab === 'function') switchLineSubTab('send');
+    if (typeof switchLineSubTab === 'function') switchLineSubTab('broadcast');
     return;
   }
   const folders = apiFetch('/api/google/folders').catch(() => ({}));

@@ -182,7 +182,7 @@ check("W6.2b removed ex-member CANNOT decide approval", OF.can_decide(org1, "sub
 fd_js = (WEBAI / "static" / "js" / "financial-dashboard.js").read_text(encoding="utf-8")
 check("W5.1 financial-dashboard.js has no undefined _ta", "||_ta||" not in fd_js)
 core_js = (WEBAI / "static" / "js" / "core.js").read_text(encoding="utf-8")
-check("W5.2 core.js AutoSessionLockManager uses _userAuthed/view-chat", "view-chat" in core_js and "chatArea" not in core_js)
+check("W5.2 core.js AutoSessionLockManager requires _userAuthed === true", "window._userAuthed === true" in core_js and "document.getElementById('view-chat')" not in core_js and "chatArea" not in core_js)
 
 print("ALL_FULL_REMEDIATION_PASSED")
 """

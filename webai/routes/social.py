@@ -1417,10 +1417,7 @@ def delete_wiki_page_route(slug):
         
     if database.delete_wiki_page(slug, org_id=org_id):
         # Remove from RAG scoped to this org
-        try:
-            rag_engine._get_kb().delete_by_source(f"Wiki: {page['title']}", org_id=org_id)
-        except TypeError:
-            pass
+        rag_engine._get_kb().delete_by_source(f"Wiki: {page['title']}", org_id=org_id)
         database.log_event(f"Deleted Wiki page: {slug}", user=session.get("user"), org_id=org_id)
         return jsonify({"ok": True})
     return jsonify({"ok": False}), 500

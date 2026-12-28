@@ -431,10 +431,14 @@ def wht_summary():
             if not matched and "/" in d_raw:
                 parts = d_raw.split("/")
                 if len(parts) == 3 and len(parts[2]) >= 4:
-                    yr = int(parts[2][:4])
-                    if yr > 2400:
-                        yr -= 543
-                    matched = f"{yr:04d}-{int(parts[1]):02d}" == year_month
+                    try:
+                        yr = int(parts[2][:4])
+                        if yr > 2400:
+                            yr -= 543
+                        mo = int(parts[1])
+                        matched = 1 <= mo <= 12 and f"{yr:04d}-{mo:02d}" == year_month
+                    except ValueError:
+                        matched = False
             if matched:
                 items.append(dict(r))
         total_wht = sum(float(i.get("wht_amount") or 0) for i in items)
@@ -478,10 +482,14 @@ def wht_pdf():
             if not matched and "/" in d_raw:
                 parts = d_raw.split("/")
                 if len(parts) == 3 and len(parts[2]) >= 4:
-                    yr = int(parts[2][:4])
-                    if yr > 2400:
-                        yr -= 543
-                    matched = f"{yr:04d}-{int(parts[1]):02d}" == year_month
+                    try:
+                        yr = int(parts[2][:4])
+                        if yr > 2400:
+                            yr -= 543
+                        mo = int(parts[1])
+                        matched = 1 <= mo <= 12 and f"{yr:04d}-{mo:02d}" == year_month
+                    except ValueError:
+                        matched = False
             if matched:
                 items.append(dict(r))
 

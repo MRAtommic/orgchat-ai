@@ -645,6 +645,7 @@ def quotation_get(qid: int, org_id: int) -> dict | None:
     return r
 
 def quotation_update(qid: int, org_id: int, data: dict) -> bool:
+    data = _recalculate_quotation_totals(data)
     conn = _get_conn(); cur = conn.cursor()
     items = data.get('items', [])
     cur.execute("""UPDATE quotations SET

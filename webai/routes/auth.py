@@ -110,6 +110,24 @@ def _2fa_pre_auth_pop(token: str) -> dict | None:
     RedisManager.delete(f"2fa_pre_auth:{token}")
     return data
 
+def _issue_2fa_challenge(settings: dict, fallback_username: str) -> dict:
+    """Issue a pre_auth_token payload matching /api/2fa/verify and handle2FAChallenge()."""
+    user_orig = (settings or {}).get("username_original") or fallback_username
+    pre_auth_token = _sec.token_urlsafe(32)
+    _2fa_pre_auth_set(pre_auth_token, user_orig, expires_in=300)
+    email = ((settings or {}).get("email") or "").strip()
+    email_masked = (email[:2] + "***@" + email.split("@")[-1]) if "@" in email else ""
+    return {
+        "ok": True,
+        "require_2fa": True,
+        "requires_2fa": True,
+        "pre_auth_token": pre_auth_token,
+        "totp_type": (settings or {}).get("totp_type") or "authenticator",
+        "has_email": bool(email),
+        "email_masked": email_masked,
+        "has_org": True,
+    }
+
 def _2fa_setup_secret_set(username: str, secret: str, expires_in: int = 600):
     RedisManager.set_json(f"2fa_setup:{username}", secret, expire=expires_in)
 
@@ -615,8 +633,10 @@ def render_success_page(username):
 
 def render_login_page(token, error=None):
     """หน้าเข้าสู่ระบบเพื่อผูก LINE · ปุ่ม Google มีไว้ให้คนที่สมัครด้วย Google ซึ่งไม่มีรหัสผ่าน"""
+    from routes.shared import get_or_create_csrf_token
     line_cfg = _get_line_login_config()
     return render_template("line_link.html", token=token, error_text=error,
+                           csrf_token=get_or_create_csrf_token(),
                            google_client_id=GOOGLE_AUTH_AVAILABLE and os.environ.get("GOOGLE_CLIENT_ID", "").strip(),
                            line_login=line_cfg and line_cfg.get("channel_id") not in (None, "", "2000000000"))
 
@@ -922,19 +942,7 @@ def api_login():
             
         # 🛡️ 2FA Intercept Check
         if settings.get("totp_enabled"):
-            # Instead of logging in fully, issue temporary 2FA token
-            pre_auth_token = _sec.token_urlsafe(32)
-            _2fa_pre_auth_set(pre_auth_token, settings.get("username_original", resolved_username), expires_in=300)
-            return jsonify({
-                "ok": True,
-                "require_2fa": True,
-                "requires_2fa": True,
-                "pre_auth_token": pre_auth_token,
-                "totp_type": settings.get("totp_type") or "authenticator",
-                "has_email": bool((settings.get("email") or "").strip()),
-                "email_masked": ((settings.get("email") or "")[:2] + "***@" + (settings.get("email") or "").split("@")[-1]) if "@" in (settings.get("email") or "") else "",
-                "has_org": True
-            })
+            return jsonify(_issue_2fa_challenge(settings, resolved_username))
 
         database.reset_failed_login(resolved_username)
         if resolved_username != username_raw:
@@ -1594,9 +1602,9 @@ def api_login_google():
             return jsonify({"ok": False, "error": "บัญชีผู้ใช้ของคุณถูกระงับการใช้งานชั่วคราวค่ะ"}), 403
         if settings.get("totp_enabled"):
             session.clear()
-            session["pending_2fa_user"] = username
-            session["pending_2fa_time"] = time.time()
-            return jsonify({"ok": True, "require_2fa": True, "totp_type": settings.get("totp_type") or "totp", "user": username})
+            _ch = _issue_2fa_challenge(settings, username)
+            session["pending_2fa_challenge"] = {**_ch, "expires_at": time.time() + 300}
+            return jsonify(_ch)
 
         session.clear()
         session.permanent = True
@@ -3976,8 +3984,8 @@ def line_login_callback():
                 return render_link_error("บัญชีผู้ใช้ของคุณถูกระงับการใช้งานชั่วคราวค่ะ", is_login=True), 403
             if settings.get("totp_enabled"):
                 session.clear()
-                session["pending_2fa_user"] = matched_user
-                session["pending_2fa_time"] = time.time()
+                _ch = _issue_2fa_challenge(settings, matched_user)
+                session["pending_2fa_challenge"] = {**_ch, "expires_at": time.time() + 300}
                 return redirect("/login?require_2fa=1")
             session.clear()
             session.permanent = True
@@ -4055,8 +4063,8 @@ def line_exchange_token():
         return redirect("/login?error=account_suspended")
     if settings.get("totp_enabled"):
         session.clear()
-        session["pending_2fa_user"] = username
-        session["pending_2fa_time"] = time.time()
+        _ch = _issue_2fa_challenge(settings, username)
+        session["pending_2fa_challenge"] = {**_ch, "expires_at": time.time() + 300}
         return redirect("/login?require_2fa=1")
     session.clear()
     session.permanent = True

@@ -344,13 +344,25 @@ def index():
     biz_profile = database.get_org_profile(org_id) if org_id else None
     org_info = database.get_org(org_id) if org_id else None
 
+    pending_2fa_challenge = None
+    if not user and request.path == "/login" and request.args.get("require_2fa") == "1":
+        import time as _t
+        _ch = session.pop("pending_2fa_challenge", None)
+        if isinstance(_ch, dict) and _ch.get("pre_auth_token") and float(_ch.get("expires_at") or 0) > _t.time():
+            pending_2fa_challenge = {
+                "pre_auth_token": _ch["pre_auth_token"],
+                "totp_type": _ch.get("totp_type") or "authenticator",
+                "has_email": bool(_ch.get("has_email")),
+                "email_masked": _ch.get("email_masked") or "",
+            }
+
     org_plan = billing.get_effective_plan(org_id) if org_id else "free"
     csrf_token = get_or_create_csrf_token()
     resp = make_response(render_template("index.html", google_client_id=google_client_id,
                            vapid_public_key=VAPID_PUBLIC_KEY, is_admin=is_admin, is_superadmin=is_superadmin,
                            is_org_admin=is_org_admin, line_bot_id=line_bot_id, biz_profile=biz_profile,
                            org_info=org_info, org_plan=org_plan, csrf_token=csrf_token,
-                           holidays=THAI_HOLIDAYS_2026))
+                           holidays=THAI_HOLIDAYS_2026, pending_2fa_challenge=pending_2fa_challenge))
     # Prevent browser caching so sidebar renders correctly after login
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp.headers["Pragma"] = "no-cache"

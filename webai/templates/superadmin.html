@@ -2425,6 +2425,7 @@ function openEditRowModal(rowIdxOrEscaped) {
     ? dbState.rows[rowIdxOrEscaped]
     : JSON.parse(decodeURIComponent(rowIdxOrEscaped));
   if (!row) return;
+  window._editingDbRow = row;
   const inputsHtml = dbState.columns.map(c => {
     const isPK = c.pk === 1;
     const val = row[c.name] !== null ? String(row[c.name]) : '';
@@ -2434,21 +2435,29 @@ function openEditRowModal(rowIdxOrEscaped) {
         <label class="mono" style="font-size:14px; font-weight:500; color:${isPK?'var(--link)':'var(--text)'}; display:block; margin-bottom:4px;">
           ${escHtml(c.name)} <span style="font-size:14px; font-weight:normal; color:var(--muted);">(${c.type})</span> ${isPK?'🔑':''}
         </label>
-        <input class="inp" id="db-field-${escHtml(c.name)}" type="${inputType}" value="${val.replace(/"/g, '&quot;')}" ${isPK?'disabled style="opacity:0.6;cursor:not-allowed;"':''}>
+        <input class="inp" id="db-field-${escHtml(c.name)}" type="${inputType}" value="${escHtml(val)}" ${isPK?'disabled style="opacity:0.6;cursor:not-allowed;"':''}>
       </div>
     `;
   }).join('');
   
   const footerHtml = `
     <button class="btn btn-ghost" onclick="closeModal()">ยกเลิก</button>
-    <button class="btn btn-primary" onclick="submitEditRow('${rowEscaped}')">อัปเดตข้อมูล</button>
+    <button class="btn btn-primary" onclick="submitEditRow()">อัปเดตข้อมูล</button>
   `;
   
   showModal(`แก้ไขข้อมูลตาราง ${dbState.currentTable}`, `<div style="max-height:60vh; overflow-y:auto; padding-right:4px;">${inputsHtml}</div>`, footerHtml);
 }
 
-async function submitEditRow(rowEscaped) {
-  const row = JSON.parse(decodeURIComponent(rowEscaped));
+async function submitEditRow(rowIdxOrEscaped) {
+  const row = typeof rowIdxOrEscaped === 'number'
+    ? dbState.rows[rowIdxOrEscaped]
+    : (typeof rowIdxOrEscaped === 'string'
+        ? JSON.parse(decodeURIComponent(rowIdxOrEscaped))
+        : window._editingDbRow);
+  if (!row) {
+    toast('ไม่พบข้อมูลแถวที่ต้องการแก้ไข กรุณาเปิดใหม่อีกครั้ง', 'error');
+    return;
+  }
   const pk_cols = {};
   const fields = {};
   

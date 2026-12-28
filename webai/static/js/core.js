@@ -1088,7 +1088,8 @@ class AutoSessionLockManager {
     if (!this.enabled) return;
 
     // Only lock if user is authenticated (not on login screen)
-    if (window._userAuthed || document.getElementById('view-chat')) {
+    const loginOv = document.getElementById('loginOverlay');
+    if (window._userAuthed === true && (!loginOv || loginOv.classList.contains('hidden'))) {
       this.timer = setTimeout(() => this.lockScreen(), this.timeoutMs);
     }
   }
