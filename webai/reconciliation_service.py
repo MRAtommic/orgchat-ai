@@ -62,7 +62,12 @@ class ReconciliationService:
 
         df_mp = pd.DataFrame(mp_rows)
         if not df_mp.empty:
-            df_mp = df_mp.drop_duplicates(subset='mp_order_id', keep='first')
+            # Sum multi-item rows per order (especially Lazada which exports 1 row per item)
+            df_mp = df_mp.groupby('mp_order_id', as_index=False).agg({
+                'status_mp': 'first',
+                'platform': 'first',
+                'amount_mp': 'sum',
+            })
         print(f"[RECON] Marketplace orders loaded: {len(df_mp)}")
 
         # ═══════════════════════════════════════
@@ -200,12 +205,14 @@ class ReconciliationService:
                 result = pd.concat([result, manual_ship], ignore_index=True)
 
         if not result.empty and not df_peak.empty and 'shipnity_id' in result.columns:
-            result = pd.merge(result, df_peak, on='shipnity_id', how='left')
+            _peak_non_blank = df_peak[df_peak['shipnity_id'].astype(str).str.strip() != '']
+            if not _peak_non_blank.empty:
+                result = pd.merge(result, _peak_non_blank, on='shipnity_id', how='left')
         
-        # Orphaned PEAK entries
-        if not df_peak.empty and not df_ship.empty:
-            all_ship_ids = set(df_ship['shipnity_id'].tolist())
-            orphan_peak = df_peak[~df_peak['shipnity_id'].isin(all_ship_ids)].copy()
+        # Orphaned PEAK entries (include even when df_ship is empty)
+        if not df_peak.empty:
+            all_ship_ids = set(df_ship['shipnity_id'].tolist()) if not df_ship.empty else set()
+            orphan_peak = df_peak[(df_peak['shipnity_id'].astype(str).str.strip() == '') | (~df_peak['shipnity_id'].isin(all_ship_ids))].copy()
             if not orphan_peak.empty:
                 orphan_peak['mp_order_id'] = ''
                 orphan_peak['status_mp'] = ''
@@ -234,8 +241,10 @@ class ReconciliationService:
             has_mp = bool(mp_id and mp_id not in ['', 'nan', 'None'])
             
             status_peak = str(row.get('status_peak', '')).strip()
-            amt_peak = float(row.get('amount_peak', 0) or 0)
-            amt_ship = float(row.get('amount_shipnity', 0) or 0)
+            _raw_peak = row.get('amount_peak', 0)
+            _raw_ship = row.get('amount_shipnity', 0)
+            amt_peak = 0.0 if pd.isna(_raw_peak) or _raw_peak in ('', None) else float(_raw_peak)
+            amt_ship = 0.0 if pd.isna(_raw_ship) or _raw_ship in ('', None) else float(_raw_ship)
 
             is_cancelled = status_mp in ['ยกเลิกแล้ว', 'ยกเลิก', 'cancelled', 'canceled', 'คืนเงิน/คืนสินค้า', 'returned']
             
@@ -268,9 +277,9 @@ class ReconciliationService:
             if not has_mp and has_shipnity and not is_peak_ref:
                 issues.append("📦 รายการ Manual จาก Shipnity (ไม่ผ่าน Marketplace)")
 
-            # Case 6: Amount mismatch between Shipnity and PEAK
+            # Case 6: Amount mismatch between Shipnity and PEAK (also catch 5000 vs 0!)
             if has_shipnity and not is_peak_ref and has_peak and not is_cancelled:
-                if amt_ship > 0 and amt_peak > 0 and abs(amt_ship - amt_peak) > AMOUNT_TOLERANCE:
+                if (amt_ship > 0 or amt_peak > 0) and abs(amt_ship - amt_peak) > AMOUNT_TOLERANCE:
                     diff = amt_ship - amt_peak
                     issues.append(f"💰 ยอดเงินไม่ตรง (Shipnity: {amt_ship:,.0f} / PEAK: {amt_peak:,.0f} / ต่าง: {diff:+,.0f})")
 
@@ -324,15 +333,17 @@ class ReconciliationService:
             financial['total_shipnity_sales'] = float(df_ship['amount_shipnity'].sum())
 
         if not df_peak.empty:
-            if 'amount_peak' in df_peak.columns:
-                financial['total_peak_amount'] = float(df_peak['amount_peak'].sum())
-            if 'tax_amount' in df_peak.columns:
-                financial['total_peak_tax'] = float(df_peak['tax_amount'].sum())
+            # Exclude cancelled PEAK invoices from financial revenue/tax totals
+            _active_peak = df_peak[~df_peak['status_peak'].astype(str).str.lower().str.contains('ยกเลิก|cancel', na=False)] if 'status_peak' in df_peak.columns else df_peak
+            if 'amount_peak' in _active_peak.columns:
+                financial['total_peak_amount'] = float(_active_peak['amount_peak'].sum())
+            if 'tax_amount' in _active_peak.columns:
+                financial['total_peak_tax'] = float(_active_peak['tax_amount'].sum())
 
         financial['amount_diff'] = financial['total_shipnity_sales'] - financial['total_peak_amount']
 
         if not df_mp.empty:
-            cancelled_statuses = ['ยกเลิกแล้ว', 'ยกเลิก', 'cancelled', 'canceled', 'returned']
+            cancelled_statuses = ['ยกเลิกแล้ว', 'ยกเลิก', 'cancelled', 'canceled', 'คืนเงิน/คืนสินค้า', 'returned']
             financial['mp_cancelled'] = int(df_mp[df_mp['status_mp'].str.lower().isin(cancelled_statuses)].shape[0])
             financial['mp_completed'] = int(len(df_mp) - financial['mp_cancelled'])
 

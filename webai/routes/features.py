@@ -79,7 +79,10 @@ def quotation_create():
     data["created_by"] = _user()
     if not data.get("customer_name"):
         return jsonify({"ok": False, "error": "กรุณากรอกชื่อลูกค้า"}), 400
-    qid = database.quotation_create(org_id, data)
+    try:
+        qid = database.quotation_create(org_id, data)
+    except ValueError as ve:
+        return jsonify({"ok": False, "error": str(ve)}), 400
     q = database.quotation_get(qid, org_id)
     database.log_event(f"Quotation created: {q['quotation_no']}", user=_user(), org_id=org_id)
     return jsonify({"ok": True, "id": qid, "quotation": q})
@@ -101,10 +104,21 @@ def quotation_get(qid):
 @login_required
 def quotation_update(qid):
     org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขใบเสนอราคาและใบแจ้งหนี้"}), 403
+    existing = database.quotation_get(qid, org_id)
+    if not existing:
+        return jsonify({"ok": False, "error": "ไม่พบเอกสาร"}), 404
+    if existing.get("status") in ("paid", "approved"):
+        return jsonify({"ok": False, "error": "เอกสารถูกล็อกแล้ว (อนุมัติ/ชำระเงินแล้ว) ไม่สามารถแก้ไขย้อนหลังได้"}), 409
     data = request.get_json(force=True) or {}
-    ok = database.quotation_update(qid, org_id, data)
+    try:
+        ok = database.quotation_update(qid, org_id, data)
+    except ValueError as ve:
+        return jsonify({"ok": False, "error": str(ve)}), 400
     if not ok:
         return jsonify({"ok": False, "error": "ไม่พบ quotation หรือไม่มีสิทธิ์"}), 404
+    database.log_audit_event(_user(), "QUOTATION_UPDATE", f"Updated quotation #{qid} ({existing.get('quotation_no', '')})", request.remote_addr or "", org_id)
     return jsonify({"ok": True})
 
 
@@ -112,12 +126,18 @@ def quotation_update(qid):
 @login_required
 def quotation_delete(qid):
     org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ลบเอกสารขาย"}), 403
     record = database.quotation_get(qid, org_id)
     if not record:
         return jsonify({"ok": False, "error": "ไม่พบเอกสาร"}), 404
+    if record.get("status") in ("paid", "approved"):
+        return jsonify({"ok": False, "error": "ไม่สามารถลบเอกสารที่อนุมัติหรือชำระเงินแล้วได้"}), 409
     if not _is_org_admin_or_creator(org_id, record.get("created_by", "")):
         return jsonify({"ok": False, "error": "เฉพาะผู้สร้างหรือ Admin องค์กรเท่านั้นที่ลบได้"}), 403
     ok = database.quotation_delete(qid, org_id)
+    if ok:
+        database.log_audit_event(_user(), "QUOTATION_DELETE", f"Deleted quotation #{qid} ({record.get('quotation_no', '')})", request.remote_addr or "", org_id)
     return jsonify({"ok": ok})
 
 
@@ -290,6 +310,8 @@ def crm_customers_get(cid):
 @login_required
 def crm_customers_update(cid):
     org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขข้อมูลลูกค้า (CRM)"}), 403
     data = request.get_json(force=True) or {}
     name = (data.get('name') or '').strip()
     if not name:
@@ -302,6 +324,8 @@ def crm_customers_update(cid):
 @login_required
 def crm_customers_delete(cid):
     org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ลบข้อมูลลูกค้า (CRM)"}), 403
     record = database.crm_customer_get(cid, org_id)
     if not record:
         return jsonify({"ok": False, "error": "ไม่พบข้อมูล"}), 404
@@ -328,6 +352,8 @@ def crm_deals_list():
 @_limiter.limit("30 per minute")
 def crm_deals_create():
     org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้าง Deal (CRM)"}), 403
     data = request.get_json(force=True) or {}
     if not data.get("title"):
         return jsonify({"ok": False, "error": "กรุณากรอกชื่อ deal"}), 400
@@ -340,6 +366,8 @@ def crm_deals_create():
 @login_required
 def crm_deals_update(did):
     org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไข Deal (CRM)"}), 403
     data = request.get_json(force=True) or {}
     ok = database.crm_deal_update(did, org_id, data)
     return jsonify({"ok": ok})
@@ -349,6 +377,8 @@ def crm_deals_update(did):
 @login_required
 def crm_deals_delete(did):
     org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ลบ Deal (CRM)"}), 403
     if not _is_org_admin_or_creator(org_id, "__nobody__"):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่ลบ Deal ได้"}), 403
     ok = database.crm_deal_delete(did, org_id)
@@ -381,26 +411,42 @@ def wht_summary():
     if not can_access_financial(org_id, _user()):
         return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือผู้มีสิทธิ์การเงินเท่านั้นที่ดูข้อมูล 50 ทวิได้"}), 403
     year_month = request.args.get("ym", date.today().strftime("%Y-%m"))
+    conn = None
     try:
         conn = database._get_conn()
         conn.row_factory = __import__('sqlite3').Row
         rows = conn.execute("""
             SELECT vendor_name, vendor_tax_id, wht_type, wht_rate, wht_amount, amount,
-                   expense_date, description
+                   expense_date, description, status
             FROM expense_claims
             WHERE org_id=? AND wht_amount > 0
-              AND strftime('%Y-%m', expense_date) = ?
+              AND lower(COALESCE(status, '')) IN ('approved', 'paid')
             ORDER BY expense_date
-        """, (org_id, year_month)).fetchall()
-        conn.close()
-        items = [dict(r) for r in rows]
+        """, (org_id,)).fetchall()
+        items = []
+        for r in rows:
+            d_raw = str(r["expense_date"] or "").strip()
+            # Match YYYY-MM (ISO) or DD/MM/YYYY (Thai/local)
+            matched = d_raw.startswith(year_month)
+            if not matched and "/" in d_raw:
+                parts = d_raw.split("/")
+                if len(parts) == 3 and len(parts[2]) >= 4:
+                    yr = int(parts[2][:4])
+                    if yr > 2400:
+                        yr -= 543
+                    matched = f"{yr:04d}-{int(parts[1]):02d}" == year_month
+            if matched:
+                items.append(dict(r))
         total_wht = sum(float(i.get("wht_amount") or 0) for i in items)
         total_base = sum(float(i.get("amount") or 0) for i in items)
         return jsonify({"ok": True, "items": items, "total_wht": total_wht,
                         "total_base": total_base, "year_month": year_month})
     except Exception as e:
         logger.error(f"[WHT summary] {e}", exc_info=True)
-        return jsonify({"ok": True, "items": [], "total_wht": 0, "total_base": 0, "year_month": year_month})
+        return jsonify({"ok": False, "error": "ไม่สามารถดึงข้อมูลหัก ณ ที่จ่ายได้ กรุณาลองใหม่"}), 500
+    finally:
+        if conn:
+            conn.close()
 
 
 @features_bp.route("/api/wht/pdf", methods=["POST"])
@@ -414,6 +460,7 @@ def wht_pdf():
     year_month = data.get("year_month", date.today().strftime("%Y-%m"))
     org_profile = database.get_org_profile(org_id) or {}
 
+    conn = None
     try:
         conn = database._get_conn()
         conn.row_factory = __import__('sqlite3').Row
@@ -421,11 +468,22 @@ def wht_pdf():
             SELECT vendor_name, vendor_tax_id, wht_type, wht_rate, wht_amount, amount, expense_date, description
             FROM expense_claims
             WHERE org_id=? AND wht_amount > 0
-              AND strftime('%Y-%m', expense_date) = ?
+              AND lower(COALESCE(status, '')) IN ('approved', 'paid')
             ORDER BY expense_date
-        """, (org_id, year_month)).fetchall()
-        conn.close()
-        items = [dict(r) for r in rows]
+        """, (org_id,)).fetchall()
+        items = []
+        for r in rows:
+            d_raw = str(r["expense_date"] or "").strip()
+            matched = d_raw.startswith(year_month)
+            if not matched and "/" in d_raw:
+                parts = d_raw.split("/")
+                if len(parts) == 3 and len(parts[2]) >= 4:
+                    yr = int(parts[2][:4])
+                    if yr > 2400:
+                        yr -= 543
+                    matched = f"{yr:04d}-{int(parts[1]):02d}" == year_month
+            if matched:
+                items.append(dict(r))
 
         from fpdf import FPDF
         pdf = FPDF()
@@ -470,7 +528,8 @@ def wht_pdf():
             wht_type_map = {"0.75": "ค่าจ้างแรงงาน", "1": "ค่าขนส่ง", "2": "ค่าโฆษณา",
                             "3": "ค่าบริการ", "5": "ค่าเช่า", "10": "วิชาชีพอิสระ", "15": "เงินปันผล"}
             wht_rate = float(item.get("wht_rate") or 0)
-            wht_type = item.get("wht_type") or wht_type_map.get(str(int(wht_rate)), "ค่าบริการ")
+            rate_key = f"{wht_rate:g}"
+            wht_type = item.get("wht_type") or wht_type_map.get(rate_key, "ค่าบริการ")
             base = float(item.get("amount") or 0)
             wht  = float(item.get("wht_amount") or 0)
             total_base += base
@@ -479,7 +538,7 @@ def wht_pdf():
             pdf.cell(cols[1], 6, str(item.get("vendor_tax_id",""))[:15], border=1, align="C")
             pdf.cell(cols[2], 6, wht_type[:14], border=1)
             pdf.cell(cols[3], 6, f"{base:,.2f}", border=1, align="R")
-            pdf.cell(cols[4], 6, f"{wht_rate:.0f}%", border=1, align="C")
+            pdf.cell(cols[4], 6, f"{rate_key}%", border=1, align="C")
             pdf.cell(cols[5], 6, f"{wht:,.2f}", border=1, align="R")
             pdf.ln()
 
@@ -504,6 +563,9 @@ def wht_pdf():
     except Exception as e:
         logger.error(f"[WHT PDF] {e}", exc_info=True)
         return jsonify({"ok": False, "error": "สร้าง PDF ไม่สำเร็จ"}), 500
+    finally:
+        if conn:
+            conn.close()
 
 
 # ══════════════════════════════════════════════════════════════

@@ -93,39 +93,46 @@ def sync_single_offline_upload(item: dict) -> tuple[bool, str]:
             content = f.read()
             
         google_manager.set_context(username=username, org_id=org_id)
-        
-        # 1. Upload to Google Drive
-        drive_link, upload_err = google_manager.upload_file(
-            content, original_filename, mimetype,
-            folder_id=folder_id, org_id=org_id, username=username
-        )
-        
-        if not drive_link:
-            err = f"Drive upload failed: {upload_err}"
-            database.update_offline_upload_status(upload_id, "failed", error_message=err)
-            return False, err
-            
-        # 2. Log to Google Sheets
-        log_data = {
-            "file_link": drive_link,
-            "summary": analysis.get("summary", f"Synced: {original_filename}") if analysis else f"Synced: {original_filename}",
-            "original_filename": original_filename,
-            "extracted_data": extracted_data,
-            "line_sender_name": line_sender_name,
-            "verification_status": verification_status
-        }
-        log_res = google_manager.log_expense(log_data, org_id=org_id, username=username)
-        sheets_row = log_res.get("row") if log_res else None
-        
-        # 3. Mark as synced in database
-        database.update_offline_upload_status(
-            upload_id=upload_id,
-            sync_status="synced",
-            drive_link=drive_link,
-            sheets_row=sheets_row
-        )
-        logger.info(f"✅ [OfflineStorage] Successfully synced item #{upload_id} to Drive & Sheets ({drive_link})")
-        return True, "Synced successfully"
+        try:
+            # 1. Upload to Google Drive (skip if already uploaded in prior attempt)
+            drive_link = item.get("drive_link")
+            if not drive_link:
+                drive_link, upload_err = google_manager.upload_file(
+                    content, original_filename, mimetype,
+                    folder_id=folder_id, org_id=org_id, username=username
+                )
+                if not drive_link:
+                    err = f"Drive upload failed: {upload_err}"
+                    database.update_offline_upload_status(upload_id, "failed", error_message=err)
+                    return False, err
+
+            # 2. Log to Google Sheets
+            log_data = {
+                "file_link": drive_link,
+                "summary": analysis.get("summary", f"Synced: {original_filename}") if analysis else f"Synced: {original_filename}",
+                "original_filename": original_filename,
+                "extracted_data": extracted_data,
+                "line_sender_name": line_sender_name,
+                "verification_status": verification_status
+            }
+            log_res = google_manager.log_expense(log_data, org_id=org_id, username=username)
+            if not log_res or (isinstance(log_res, dict) and log_res.get("ok") is False):
+                err_msg = (log_res.get("error") if isinstance(log_res, dict) else "Sheets logging returned empty") or "Sheets logging failed"
+                database.update_offline_upload_status(upload_id, "failed", drive_link=drive_link, error_message=f"Sheets sync failed: {err_msg}")
+                return False, err_msg
+            sheets_row = log_res.get("row") if isinstance(log_res, dict) else None
+
+            # 3. Mark as synced in database
+            database.update_offline_upload_status(
+                upload_id=upload_id,
+                sync_status="synced",
+                drive_link=drive_link,
+                sheets_row=sheets_row
+            )
+            logger.info(f"✅ [OfflineStorage] Successfully synced item #{upload_id} to Drive & Sheets ({drive_link})")
+            return True, "Synced successfully"
+        finally:
+            google_manager.clear_context()
         
     except Exception as e:
         logger.error(f"❌ [OfflineStorage] Error syncing item #{upload_id}: {e}")

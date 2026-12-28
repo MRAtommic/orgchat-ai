@@ -466,51 +466,159 @@ def get_cash_flow_projection(org_id=1):
 
 
 
-def add_expense_claim(line_user_id, username, vendor, amount, expense_date, file_link):
+def add_expense_claim(line_user_id, username, vendor, amount, expense_date, file_link, org_id=1,
+                      vendor_name=None, vendor_tax_id=None, wht_type=None, wht_rate=0, wht_amount=0, description=""):
+    try:
+        amt = float(amount or 0)
+    except (TypeError, ValueError):
+        raise ValueError("จำนวนเงินไม่ถูกต้อง")
+    if amt < 0:
+        raise ValueError("จำนวนเงินต้องไม่ติดลบ")
     conn = _get_conn()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO expense_claims (line_user_id, username, vendor, amount, expense_date, file_link)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (line_user_id, username, vendor, amount, expense_date, file_link))
-    claim_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return claim_id
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO expense_claims (org_id, line_user_id, username, vendor, vendor_name, vendor_tax_id,
+                amount, wht_type, wht_rate, wht_amount, expense_date, description, file_link)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (org_id, line_user_id, username, vendor, vendor_name or vendor, vendor_tax_id or "",
+              amt, wht_type or "", float(wht_rate or 0), float(wht_amount or 0), expense_date, description or "", file_link))
+        claim_id = cursor.lastrowid
+        conn.commit()
+        return claim_id
+    finally:
+        conn.close()
 
 
+def _recalculate_quotation_totals(data: dict) -> dict:
+    """Server-side authoritative calculation of subtotal, VAT, WHT, and total using Decimal."""
+    from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
+    def _dec(v, default="0"):
+        try:
+            d = Decimal(str(v if v is not None and str(v).strip() != "" else default))
+            return d
+        except (InvalidOperation, ValueError, TypeError):
+            return Decimal(default)
 
+    items = data.get("items") or []
+    if not isinstance(items, list):
+        items = []
+    q2 = Decimal("0.01")
+    subtotal = Decimal("0")
+    clean_items = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        qty = _dec(it.get("qty", it.get("quantity", 1)), "1")
+        price = _dec(it.get("price", it.get("unit_price", 0)), "0")
+        if qty < 0 or price < 0:
+            raise ValueError("จำนวนสินค้าและราคาต่อหน่วยต้องไม่ติดลบ")
+        line_total = (qty * price).quantize(q2, rounding=ROUND_HALF_UP)
+        subtotal += line_total
+        c_it = dict(it)
+        c_it["qty"] = float(qty)
+        c_it["price"] = float(price)
+        c_it["amount"] = float(line_total)
+        clean_items.append(c_it)
 
+    if not clean_items and data.get("subtotal") is not None:
+        subtotal = _dec(data.get("subtotal"), "0")
+        if subtotal < 0:
+            raise ValueError("ยอดรวมย่อยต้องไม่ติดลบ")
 
+    discount = _dec(data.get("discount", 0), "0")
+    if discount < 0:
+        raise ValueError("ส่วนลดต้องไม่ติดลบ")
+    if discount > subtotal:
+        discount = subtotal
+
+    vat_rate = _dec(data.get("vat_rate", 7), "7")
+    wht_rate = _dec(data.get("wht_rate", 0), "0")
+    if vat_rate < 0 or vat_rate > 100 or wht_rate < 0 or wht_rate > 100:
+        raise ValueError("อัตราภาษีไม่ถูกต้อง")
+
+    after_discount = (subtotal - discount).quantize(q2, rounding=ROUND_HALF_UP)
+    vat_amount = (after_discount * vat_rate / Decimal("100")).quantize(q2, rounding=ROUND_HALF_UP)
+    wht_amount = (after_discount * wht_rate / Decimal("100")).quantize(q2, rounding=ROUND_HALF_UP)
+    total = (after_discount + vat_amount - wht_amount).quantize(q2, rounding=ROUND_HALF_UP)
+
+    out = dict(data)
+    out["items"] = clean_items
+    out["subtotal"] = float(subtotal)
+    out["discount"] = float(discount)
+    out["vat_rate"] = float(vat_rate)
+    out["vat_amount"] = float(vat_amount)
+    out["wht_rate"] = float(wht_rate)
+    out["wht_amount"] = float(wht_amount)
+    out["total"] = float(total)
+    return out
 
 
 def quotation_create(org_id: int, data: dict) -> int:
+    data = _recalculate_quotation_totals(data)
     conn = _get_conn()
-    cur = conn.cursor()
-    # auto-generate quotation number
-    ym = __import__('datetime').date.today().strftime('%Y%m')
-    prefix = 'INV' if data.get('type') == 'invoice' else 'QT'
-    cur.execute("SELECT COUNT(*) FROM quotations WHERE org_id=? AND strftime('%Y%m', created_at)=?", (org_id, ym))
-    seq = (cur.fetchone()[0] or 0) + 1
-    qno = data.get('quotation_no') or f"{prefix}{ym}{seq:03d}"
-    cur.execute("""
-        INSERT INTO quotations (org_id, quotation_no, type, customer_name, customer_company,
-            customer_address, customer_tax_id, customer_email, customer_phone,
-            items, subtotal, discount, vat_rate, vat_amount, wht_rate, wht_amount, total,
-            status, notes, valid_until, created_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (org_id, qno, data.get('type','quotation'), data.get('customer_name',''),
-         data.get('customer_company',''), data.get('customer_address',''),
-         data.get('customer_tax_id',''), data.get('customer_email',''), data.get('customer_phone',''),
-         __import__('json').dumps(data.get('items',[])),
-         data.get('subtotal',0), data.get('discount',0), data.get('vat_rate',7),
-         data.get('vat_amount',0), data.get('wht_rate',0), data.get('wht_amount',0),
-         data.get('total',0), data.get('status','draft'), data.get('notes',''),
-         data.get('valid_until',''), data.get('created_by',''))
-    )
-    qid = cur.lastrowid
-    conn.commit(); conn.close()
-    return qid
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS doc_sequences (
+                org_id INTEGER NOT NULL,
+                prefix TEXT NOT NULL,
+                ym TEXT NOT NULL,
+                last_seq INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (org_id, prefix, ym)
+            )
+        """)
+        ym = __import__('datetime').date.today().strftime('%Y%m')
+        prefix = 'INV' if data.get('type') == 'invoice' else 'QT'
+        if data.get('quotation_no'):
+            qno = str(data['quotation_no']).strip()
+        else:
+            # Atomic monotonic sequence (never reuses numbers after deletion or concurrent creates)
+            cur.execute("SELECT last_seq FROM doc_sequences WHERE org_id=? AND prefix=? AND ym=?", (org_id, prefix, ym))
+            row_seq = cur.fetchone()
+            if row_seq is None:
+                # Seed from highest existing number in quotations for this org/prefix/ym
+                cur.execute(
+                    "SELECT quotation_no FROM quotations WHERE org_id=? AND quotation_no LIKE ?",
+                    (org_id, f"{prefix}{ym}%"),
+                )
+                max_existing = 0
+                for (existing_no,) in cur.fetchall():
+                    tail = str(existing_no or "")[len(prefix) + len(ym):]
+                    if tail.isdigit():
+                        max_existing = max(max_existing, int(tail))
+                seq = max_existing + 1
+                cur.execute(
+                    "INSERT INTO doc_sequences (org_id, prefix, ym, last_seq) VALUES (?,?,?,?)",
+                    (org_id, prefix, ym, seq),
+                )
+            else:
+                seq = int(row_seq[0]) + 1
+                cur.execute(
+                    "UPDATE doc_sequences SET last_seq = ? WHERE org_id=? AND prefix=? AND ym=?",
+                    (seq, org_id, prefix, ym),
+                )
+            qno = f"{prefix}{ym}{seq:03d}"
+        cur.execute("""
+            INSERT INTO quotations (org_id, quotation_no, type, customer_name, customer_company,
+                customer_address, customer_tax_id, customer_email, customer_phone,
+                items, subtotal, discount, vat_rate, vat_amount, wht_rate, wht_amount, total,
+                status, notes, valid_until, created_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (org_id, qno, data.get('type','quotation'), data.get('customer_name',''),
+             data.get('customer_company',''), data.get('customer_address',''),
+             data.get('customer_tax_id',''), data.get('customer_email',''), data.get('customer_phone',''),
+             __import__('json').dumps(data.get('items',[])),
+             data.get('subtotal',0), data.get('discount',0), data.get('vat_rate',7),
+             data.get('vat_amount',0), data.get('wht_rate',0), data.get('wht_amount',0),
+             data.get('total',0), data.get('status','draft'), data.get('notes',''),
+             data.get('valid_until',''), data.get('created_by',''))
+        )
+        qid = cur.lastrowid
+        conn.commit()
+        return qid
+    finally:
+        conn.close()
 
 def quotation_list(org_id: int, status: str = None, type_: str = None) -> list:
     conn = _get_conn(); conn.row_factory = sqlite3.Row; cur = conn.cursor()

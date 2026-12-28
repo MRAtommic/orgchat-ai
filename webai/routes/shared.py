@@ -601,16 +601,18 @@ def can_view_knowledge_base():
     return has_org_permission(org_id, user, "can_view_kb")
 
 def user_can_access_kb_file(user, org_id, file_info) -> bool:
-    """สิทธิ์เข้าถึงไฟล์ในคลังความรู้ = เห็นหมวดของไฟล์นั้น (รวมสิทธิ์ตามแผนก)
-    ไฟล์ที่ไม่มีหมวด = ทุกคนในองค์กรเห็น, แอดมินระบบ/แอดมินองค์กรเห็นทุกไฟล์
-    ใช้กับทุกเส้นทางที่ส่งเนื้อหาไฟล์ตรงๆ (ดู/ดาวน์โหลด/พรีวิว/CSV/TXT) ไม่ใช่แค่ตอนค้นหา RAG"""
+    """สิทธิ์เข้าถึงไฟล์ในคลังความรู้ = มีสิทธิ์ can_view_kb และเห็นหมวดของไฟล์นั้น (รวมสิทธิ์ตามแผนก)"""
     if not user or not file_info:
         return False
-    cat = str(file_info.get("category_id") or "").strip()
-    if not cat:
-        return True
     try:
-        if session.get("role") == "admin" or database.is_org_admin(org_id, user):
+        if is_platform_superadmin(user) or (org_id and database.is_org_owner(org_id, user)):
+            return True
+        if not has_org_permission(org_id, user, "can_view_kb"):
+            return False
+        cat = str(file_info.get("category_id") or "").strip()
+        if not cat:
+            return True
+        if is_effective_org_admin(org_id, user):
             return True
         visible = {str(c["id"]) for c in database.get_categories(user, org_id=org_id)}
         return cat in visible
@@ -637,14 +639,16 @@ def get_rag_filter(username, org_id=None):
     if not username:
         return None
 
-    user_settings = database.get_user_setting(username, org_id=org_id)
-    user_role = user_settings.get("role") or user_settings.get("org_role")
-    if user_role in ("admin", "superadmin", "owner") or (org_id is not None and database.is_org_admin(org_id, username)):
+    if is_platform_superadmin(username) or (org_id is not None and database.is_org_owner(org_id, username)):
         if org_id is not None:
             return {"organization_id": org_id}
-        # 🛡️ Admin with no org context: return restrictive filter (match nothing)
-        # Previously returned None which disabled filtering entirely
         return {"organization_id": -1}  # Impossible org_id → returns no results
+
+    if org_id is not None and not has_org_permission(org_id, username, "can_view_kb"):
+        return {"organization_id": -1}
+
+    if org_id is not None and is_effective_org_admin(org_id, username):
+        return {"organization_id": org_id}
 
     cats = database.get_categories(username, org_id=org_id)
     allowed_ids = []

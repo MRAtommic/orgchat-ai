@@ -153,6 +153,8 @@ def import_members():
     max_users = -1 if quota.get("is_unlimited") else int(quota.get("max_users") or 5)
     min_len = org_security.get_policy(org_id)["min_password_length"]
 
+    from routes.shared import is_platform_superadmin
+    _is_owner = is_platform_superadmin(me) or database.is_org_owner(org_id, me)
     report, created = [], 0
     for i, raw in enumerate(rows, start=1):
         row = {str(k).strip().lower(): (str(v).strip() if v is not None else "") for k, v in (raw or {}).items()}
@@ -160,7 +162,8 @@ def import_members():
         email = (row.get("email") or row.get("อีเมล") or "").lower()
         display = row.get("display_name") or row.get("name") or row.get("ชื่อ") or username
         dept = row.get("department") or row.get("แผนก") or "General"
-        role = "admin" if (row.get("role") or "").lower() == "admin" else "member"
+        want_admin = (row.get("role") or "").lower() == "admin"
+        role = "admin" if (want_admin and _is_owner) else "member"
         entry = {"row": i, "username": username, "email": email, "status": "", "temp_password": ""}
         if not _USERNAME_RE.match(username):
             entry["status"] = "ข้าม: ชื่อผู้ใช้ต้องเป็น a-z 0-9 _ . - ยาว 3-32 ตัว"

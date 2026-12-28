@@ -48,15 +48,25 @@ def is_safe_url(url: str) -> tuple[bool, str]:
         if hostname.lower() in BLOCKED_HOSTNAMES:
             return False, f"Access to host '{hostname}' is blocked for security."
 
-        # Check IP if hostname is an IP address
+        # Resolve DNS and check ALL resolved IPs against private/internal networks
+        import socket as _sock
         try:
             ip_obj = ipaddress.ip_address(hostname)
+            resolved_ips = [ip_obj]
+        except ValueError:
+            try:
+                infos = _sock.getaddrinfo(hostname, None)
+                resolved_ips = [ipaddress.ip_address(info[4][0]) for info in infos]
+            except Exception:
+                return False, f"Could not resolve hostname '{hostname}'."
+        if not resolved_ips:
+            return False, f"No IP address resolved for '{hostname}'."
+        for ip_obj in resolved_ips:
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
+                return False, f"Access to internal IP {ip_obj} is blocked."
             for net in BLOCKED_IP_RANGES:
                 if ip_obj in net:
                     return False, f"Access to private IP range {net} is blocked."
-        except ValueError:
-            # It's a regular domain name
-            pass
 
         return True, "Safe"
     except Exception as e:

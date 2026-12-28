@@ -1038,7 +1038,7 @@ async function runSaFimScan() {
       if (issues.length === 0) {
         box.innerHTML = `<span style="color:var(--text); font-weight:500;">การตรวจสอบสมบูรณ์:</span> ตรวจสอบไฟล์ระบบและคลังความรู้ทั้งหมด ${data.total_scanned} ไฟล์ ทั้งหมดผ่านการตรวจสอบ SHA-256 ไม่พบการดัดแปลง`;
       } else {
-        box.innerHTML = `<span style="color:var(--error); font-weight:500;">ตรวจพบความผิดปกติ (${issues.length} ไฟล์):</span><br>` + issues.map(f => `${f.file}: ${escHtml(f.status)}`).join('<br>');
+        box.innerHTML = `<span style="color:var(--error); font-weight:500;">ตรวจพบความผิดปกติ (${issues.length} ไฟล์):</span><br>` + issues.map(f => `${escHtml(f.file)}: ${escHtml(f.status)}`).join('<br>');
       }
     } else {
       box.innerText = 'สแกนล้มเหลว: ' + (data.error || 'Server error');
@@ -1062,11 +1062,19 @@ async function runSaKbScan() {
     const res = await fetch('/api/kb/anomalies');
     const data = await res.json();
     if (data.ok) {
-      const count = data.duplicate_count || 0;
-      if (count === 0) {
-        box.innerHTML = `<span style="color:var(--text); font-weight:500;">คลังข้อมูลสมบูรณ์:</span> ตรวจสอบเอกสารทั้งหมด ${data.total_files} ฉบับ ไม่พบไฟล์ซ้ำซ้อนหรือความผิดปกติของขนาด Chunks`;
+      const count = data.duplicate_groups_count ?? data.duplicate_count ?? 0;
+      const totalFiles = data.total_scanned ?? data.total_files ?? 0;
+      const anomCount = data.anomalies_count ?? 0;
+      if (count === 0 && anomCount === 0) {
+        box.innerHTML = `<span style="color:var(--text); font-weight:500;">คลังข้อมูลสมบูรณ์:</span> ตรวจสอบเอกสารทั้งหมด ${escHtml(totalFiles)} ฉบับ ไม่พบไฟล์ซ้ำซ้อนหรือความผิดปกติของขนาด Chunks`;
       } else {
-        box.innerHTML = `<span style="color:var(--text); font-weight:500;">พบไฟล์ซ้ำ ${count} กลุ่ม:</span><br>` + (data.duplicates || []).map(d => `Hash: ${d.hash.substring(0, 12)}... (${d.files.join(', ')})`).join('<br>');
+        const dupHtml = (data.duplicates || []).map(d => {
+          const h = String(d.sha256 || d.hash || '').substring(0, 12);
+          const fnames = (d.files || []).map(f => escHtml(typeof f === 'string' ? f : (f.name || f.file_id || ''))).join(', ');
+          return `Hash: ${escHtml(h)}... (${fnames})`;
+        }).join('<br>');
+        const anomHtml = (data.anomalies || []).map(a => `${escHtml(a.file || a.name || '')}: ${escHtml(a.issue || a.reason || '')}`).join('<br>');
+        box.innerHTML = `<span style="color:var(--text); font-weight:500;">ตรวจพบไฟล์ซ้ำ ${count} กลุ่ม · ความผิดปกติ ${anomCount} รายการ (จาก ${escHtml(totalFiles)} ฉบับ):</span><br>${dupHtml}${dupHtml && anomHtml ? '<br>' : ''}${anomHtml}`;
       }
     } else {
       box.innerText = 'ตรวจสอบล้มเหลว: ' + (data.error || 'Server error');
@@ -1098,12 +1106,12 @@ async function testSaPiiMasking() {
     if (data.ok) {
       box.style.display = 'block';
       if (data.count === 0) {
-        box.innerHTML = `<span style="color:var(--text); font-weight:500;">ปลอดภัย:</span> ไม่พบข้อมูลส่วนบุคคลอ่อนไหว (PII)<div style="color:var(--muted); margin-top:4px;">${data.masked_text}</div>`;
+        box.innerHTML = `<span style="color:var(--text); font-weight:500;">ปลอดภัย:</span> ไม่พบข้อมูลส่วนบุคคลอ่อนไหว (PII)<div style="color:var(--muted); margin-top:4px;">${escHtml(data.masked_text)}</div>`;
       } else {
         box.innerHTML = `
           <div style="color:var(--error); font-weight:500;">เซ็นเซอร์ข้อมูลอ่อนไหวแล้ว (${data.count} รายการ):</div>
-          <div style="padding:6px; border-radius:6px; background:var(--surface2); color:var(--text); font-weight:500; margin:4px 0;">${data.masked_text}</div>
-          <div style="font-size:14px; color:var(--muted);">ตรวจพบ: ${data.detected_items.map(i => i.type).join(', ')}</div>
+          <div style="padding:6px; border-radius:6px; background:var(--surface2); color:var(--text); font-weight:500; margin:4px 0;">${escHtml(data.masked_text)}</div>
+          <div style="font-size:14px; color:var(--muted);">ตรวจพบ: ${(data.detected_items || []).map(i => escHtml(i.type)).join(', ')}</div>
         `;
       }
     }
@@ -1120,7 +1128,7 @@ async function loadSaThreatIntel() {
     const res = await fetch('/api/security/threat-intel');
     const data = await res.json();
     if (data.ok) {
-      const threatIps = (data.active_threat_ips || []).map(t => `<span class="badge badge-suspended">${t.ip} (${t.incidents} ครั้ง)</span>`).join(' ') || '<span style="color:var(--text);">ไม่มี IP ผิดปกติใน 24h</span>';
+      const threatIps = (data.active_threat_ips || []).map(t => `<span class="badge badge-suspended">${escHtml(t.ip)} (${escHtml(t.incidents)} ครั้ง)</span>`).join(' ') || '<span style="color:var(--text);">ไม่มี IP ผิดปกติใน 24h</span>';
       const actions = (data.top_flagged_actions || []).map(a => `<span class="badge">${escHtml(a.action)}: ${a.count}</span>`).join(' ') || '<span style="color:var(--muted);">ไม่มี Alert</span>';
       
       box.innerHTML = `
@@ -1148,10 +1156,13 @@ async function runSaUebaScan() {
     const data = await res.json();
     if (data.ok && data.analysis) {
       const an = data.analysis;
+      const lvl = an.threat_level || an.risk_level || 'LOW';
+      const anoms = Array.isArray(an.anomalies) ? an.anomalies : [];
+      const summaryText = an.summary || (anoms.length ? anoms.map(x => typeof x === 'string' ? x : (x.detail || x.type || JSON.stringify(x))).join(' · ') : 'ไม่พบพฤติกรรมที่เข้าข่ายการเจาะระบบหรือขโมยข้อมูล');
       box.innerHTML = `
         <div style="color:var(--text); font-weight:500; margin-bottom:4px;">การวิเคราะห์พฤติกรรม UEBA สำเร็จ:</div>
-        <div>สถานะความเสี่ยง: <span class="badge ${an.risk_level === 'LOW' ? 'badge-active' : 'badge-suspended'}">${an.risk_level} (Score: ${an.risk_score}/100)</span></div>
-        <div style="margin-top:4px; color:var(--muted); font-size:14px;">${an.summary || 'ไม่พบพฤติกรรมที่เข้าข่ายการเจาะระบบหรือขโมยข้อมูล'}</div>
+        <div>สถานะความเสี่ยง: <span class="badge ${lvl === 'LOW' ? 'badge-active' : 'badge-suspended'}">${escHtml(lvl)} (Score: ${escHtml(an.risk_score ?? 0)}/100)</span></div>
+        <div style="margin-top:4px; color:var(--muted); font-size:14px;">${escHtml(summaryText)}</div>
       `;
     } else {
       loadSaThreatIntel();
@@ -1751,8 +1762,8 @@ function openUserModal(username) {
     <!-- Notes -->
     <div style="background: var(--surface2);border:1px solid var(--border);border-radius:10px;padding:12px;">
       <p style="font-size:14px;font-weight:500;color: var(--muted);margin:0 0 8px;">หมายเหตุ (Admin)</p>
-      <textarea id="notes-${username}" class="inp" rows="2" style="resize:vertical;" placeholder="บันทึกข้อมูลเพิ่มเติม...">${u.notes||''}</textarea>
-      <button class="btn btn-ghost btn-xs" style="margin-top:6px;" onclick="saveNotes('${username}')">บันทึกหมายเหตุ</button>
+      <textarea id="notes-${escHtml(username)}" class="inp" rows="2" style="resize:vertical;" placeholder="บันทึกข้อมูลเพิ่มเติม...">${escHtml(u.notes||'')}</textarea>
+      <button class="btn btn-ghost btn-xs" style="margin-top:6px;" data-username="${escHtml(username)}" onclick="saveNotes(this.dataset.username)">บันทึกหมายเหตุ</button>
     </div>
   `);
 }
@@ -2311,17 +2322,17 @@ function renderCurrentTable() {
     bodyEl.innerHTML = dbState.rows.map((row, rowIdx) => {
       let tdsHtml = dbState.columns.map(col => {
         const val = row[col.name];
-        const displayVal = val === null ? '<span style="color:var(--muted); font-style:italic;">null</span>' : String(val).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        return `<td class="mono" style="font-size:14px; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text);" title="${String(val)}">${displayVal}</td>`;
+        const safeStr = val === null ? '' : escHtml(String(val));
+        const displayVal = val === null ? '<span style="color:var(--muted); font-style:italic;">null</span>' : safeStr;
+        return `<td class="mono" style="font-size:14px; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text);" title="${safeStr}">${displayVal}</td>`;
       }).join('');
       
-      // Actions: Edit and Delete
-      const rowEscaped = encodeURIComponent(JSON.stringify(row));
+      // Actions: Edit and Delete (pass numeric rowIdx instead of unescaped JSON string)
       tdsHtml += `
         <td style="text-align:right;">
           <div style="display:inline-flex; gap:4px;">
-            <button class="btn btn-ghost btn-xs" onclick="openEditRowModal('${rowEscaped}')" style="padding:2px 6px;">แก้ไข</button>
-            <button class="btn btn-danger btn-xs" onclick="deleteDbRow('${rowEscaped}')" style="padding:2px 6px;">ลบ</button>
+            <button class="btn btn-ghost btn-xs" onclick="openEditRowModal(${rowIdx})" style="padding:2px 6px;">แก้ไข</button>
+            <button class="btn btn-danger btn-xs" onclick="deleteDbRow(${rowIdx})" style="padding:2px 6px;">ลบ</button>
           </div>
         </td>
       `;
@@ -2409,8 +2420,11 @@ async function submitAddRow() {
   }
 }
 
-function openEditRowModal(rowEscaped) {
-  const row = JSON.parse(decodeURIComponent(rowEscaped));
+function openEditRowModal(rowIdxOrEscaped) {
+  const row = typeof rowIdxOrEscaped === 'number'
+    ? dbState.rows[rowIdxOrEscaped]
+    : JSON.parse(decodeURIComponent(rowIdxOrEscaped));
+  if (!row) return;
   const inputsHtml = dbState.columns.map(c => {
     const isPK = c.pk === 1;
     const val = row[c.name] !== null ? String(row[c.name]) : '';
@@ -2466,9 +2480,12 @@ async function submitEditRow(rowEscaped) {
   }
 }
 
-async function deleteDbRow(rowEscaped) {
+async function deleteDbRow(rowIdxOrEscaped) {
   if (!await ask('ลบแถวนี้ใช่ไหม', 'ลบแล้วกู้คืนไม่ได้', 'ลบแถว', { danger: true })) return;
-  const row = JSON.parse(decodeURIComponent(rowEscaped));
+  const row = typeof rowIdxOrEscaped === 'number'
+    ? dbState.rows[rowIdxOrEscaped]
+    : JSON.parse(decodeURIComponent(rowIdxOrEscaped));
+  if (!row) return;
   const pk_cols = {};
   
   dbState.columns.forEach(c => {

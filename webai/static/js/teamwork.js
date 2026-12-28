@@ -509,7 +509,7 @@ function renderDriveContents(items) {
       <div class="ui-row">
         ${f.thumbnailLink && type.startsWith('image/') ? `<img class="thumb" src="${_safeUrl(f.thumbnailLink)}" alt="">` : icon}
         ${folder ? `<button type="button" class="grow" onclick="loadDriveContents('${_jsq(f.id)}')">${name}</button>` : `<a class="grow" href="${_safeUrl(f.webViewLink)}" target="_blank" rel="noopener">${name}</a>`}
-        ${state.isAdmin ? `<button type="button" class="ui-icon" onclick="driveMenu(this, '${_jsq(f.id)}', '${_jsq(f.name)}')" title="จัดการไฟล์" aria-label="จัดการ ${escHtml(f.name)}"><i data-lucide="ellipsis"></i></button>` : ''}
+        ${(state.isAdmin || state.isOrgAdmin || state.canViewFinancial) ? `<button type="button" class="ui-icon" onclick="driveMenu(this, '${_jsq(f.id)}', '${_jsq(f.name)}')" title="จัดการไฟล์" aria-label="จัดการ ${escHtml(f.name)}"><i data-lucide="ellipsis"></i></button>` : ''}
       </div>`;
   }).join('') || '<p class="ui-empty">โฟลเดอร์นี้ยังไม่มีไฟล์</p>';
   initIcons();

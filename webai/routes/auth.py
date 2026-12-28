@@ -730,15 +730,22 @@ def line_link_magic():
             authenticated = True
 
         if authenticated:
+            resolved_settings = database.get_user_setting(resolved_username) or {}
+            if not resolved_settings.get("is_active", 1):
+                return render_login_page(token, error="บัญชีผู้ใช้ของคุณถูกระงับการใช้งานชั่วคราวค่ะ")
+            if resolved_settings.get("totp_enabled"):
+                return render_login_page(token, error="บัญชีนี้เปิดใช้งานยืนยันตัวตน 2 ชั้น (2FA) กรุณาเข้าสู่ระบบบนเว็บหลักแล้วกดเชื่อมต่อ LINE ในหน้าตั้งค่าบัญชีค่ะ")
             session.clear()  # ป้องกัน session fixation
             session.permanent = True
             session["user"] = resolved_username
-            resolved_settings = database.get_user_setting(resolved_username)
             session["role"] = resolved_settings.get("role", "user")
+            session["session_version"] = database.get_user_session_version(resolved_username)
+            _stamp_session_ua()
             _set_session_org(resolved_username)
             database.link_line_user(resolved_username, line_user_id)
             database.line_link_delete(token)
             PENDING_LINE_LINKS.pop(token, None)
+            _log_auth_audit(resolved_username, "USER_LOGIN_LINE_LINK", "LINE Magic Link login", org_id=get_current_org_id())
             return render_success_page(resolved_username)
 
         else:
@@ -1416,13 +1423,17 @@ def qr_poll(token):
         _m_ok, _m_err = org_security.login_method_allowed(user, "qr")
         if not _m_ok:
             return jsonify({"ok": False, "error": _m_err}), 403
+        _u_settings = database.get_user_setting(user) or {}
+        if not _u_settings.get("is_active", 1):
+            return jsonify({"ok": False, "error": "บัญชีผู้ใช้ของคุณถูกระงับการใช้งานชั่วคราวค่ะ"}), 403
         session.clear()  # ป้องกัน session fixation
         session.permanent = True
         session["user"] = user
-        _u_settings = database.get_user_setting(user)
         session["role"] = _u_settings.get("role", "user")
+        session["session_version"] = database.get_user_session_version(user)
+        _stamp_session_ua()
         _set_session_org(user)
-        _log_auth_audit(user, "USER_LOGIN_QR", "QR Code Login")
+        _log_auth_audit(user, "USER_LOGIN_QR", "QR Code Login", org_id=get_current_org_id())
         return jsonify({"ok": True, "status": "approved", "user": user, "role": session["role"], "org_role": session.get("org_role")})
 
     return jsonify({"ok": True, "status": "pending"})
@@ -1578,7 +1589,14 @@ def api_login_google():
         _m_ok, _m_err = org_security.login_method_allowed(username, "google")
         if not _m_ok:
             return jsonify({"ok": False, "error": _m_err}), 403
-        settings = database.get_user_setting(username)
+        settings = database.get_user_setting(username) or {}
+        if not settings.get("is_active", 1):
+            return jsonify({"ok": False, "error": "บัญชีผู้ใช้ของคุณถูกระงับการใช้งานชั่วคราวค่ะ"}), 403
+        if settings.get("totp_enabled"):
+            session.clear()
+            session["pending_2fa_user"] = username
+            session["pending_2fa_time"] = time.time()
+            return jsonify({"ok": True, "require_2fa": True, "totp_type": settings.get("totp_type") or "totp", "user": username})
 
         session.clear()
         session.permanent = True
@@ -1784,10 +1802,12 @@ def api_forgot_password():
                        + (" (ทุกช่องทางเป็นรหัสเดียวกัน ใช้อันไหนก็ได้)" if len(sent_channels) > 1 else "") + " เรียบร้อยแล้วค่ะ"
         })
 
-    # Dev / Localhost fallback: allow testing password reset without SMTP blocking
-    host_check = request.host.lower()
-    is_local = "localhost" in host_check or "127.0.0.1" in host_check or os.environ.get("FLASK_ENV") == "development"
-    if is_local:
+    # Dev fallback ONLY when explicitly opted in via server env var (never trust spoofable Host header)
+    is_dev_otp_allowed = (
+        os.environ.get("ORGCHAT_ALLOW_DEV_OTP") == "1"
+        and os.environ.get("FLASK_ENV") != "production"
+    )
+    if is_dev_otp_allowed:
         return jsonify({
             "ok": True,
             "step": "otp_sent",
@@ -2694,6 +2714,13 @@ def update_org_member_permissions(username):
     if "notes" in data:
         update_kwargs["notes"] = data["notes"]
 
+    # 🛡️ Safety Rule 3: Non-owner Admin cannot grant permissions they do not hold themselves
+    if not is_owner:
+        from routes.shared import has_org_permission
+        for _pk in database.ORG_FEATURE_PERMISSIONS:
+            if update_kwargs.get(_pk) and not has_org_permission(org_id, me, _pk):
+                return jsonify({"ok": False, "error": f"คุณไม่มีสิทธิ์ '{_pk}' จึงไม่สามารถมอบสิทธิ์นี้ให้ผู้อื่นได้"}), 403
+
     # 🛡️ Enforce KB permission hierarchy (view >= edit >= delete)
     update_kwargs = database.normalize_kb_permissions(update_kwargs)
 
@@ -2963,10 +2990,11 @@ def join_org_by_token_route():
         database.admin_update_user(me, department=dept, org_id=org_id)
     
     database.log_audit_event(
-        "ORG_MEMBER_JOINED_VIA_TOKEN",
         me,
-        target=info.get("org_name", ""),
-        details=f"Joined org {org_id} via token {code} (Role: {role}, Dept: {dept})"
+        "ORG_MEMBER_JOINED_VIA_TOKEN",
+        f"Joined org {org_id} ({info.get('org_name', '')}) via token {code} (Role: {role}, Dept: {dept})",
+        get_client_ip(),
+        org_id,
     )
     
     # role ในคำเชิญคือสิทธิ์ในองค์กร ห้ามใส่ session["role"] เพราะนั่นคือสิทธิ์ผู้ดูแลทั้งระบบ
@@ -2990,8 +3018,13 @@ def org_member_reset_password(username):
     if not database.is_org_member(org_id, username):
         return jsonify({"ok": False, "error": "ไม่พบสมาชิกคนนี้ในองค์กร"}), 404
 
-    # 🛡️ Multi-org safety: do not let one org admin overwrite shared password of a user who belongs to other orgs
+    # 🛡️ Safety Rule: Non-owner Admin cannot reset Owner's or another Admin's password
     from routes.shared import is_superadmin_user
+    if not (database.is_org_owner(org_id, me) or is_superadmin_user(me)):
+        if database.is_org_owner(org_id, username) or database.is_org_admin(org_id, username):
+            return jsonify({"ok": False, "error": "เฉพาะเจ้าขององค์กร (Owner) เท่านั้นที่รีเซ็ตรหัสผ่านของเจ้าของหรือผู้ดูแลท่านอื่นได้"}), 403
+
+    # 🛡️ Multi-org safety: do not let one org admin overwrite shared password of a user who belongs to other orgs
     target_orgs = database.get_user_orgs(username) or []
     if len(target_orgs) > 1 and not is_superadmin_user(me):
         return jsonify({
@@ -3123,6 +3156,10 @@ def org_announcements_api():
         priority = data.get("priority", "normal")
         if not title or not content:
             return jsonify({"ok": False, "error": "กรุณาระบุหัวข้อและเนื้อหาประกาศ"}), 400
+        if data.get("send_line"):
+            from routes.shared import has_org_permission
+            if not has_org_permission(org_id, me, "can_broadcast_line"):
+                return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ส่งประกาศเข้ากลุ่ม LINE"}), 403
         ann_id = database.create_org_announcement(org_id, title, content, priority, me)
         database.log_event(f"Created org announcement: {title}", user=me, org_id=org_id)
         try:
@@ -3785,9 +3822,8 @@ def line_login_callback():
             login_mode = db_state.get("mode") or login_mode or ("link" if username else "login")
             origin_host = db_state.get("origin_host")
         elif not stored_state or state != stored_state:
-            # If state not matched in DB or session, fallback gracefully to login mode (never block valid codes)
-            logger.warning(f"⚠️ [LINE_LOGIN_CALLBACK] State '{state}' not in DB/session, proceeding in login mode")
-            login_mode = "login"
+            logger.warning(f"🚨 [LINE_LOGIN_CALLBACK] Invalid/expired OAuth state '{state[:16]}' — rejecting request")
+            return render_link_error("เซสชันการเข้าสู่ระบบ LINE หมดอายุหรือไม่ถูกต้อง กรุณาลองใหม่อีกครั้งค่ะ", is_login=True), 400
             
         cfg = _get_line_login_config()
         channel_id = cfg["channel_id"]
@@ -3915,7 +3951,14 @@ def line_login_callback():
             _m_ok, _m_err = org_security.login_method_allowed(matched_user, "line")
             if not _m_ok:
                 return redirect("/?login_blocked=" + urllib.parse.quote(_m_err))
-            settings = database.get_user_setting(matched_user)
+            settings = database.get_user_setting(matched_user) or {}
+            if not settings.get("is_active", 1):
+                return render_link_error("บัญชีผู้ใช้ของคุณถูกระงับการใช้งานชั่วคราวค่ะ", is_login=True), 403
+            if settings.get("totp_enabled"):
+                session.clear()
+                session["pending_2fa_user"] = matched_user
+                session["pending_2fa_time"] = time.time()
+                return redirect("/login?require_2fa=1")
             session.clear()
             session.permanent = True
             session["user"] = matched_user
@@ -3925,12 +3968,19 @@ def line_login_callback():
             _set_session_org(matched_user)
             _log_auth_audit(matched_user, "USER_LOGIN_LINE", "LINE Login SSO", org_id=get_current_org_id())
             
-            # Cross-domain return: if user started on localhost, redirect back to localhost with secure exchange token
-            if origin_host and ("localhost" in origin_host or "127.0.0.1" in origin_host) and not request.host.startswith("localhost") and not request.host.startswith("127.0.0.1"):
+            # Cross-domain return: strictly verify hostname is exact localhost/127.0.0.1 (prevents localhost.attacker.tld)
+            _parsed_origin = urllib.parse.urlparse(origin_host) if origin_host else None
+            _origin_is_local = bool(
+                _parsed_origin
+                and _parsed_origin.scheme in ("http", "https")
+                and (_parsed_origin.hostname or "").lower() in ("localhost", "127.0.0.1")
+            )
+            if _origin_is_local and not request.host.startswith("localhost") and not request.host.startswith("127.0.0.1"):
                 import secrets
                 sso_tok = secrets.token_hex(24)
                 _store_oauth_state(f"sso_{sso_tok}", {"username": matched_user, "expires_at": time.time() + 180})
-                resp = redirect(f"{origin_host}/api/line/exchange-token?token={sso_tok}")
+                _safe_origin = f"{_parsed_origin.scheme}://{_parsed_origin.netloc}"
+                resp = redirect(f"{_safe_origin}/api/line/exchange-token?token={sso_tok}")
                 if code and state:
                     _RECENT_LINE_CALLBACK_CACHE[cache_key] = (resp, time.time())
                 total_elapsed = round(time.time() - start_time, 3)
@@ -3971,10 +4021,23 @@ def line_exchange_token():
     """One-time token exchange for seamless localhost <-> public domain SSO redirect."""
     token = request.args.get("token")
     data = _pop_oauth_state(f"sso_{token}") if token else None
-    if not data or not data.get("username"):
+    if token:
+        try:
+            from routes.shared import _RECENT_POPPED_STATES
+            _RECENT_POPPED_STATES.pop(f"sso_{token}", None)
+        except Exception:
+            pass
+    if not data or not data.get("username") or time.time() > float(data.get("expires_at") or 0):
         return redirect("/login?error=sso_token_expired")
     username = data["username"]
-    settings = database.get_user_setting(username)
+    settings = database.get_user_setting(username) or {}
+    if not settings.get("is_active", 1):
+        return redirect("/login?error=account_suspended")
+    if settings.get("totp_enabled"):
+        session.clear()
+        session["pending_2fa_user"] = username
+        session["pending_2fa_time"] = time.time()
+        return redirect("/login?require_2fa=1")
     session.clear()
     session.permanent = True
     session["user"] = username
@@ -3992,6 +4055,9 @@ def line_exchange_token():
 @auth_bp.route("/api/org/upload-logo", methods=["POST"])
 @login_required
 def upload_org_logo():
+    org_id = get_current_org_id()
+    if not org_id or not is_effective_org_admin(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่อัปโหลดโลโก้องค์กรได้"}), 403
     if "file" not in request.files:
         return jsonify({"ok": False, "error": "ไม่พบไฟล์อัปโหลด"}), 400
     file = request.files["file"]
@@ -4022,6 +4088,9 @@ def upload_org_logo():
 @auth_bp.route("/api/signature/process-background", methods=["POST"])
 @login_required
 def process_signature_background():
+    _sig_org_id = get_current_org_id()
+    if not _sig_org_id or not is_effective_org_admin(_sig_org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่อัปโหลดลายเซ็นองค์กรได้"}), 403
     if "file" not in request.files:
         return jsonify({"ok": False, "error": "ไม่พบไฟล์อัปโหลด"}), 400
     file = request.files["file"]
@@ -4043,7 +4112,6 @@ def process_signature_background():
     upload_dir = os.path.join("static", "uploads", "signatures")
     os.makedirs(upload_dir, exist_ok=True)
     
-    _sig_org_id = get_current_org_id() or 1
     unique_name = f"org{_sig_org_id}_{uuid.uuid4().hex}_{int(time.time())}.png"
     dest_path = os.path.join(upload_dir, unique_name)
     

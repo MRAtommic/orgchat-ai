@@ -518,8 +518,15 @@ def create_app():
             if _WAF_XSS_RCE_PATTERN.search(v):
                 return "Cross-Site Scripting (XSS) in URL Parameters"
 
-        # 3. Inspect Body for mutating requests (exempt chat message payloads which have AI Guardrails)
-        if req.method in ("POST", "PUT", "PATCH") and not req.path.startswith("/api/chat") and not req.path.startswith("/line/"):
+        # 3. Inspect Body for mutating requests (exempt chat & signed webhooks)
+        _waf_body_exempt = (
+            req.path.startswith("/api/chat")
+            or req.path.startswith("/line/")
+            or req.path.startswith("/api/line/webhook")
+            or req.path.startswith("/api/billing/webhook")
+            or req.path.startswith("/stripe/webhook")
+        )
+        if req.method in ("POST", "PUT", "PATCH") and not _waf_body_exempt:
             try:
                 if req.is_json:
                     raw_body = req.get_data(as_text=True)
@@ -566,7 +573,7 @@ def create_app():
                     _conn_sig = database._get_conn()
                     try:
                         _sig_rows = _conn_sig.execute(
-                            "SELECT organization_id FROM organization_profiles WHERE signature_url LIKE ? LIMIT 5",
+                            "SELECT org_id FROM organization_profiles WHERE signature_url LIKE ? LIMIT 5",
                             (f"%{_sig_name}",),
                         ).fetchall()
                     finally:
@@ -602,21 +609,20 @@ def create_app():
         # 🛡️ 3. Anti-CSRF Token Enforcement for mutating methods
         if _req.method in ("POST", "PUT", "DELETE", "PATCH"):
             csrf_exempt = (
-                _req.path.startswith('/line/webhook') or 
+                _req.path.startswith('/line/webhook') or
+                _req.path.startswith('/api/line/webhook') or
                 _req.path.startswith('/stripe/webhook') or
+                _req.path.startswith('/api/billing/webhook') or
                 _req.path.startswith('/api/csrf-token') or
                 _req.path.startswith('/api/line/confirm-move') or   # ใช้โทเค็นครั้งเดียวสุ่มยาว (ผูกกับบัญชี) แทน CSRF header
                 _req.path.startswith('/api/login') or
-                _req.path.startswith('/api/qr/') or
+                _req.path.startswith('/api/qr/create') or
+                _req.path.startswith('/api/qr/poll') or
                 _req.path.startswith('/api/auth/google/') or
                 _req.path.startswith('/api/auth/forgot-password') or
                 _req.path.startswith('/api/auth/verify-reset-otp') or
                 _req.path.startswith('/api/auth/reset-password') or
-                _req.path.startswith('/api/org/signup') or
-                _req.path.startswith('/api/org/create-for-user') or
-                _req.path.startswith('/api/org/join-via-invite') or
-                _req.path.startswith('/api/org/join-by-token') or
-                _req.path.startswith('/api/superadmin/')
+                _req.path.startswith('/api/org/signup')
             )
 
             if not csrf_exempt and 'user' in session:
@@ -820,7 +826,7 @@ _scheduler = None
 try:
     if _skip_bg:
         raise ImportError("Background scheduler disabled in fuzz/test mode")
-    _scheduler = BackgroundScheduler(daemon=True)
+    _scheduler = BackgroundScheduler(daemon=True, timezone="Asia/Bangkok")
     _scheduler.add_job(update_weather_background, 'interval', minutes=30)
     try:
         _scheduler.start()

@@ -1097,6 +1097,8 @@ def init_db(conn=None):
             province TEXT,
             zipcode TEXT,
             phone TEXT,
+            logo_url TEXT,
+            signature_url TEXT,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(org_id) REFERENCES organizations(id) ON DELETE CASCADE
         )
@@ -1314,6 +1316,17 @@ def init_db(conn=None):
         cursor.execute("ALTER TABLE line_group_mappings ADD COLUMN bot_enabled INTEGER DEFAULT 1")
     except Exception:
         pass
+
+    # Atomic document numbering sequences (prevents duplicate QT/INV numbers)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS doc_sequences (
+            org_id INTEGER NOT NULL,
+            prefix TEXT NOT NULL,
+            ym TEXT NOT NULL,
+            last_seq INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (org_id, prefix, ym)
+        )
+    """)
 
     # Seed default organization
     cursor.execute("INSERT OR IGNORE INTO organizations (id, name, slug, plan) VALUES (1, 'Default Organization', 'default', 'free')")

@@ -24,7 +24,7 @@ def test_html_markup_calendar_redesign():
 
     # 1. Full width layout
     cal = html[html.index('id="view-calendar"'):]
-    assert 'class="ui-wrap wide"' in cal[:200], "view-calendar must use the wide layout"
+    assert 'class="ui-wrap fit"' in cal[:200], "view-calendar must use the fit full-width layout"
     
     # 2. Day detail modal exists with accessibility attributes
     assert 'id="dayDetailModal"' in html, "dayDetailModal must be present in index.html"

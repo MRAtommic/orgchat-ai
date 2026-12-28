@@ -65,7 +65,22 @@ class WebCrawler:
         """Fetch and extract clean text, title, and metadata from a single web page."""
         url = self.normalize_url(url)
         try:
-            res = self.session.get(url, timeout=self.timeout, allow_redirects=True)
+            from routes.shared import _is_safe_url
+            curr_url = url
+            res = None
+            for _ in range(5):
+                if not _is_safe_url(curr_url):
+                    return {"success": False, "url": curr_url, "error": "URL ไม่อนุญาตเพื่อความปลอดภัย (SSRF protection)"}
+                res = self.session.get(curr_url, timeout=self.timeout, allow_redirects=False)
+                if res.is_redirect or res.status_code in (301, 302, 303, 307, 308):
+                    loc = res.headers.get("Location")
+                    if not loc:
+                        break
+                    curr_url = urllib.parse.urljoin(curr_url, loc)
+                    continue
+                break
+            if res is None:
+                return {"success": False, "url": url, "error": "ไม่สามารถเชื่อมต่อได้"}
             res.raise_for_status()
             
             # Detect encoding
@@ -250,9 +265,9 @@ def ingest_website_url(
         page_title = page["title"] or f"Web Page {idx+1}"
         page_text = page["text"]
         
-        # Unique deterministic File ID for URL
+        # Unique deterministic File ID scoped per organization (prevents cross-tenant overwrite)
         url_hash = hashlib.sha256(page_url.encode('utf-8')).hexdigest()[:16]
-        file_id = f"web_{url_hash}"
+        file_id = f"web_{org_id or 0}_{url_hash}"
 
         # 1. Semantic Chunking
         chunks = rag_engine.chunk_text(page_text, chunk_size=800, overlap=150)

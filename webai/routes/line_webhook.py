@@ -51,6 +51,7 @@ import tts_engine
 
 from routes.shared import (
     VERSION, socketio, _limiter, login_required, admin_required,
+    is_effective_org_admin, has_org_permission, is_platform_superadmin,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
     get_weather_context, THAI_HOLIDAYS_2026, get_current_time,
@@ -3937,42 +3938,57 @@ def process_line_command(text, user_id, reply_token, group_id=None):
                     abs_pdf_path, pdf_filename = payment_voucher_service.generate_receipt_substitute_pdf(item_data, org_name=org_name)
                     pdf_url = f"{_base_url}/static/downloads/{pdf_filename}"
 
-                    # Upload to Google Drive folder "ใบแทนใบเสร็จ"
+                    # Upload to Google Drive folder "ใบแทนใบเสร็จ" and log to Google Sheets
+                    drive_ok = False
+                    sheet_ok = False
                     try:
                         with open(abs_pdf_path, "rb") as f_pdf:
                             pdf_bytes = f_pdf.read()
-                        drive_res = mgr.upload_file(
-                            content=pdf_bytes,
-                            filename=pdf_filename,
-                            mimetype="application/pdf",
-                            target_folder_name="ใบแทนใบเสร็จ",
-                            uploader_id=user_id
-                        )
-                        if drive_res and isinstance(drive_res, dict) and drive_res.get("web_view_link"):
-                            pdf_url = drive_res["web_view_link"]
-                    except Exception as drive_err:
-                        logger.warning(f"Drive upload for Form 50 failed: {drive_err}")
+                        with google_manager.secure_context(username=sender_username or user_id, org_id=_line_org_id):
+                            drive_link, upload_err = google_manager.upload_file(
+                                pdf_bytes,
+                                pdf_filename,
+                                "application/pdf",
+                                org_id=_line_org_id,
+                                username=sender_username or user_id,
+                            )
+                            if drive_link:
+                                pdf_url = drive_link
+                                drive_ok = True
+                            elif upload_err:
+                                logger.warning(f"Drive upload for Form 50 failed: {upload_err}")
 
-                    # Log to Google Sheets
-                    try:
-                        mgr.add_expense_row("บันทึกค่าใช้จ่าย", [
-                            item_data["date"],
-                            sender_name,
-                            extracted_details,
-                            extracted_merchant,
-                            f"{extracted_net:,.2f}",
-                            "ใบแทนใบเสร็จ (รอเซ็นชื่อ)",
-                            pdf_url
-                        ])
-                    except Exception as sheet_err:
-                        logger.warning(f"Sheets log failed for Form 50: {sheet_err}")
+                            log_res = google_manager.log_expense(
+                                {
+                                    "file_link": pdf_url,
+                                    "original_filename": pdf_filename,
+                                    "summary": extracted_details,
+                                    "line_sender_name": sender_name,
+                                    "extracted_data": {
+                                        "doc_type": "ใบแทนใบเสร็จ",
+                                        "date": item_data["date"],
+                                        "merchant": extracted_merchant,
+                                        "amount": extracted_net,
+                                        "category": "บันทึกค่าใช้จ่าย",
+                                        "summary": extracted_details,
+                                    },
+                                },
+                                org_id=_line_org_id,
+                                username=sender_username or user_id,
+                            )
+                            sheet_ok = bool(log_res and (not isinstance(log_res, dict) or log_res.get("ok", True)))
+                    except Exception as _f50_err:
+                        logger.warning(f"Drive/Sheets sync failed for Form 50: {_f50_err}")
 
+                    sync_note = "✅ บันทึกลง Google Drive และ Sheets แล้ว" if (drive_ok and sheet_ok) else (
+                        "⚠️ สร้างไฟล์ PDF สำเร็จ แต่ยังเชื่อมต่อ Google Sheets ไม่สมบูรณ์ (กรุณาตรวจสอบการเชื่อมต่อ Google)"
+                    )
                     reply_msg = (
-                        f"📝 **บันทึกรายการรายจ่ายเรียบร้อยค่ะ!**\n\n"
+                        f"📝 **สร้างใบแทนใบเสร็จเรียบร้อยค่ะ!**\n\n"
                         f"📌 **รายการ:** {extracted_details}\n"
                         f"💰 **ยอดเงิน:** ฿{extracted_net:,.2f}\n"
                         f"👤 **ผู้เบิก:** {sender_name}\n"
-                        f"📁 **บันทึกลงชีต:** บันทึกค่าใช้จ่าย\n\n"
+                        f"📁 **สถานะ:** {sync_note}\n\n"
                         f"📄 **ดาวน์โหลด PDF ใบแทนใบเสร็จ Form 50:**\n{pdf_url}"
                     )
                     reply_to_line(reply_token, reply_msg)
@@ -4210,7 +4226,16 @@ def bind_line_group():
     import re
     if not re.match(r"^[CRU][a-fA-F0-9]{32}$", group_id):
         return jsonify({"ok": False, "error": "รูปแบบ Group ID ไม่ถูกต้อง (ต้องขึ้นต้นด้วย C, R หรือ U และมีความยาว 33 ตัวอักษรค่ะ)"}), 400
-        
+
+    org_id = get_current_org_id()
+    existing = database.get_group_mapping(group_id)
+    if existing:
+        ex_org = existing.get("org_id") or existing.get("organization_id")
+        if ex_org and org_id and int(ex_org) != int(org_id):
+            return jsonify({"ok": False, "error": "กลุ่ม LINE นี้เชื่อมต่ออยู่กับองค์กรอื่นแล้วค่ะ"}), 409
+        if existing.get("owner_username") and existing.get("owner_username").lower() != (username or "").lower() and not is_effective_org_admin(org_id, username):
+            return jsonify({"ok": False, "error": "ไม่มีสิทธิ์แก้ไขการเชื่อมต่อกลุ่มนี้ค่ะ"}), 403
+
     ok = database.save_group_mapping(
         group_id=group_id,
         owner_username=username,
@@ -4244,10 +4269,14 @@ def unbind_line_group(group_id):
 @login_required
 def update_line_group_settings_route(group_id):
     username = session.get("user")
+    org_id = get_current_org_id()
     mapping = database.get_group_mapping(group_id)
     if not mapping:
         return jsonify({"ok": False, "error": "ไม่พบข้อมูลกลุ่มนี้ค่ะ"}), 404
-    if mapping.get("owner_username") != username and session.get("org_role") != "admin":
+    map_org = mapping.get("org_id") or mapping.get("organization_id")
+    if map_org and org_id and int(map_org) != int(org_id):
+        return jsonify({"ok": False, "error": "ไม่พบข้อมูลกลุ่มนี้ในองค์กรของคุณค่ะ"}), 403
+    if (mapping.get("owner_username") or "").lower() != (username or "").lower() and not is_effective_org_admin(org_id, username):
         return jsonify({"ok": False, "error": "ไม่มีสิทธิ์แก้ไขกลุ่มนี้ค่ะ"}), 403
         
     data = request.json or {}

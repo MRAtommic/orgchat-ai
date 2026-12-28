@@ -454,18 +454,30 @@ class PurePythonVectorStore:
                 self.data = []
 
     def save(self):
-        try:
-            if not self.data and self.persist_path.exists() and self.persist_path.stat().st_size > 16:
-                # กำลังจะเขียนดัชนีว่างทับของที่มีข้อมูล → เก็บสำเนาไว้ก่อนเสมอ
-                import shutil
-                shutil.copy2(self.persist_path, self.persist_path.with_name(self.persist_path.stem + f".before_empty_{int(time.time())}.json"))
-                logger.error("⚠️ vector store is being saved EMPTY — previous file kept as before_empty_*.json")
-            tmp_file = self.persist_path.with_suffix(".tmp")
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False, separators=(",", ":"))  # ไม่เยื้อง: ไฟล์เล็กลง ~3 เท่า เขียนเร็วขึ้น
-            tmp_file.replace(self.persist_path)
-        except Exception as e:
-            logger.error(f"⚠️ Error saving fallback vector store: {e}")
+        import tempfile as _tmp
+        _lock = getattr(self, "_io_lock", None)
+        if _lock is None:
+            _lock = self._io_lock = threading.RLock()
+        with _lock:
+            try:
+                if not self.data and self.persist_path.exists() and self.persist_path.stat().st_size > 16:
+                    # กำลังจะเขียนดัชนีว่างทับของที่มีข้อมูล → เก็บสำเนาไว้ก่อนเสมอ
+                    import shutil
+                    shutil.copy2(self.persist_path, self.persist_path.with_name(self.persist_path.stem + f".before_empty_{int(time.time())}.json"))
+                    logger.error("⚠️ vector store is being saved EMPTY — previous file kept as before_empty_*.json")
+                fd, tmp_name = _tmp.mkstemp(dir=str(self.persist_path.parent), prefix=self.persist_path.stem + ".", suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(self.data, f, ensure_ascii=False, separators=(",", ":"))
+                    os.replace(tmp_name, str(self.persist_path))
+                except Exception:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                    raise
+            except Exception as e:
+                logger.error(f"⚠️ Error saving fallback vector store: {e}")
 
     def upsert(self, documents: list[str], ids: list[str], metadatas: list[dict]):
         try:
@@ -1939,12 +1951,23 @@ def prune_kb() -> int:
 
 def wipe_knowledge_base():
     """Wipe all data from the knowledge base and clear meta."""
-    meta = _load_meta()
-    for fid, info in meta.items():
+    with _META_LOCK:
+        meta = _load_meta()
+        for fid, info in meta.items():
+            try:
+                Path(info["path"]).unlink(missing_ok=True)
+            except Exception:
+                pass
         try:
-            Path(info["path"]).unlink(missing_ok=True)
-        except Exception:
-            pass
+            kb = _get_kb()
+            if hasattr(kb, "wipe"):
+                kb.wipe()
+            elif hasattr(kb, "collection") and hasattr(kb.collection, "data"):
+                kb.collection.data = []
+                kb.collection.save()
+        except Exception as e:
+            logger.error(f"wipe_knowledge_base vector wipe error: {e}")
+        _save_meta({})
 def cleanup_stale_processing(max_age_minutes: int = 30) -> int:
     """
     ล้างไฟล์ที่ติดอยู่ที่ status='processing'
@@ -1975,7 +1998,12 @@ def cleanup_stale_processing(max_age_minutes: int = 30) -> int:
                     try:
                         ts = datetime.fromisoformat(ts_str)
                         if ts.tzinfo is None:
-                            ts = ts.replace(tzinfo=_tz.utc)
+                            # Legacy naive timestamps were written with local Bangkok datetime.now()
+                            try:
+                                from zoneinfo import ZoneInfo as _ZI
+                                ts = ts.replace(tzinfo=_ZI("Asia/Bangkok")).astimezone(_tz.utc)
+                            except Exception:
+                                ts = ts.replace(tzinfo=_tz.utc)
                         age_min = (now - ts).total_seconds() / 60
                         if age_min > max_age_minutes:
                             should_mark_error = True

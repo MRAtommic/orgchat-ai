@@ -299,13 +299,78 @@ def find_approvers(org_id: int, requester: str) -> list:
     return out
 
 
+def _has_leave_perm(org_id: int, username: str) -> bool:
+    """ตรวจสิทธิ์อนุมัติ/จัดการวันลาตาม org_member_settings (Owner และ Platform Superadmin ผ่านเสมอ)"""
+    if not username:
+        return False
+    conn = _get_conn()
+    try:
+        r_sys = conn.execute(
+            "SELECT role FROM user_settings WHERE username = ? COLLATE NOCASE", (username,)
+        ).fetchone()
+        if r_sys and (r_sys[0] or "").lower() == "superadmin":
+            return True
+        if org_id is not None:
+            r_mem = conn.execute(
+                "SELECT role FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                (int(org_id), username),
+            ).fetchone()
+            if r_mem and (r_mem[0] or "").lower() == "owner":
+                return True
+            try:
+                r_oms = conn.execute(
+                    "SELECT can_manage_leave FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                    (int(org_id), username),
+                ).fetchone()
+                if r_oms is not None and r_oms[0] is not None:
+                    return bool(r_oms[0])
+            except Exception:
+                pass
+            if r_mem and (r_mem[0] or "").lower() == "admin":
+                return True
+        return False
+    finally:
+        conn.close()
+
+
 def can_decide(org_id: int, approver: str, req: dict) -> bool:
     if not approver or not req:
         return False
-    if (req.get("requester") or "").lower() == approver.lower():
+    requester = req.get("requester") or ""
+    if requester.lower() == approver.lower():
         return False  # อนุมัติของตัวเองไม่ได้
-    return approver.lower() in [a.lower() for a in find_approvers(org_id, req["requester"])] \
-        or _is_privileged(approver, org_id)
+    # 1. สิทธิ์ตามบทบาท/สิทธิ์ละเอียด (Owner, Superadmin, หรือผู้ที่มี can_manage_leave=1)
+    if _has_leave_perm(org_id, approver):
+        return True
+    # 2. หัวหน้าโดยตรง หรือ หัวหน้าแผนก (ต้องยังคงเป็นสมาชิกขององค์กรนี้อยู่จริง — กัน ghost approval หลังถูกลบออก)
+    conn = _get_conn()
+    try:
+        still_member = conn.execute(
+            "SELECT 1 FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+            (org_id, approver),
+        ).fetchone()
+        if not still_member:
+            return False
+        r = conn.execute(
+            "SELECT manager_username FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+            (org_id, requester),
+        ).fetchone()
+        if r and r[0] and r[0].lower() == approver.lower():
+            return True
+        dept = get_user_department(requester)
+        if dept:
+            try:
+                d = conn.execute(
+                    "SELECT head_username FROM organization_departments WHERE organization_id = ? AND name = ? COLLATE NOCASE",
+                    (org_id, dept),
+                ).fetchone()
+                if d and d[0] and d[0].lower() == approver.lower():
+                    return True
+            except Exception:
+                pass
+    finally:
+        conn.close()
+    return False
 
 
 def decide_request(req_id: int, status: str, approver: str, note: str = "") -> bool:

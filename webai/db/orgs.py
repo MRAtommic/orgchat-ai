@@ -975,40 +975,6 @@ def get_org_invite_token_info(token: str, include_exhausted: bool = False) -> di
 
 
 
-def update_org_member_permissions(org_id: int, username: str, perms: dict) -> bool:
-    conn = _get_conn()
-    cur = conn.cursor()
-    try:
-        fields = []
-        values = []
-        for key in ["can_view_financial", "can_manage_leave", "can_view_kb", "can_edit_kb", "can_delete_kb", "can_broadcast_line", "can_manage_peak", "can_issue_salary_cert", "can_manage_sales"]:
-            if key in perms:
-                fields.append(f"{key} = ?")
-                values.append(1 if perms[key] else 0)
-        if fields:
-            values.append(username)
-            cur.execute(f"UPDATE user_settings SET {', '.join(fields)} WHERE username = ? COLLATE NOCASE", values)
-        
-        if "manager_username" in perms:
-            cur.execute("UPDATE organization_members SET manager_username = ? WHERE organization_id = ? AND username = ? COLLATE NOCASE",
-                        (perms["manager_username"] or None, org_id, username))
-        
-        prof_fields = []
-        prof_values = []
-        for pkey in ["department", "position", "display_name"]:
-            if pkey in perms and perms[pkey] is not None:
-                prof_fields.append(f"{pkey} = ?")
-                prof_values.append(perms[pkey])
-        if prof_fields:
-            prof_values.append(username)
-            cur.execute(f"UPDATE user_profiles SET {', '.join(prof_fields)} WHERE username = ? COLLATE NOCASE", prof_values)
-            
-        conn.commit()
-        return True
-    finally:
-        conn.close()
-
-
 
 def is_org_admin(org_id: int, username: str) -> bool:
     if not username:
@@ -1056,7 +1022,27 @@ def remove_org_member(org_id: int, username: str) -> bool:
             )
         """, (username, org_id))
 
-        # 3. Delete per-org settings & membership
+        # 3. Clear manager/department head links & KB category access for this org (prevents ghost approvals)
+        cursor.execute(
+            "UPDATE organization_members SET manager_username = NULL WHERE organization_id = ? AND manager_username = ? COLLATE NOCASE",
+            (org_id, username),
+        )
+        try:
+            cursor.execute(
+                "UPDATE organization_departments SET head_username = NULL WHERE organization_id = ? AND head_username = ? COLLATE NOCASE",
+                (org_id, username),
+            )
+        except Exception:
+            pass
+        try:
+            cursor.execute(
+                "DELETE FROM user_category_access WHERE username = ? COLLATE NOCASE AND category_id IN (SELECT id FROM kb_categories WHERE organization_id = ?)",
+                (username, org_id),
+            )
+        except Exception:
+            pass
+
+        # 4. Delete per-org settings & membership
         cursor.execute("DELETE FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE", (org_id, username))
         cursor.execute("DELETE FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE", (org_id, username))
         affected = cursor.rowcount
@@ -1114,6 +1100,22 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
                 can_broadcast_line = 1,
                 can_manage_peak = 1,
                 updated_at = CURRENT_TIMESTAMP
+        """, (org_id, username))
+    elif affected > 0 and new_role == 'member' and old_role == 'admin':
+        # Demoting admin -> member resets all 9 admin feature permissions to 0
+        cursor.execute("""
+            UPDATE org_member_settings SET
+                can_view_kb = 0,
+                can_edit_kb = 0,
+                can_delete_kb = 0,
+                can_view_financial = 0,
+                can_manage_sales = 0,
+                can_manage_leave = 0,
+                can_issue_salary_cert = 0,
+                can_broadcast_line = 0,
+                can_manage_peak = 0,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE organization_id = ? AND username = ? COLLATE NOCASE
         """, (org_id, username))
     conn.commit()
     conn.close()
@@ -1585,14 +1587,47 @@ def superadmin_delete_org(org_id: int) -> bool:
             ("posts", "organization_id"),
             ("chat_rooms", "organization_id"),
             ("wiki_pages", "organization_id"),
+            ("wiki_pages", "org_id"),
             ("org_google_tokens", "org_id"),
             ("organization_allowed_emails", "organization_id"),
+            ("org_member_settings", "organization_id"),
             ("organization_members", "organization_id"),
+            ("organization_profiles", "org_id"),
+            ("organization_departments", "organization_id"),
+            ("org_line_configs", "org_id"),
+            ("org_invite_tokens", "org_id"),
+            ("org_announcements", "org_id"),
+            ("org_attendance_settings", "org_id"),
+            ("org_flex_settings", "org_id"),
+            ("org_security_policies", "org_id"),
+            ("kb_categories", "organization_id"),
+            ("private_messages", "organization_id"),
+            ("expense_claims", "org_id"),
+            ("quotations", "org_id"),
+            ("crm_customers", "org_id"),
+            ("crm_deals", "org_id"),
+            ("crm_activities", "org_id"),
+            ("meeting_notes", "org_id"),
+            ("drive_logs", "org_id"),
+            ("offline_upload_queue", "org_id"),
+            ("time_attendance", "org_id"),
+            ("user_leave_quotas", "org_id"),
+            ("salary_certificates", "org_id"),
+            ("line_broadcast_history", "org_id"),
+            ("line_group_mappings", "org_id"),
+            ("line_rich_menus", "org_id"),
+            ("approval_requests", "org_id"),
+            ("kanban_columns", "org_id"),
+            ("kanban_cards", "org_id"),
+            ("kanban_permissions", "org_id"),
+            ("custom_expense_categories", "org_id"),
+            ("ai_category_rules", "org_id"),
+            ("audit_logs", "org_id"),
+            ("events", "organization_id"),
+            ("notifications", "org_id"),
             ("usage_tracking", "org_id"),
             ("leave_requests", "org_id"),
-            ("subscriptions", "org_id"),
-            ("invoices", "org_id"),
-            ("ai_personas", "org_id"),
+            ("ai_personas", "organization_id"),
         ]
         for table, col in tables_with_org_id:
             try:

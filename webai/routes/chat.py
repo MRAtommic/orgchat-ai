@@ -278,8 +278,10 @@ def dashboard_data():
         pending_tasks = [s for s in user_schedules if s.get("status", "todo") in ("todo", "doing") and s.get("date", "") >= today]
         completed_tasks_count = len([s for s in user_schedules if s.get("status") == "done"])
      
-        # 10. Drive Logs Stats — filter by current org so stats reflect only this org's data
-        drive_stats = database.get_drive_stats(org_id=org_id)
+        # 10. Drive Logs Stats — strictly gated by can_access_financial
+        from routes.shared import can_access_financial as _can_fin_dash
+        _has_fin_dash = _can_fin_dash(org_id, user)
+        drive_stats = database.get_drive_stats(org_id=org_id) if _has_fin_dash else {}
     finally:
         conn.close()
 
@@ -305,7 +307,7 @@ def dashboard_data():
         "pending_tasks": pending_tasks,
         "logs": [{"event": l[0], "time": l[1]} for l in logs],
         "drive_categories": drive_stats.get("categories", {}),
-        "recent_drive_logs": database.get_drive_logs(limit=5, org_id=org_id)
+        "recent_drive_logs": database.get_drive_logs(limit=5, org_id=org_id) if _has_fin_dash else []
     })
 
 
@@ -377,17 +379,19 @@ def dashboard_briefing():
 @login_required
 @_limiter.limit("10 per minute; 100 per hour")
 def generate_global_summary():
+    if not can_view_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูข้อมูลในคลังความรู้"}), 403
     data = request.json or {}
     focus = data.get("focus", "").strip()
     category_id = data.get("category_id", "all")
 
     user = session.get("user", "Admin")
-    visible_categories = database.get_categories(user, org_id=get_current_org_id())
+    org_id = get_current_org_id()
+    visible_categories = database.get_categories(user, org_id=org_id)
     visible_cat_ids = [str(c["id"]) for c in visible_categories]
 
-    # Respect organization isolation
-    org_id = get_current_org_id()
-    org_clause = {"$or": [{"organization_id": org_id}, {"organization_id": {"$eq": None}}]}
+    # Respect organization isolation (strictly exclude NULL organization_id)
+    org_clause = {"organization_id": org_id}
 
     where_filter = None
     search_query = focus
@@ -767,13 +771,15 @@ def get_chat_users():
 @login_required
 def create_new_group():
     user = session.get("user")
-    data = request.get_json(force=True)
+    data = request.get_json(force=True) or {}
     name = data.get("name", "Unnamed Group")
-    members = data.get("members", []) # List of usernames
-    
+    raw_members = data.get("members", []) # List of usernames
     org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กรปัจจุบัน"}), 403
+    members = [m for m in raw_members if isinstance(m, str) and database.is_org_member(org_id, m)]
     room_id = database.create_room(name, user, members, org_id=org_id)
-    for _m in set([user] + [m for m in members if isinstance(m, str)]):
+    for _m in set([user] + members):
         _enter_rooms_for_online_user(_m, room_id)
     database.log_event(f"Created group: {name} (ID: {room_id})", user=user, org_id=org_id)
     return jsonify({"ok": True, "room_id": room_id})
@@ -783,17 +789,29 @@ def create_new_group():
 @login_required
 def add_members_to_group(room_id):
     user = session.get("user")
-    data = request.get_json(force=True)
-    members = data.get("members", [])
-    
-    if not members:
+    org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กรปัจจุบัน"}), 403
+    conn = database._get_conn()
+    try:
+        r_room = conn.execute("SELECT organization_id FROM chat_rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+    if not r_room or int(r_room[0] or 0) != int(org_id):
+        return jsonify({"ok": False, "error": "ไม่พบห้องแชทในองค์กรของคุณ"}), 404
+    if not (is_effective_org_admin(org_id, user) or database.is_room_member(room_id, user)):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เพิ่มสมาชิกในห้องนี้"}), 403
+    data = request.get_json(force=True) or {}
+    raw_members = data.get("members", [])
+    if not raw_members:
         return jsonify({"ok": False, "error": "ไม่ได้ระบุสมาชิกที่ต้องการเพิ่ม"}), 400
-        
+    members = [m for m in raw_members if isinstance(m, str) and database.is_org_member(org_id, m)]
+    if not members:
+        return jsonify({"ok": False, "error": "ไม่พบสมาชิกที่อยู่ในองค์กรเดียวกัน"}), 403
     database.add_room_members(room_id, members)
     for _m in members:
-        if isinstance(_m, str):
-            _enter_rooms_for_online_user(_m, room_id)
-    database.log_event(f"Added {len(members)} members to room {room_id}", user=user, org_id=get_current_org_id())
+        _enter_rooms_for_online_user(_m, room_id)
+    database.log_event(f"Added {len(members)} members to room {room_id}", user=user, org_id=org_id)
     return jsonify({"ok": True})
 
 
@@ -1245,9 +1263,18 @@ def send_unified_message():
             conn = database._get_conn()
             try:
                 cur = conn.cursor()
-                table = "room_messages" if ctype == "room" else "private_messages"
-                sender_col = "username" if ctype == "room" else "sender"
-                cur.execute(f"SELECT {sender_col}, text FROM {table} WHERE id = ?", (reply_to_id,))
+                if ctype == "room":
+                    cur.execute(
+                        "SELECT username, text FROM room_messages WHERE id = ? AND room_id = ?",
+                        (reply_to_id, int(cid)),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT sender, text FROM private_messages WHERE id = ? AND organization_id = ? "
+                        "AND ((lower(sender) = lower(?) AND lower(recipient) = lower(?)) "
+                        "OR (lower(sender) = lower(?) AND lower(recipient) = lower(?)))",
+                        (reply_to_id, org_id, user, str(cid), str(cid), user),
+                    )
                 row = cur.fetchone()
                 if row:
                     res_data["reply_sender"] = row[0]
@@ -1266,6 +1293,7 @@ def send_unified_message():
         res_dm_data = res_data.copy()
         res_dm_data["type"] = "dm"
         res_dm_data["sender_id"] = user
+        res_dm_data["recipient"] = str(cid)
         socketio.emit('new_message', res_dm_data, room=_dm_room(cid))
         # To Sender (self)
         socketio.emit('new_message', res_dm_data, room=_dm_room(user))
@@ -1841,18 +1869,20 @@ def chat():
 
     current_org_id = get_current_org_id()
     now_ts = time.time()
-    org_kb_cache = _kb_filenames_cache.get(current_org_id, {})
+    _kb_cache_key = (current_org_id, (current_user or "").lower())
+    org_kb_cache = _kb_filenames_cache.get(_kb_cache_key, {})
     cache_age = now_ts - org_kb_cache.get("ts", 0)
     org_filenames = org_kb_cache.get("files", [])
     if not org_filenames or cache_age > 120:
         try:
             where_filter = get_rag_filter(current_user, current_org_id)
+            _kb_inst = rag_engine._get_kb()
             if where_filter:
-                inv_data = rag_engine._kb.collection.get(where=where_filter, include=['metadatas'], limit=100)
+                inv_data = _kb_inst.collection.get(where=where_filter, include=['metadatas'], limit=100)
             else:
-                inv_data = rag_engine._kb.collection.get(include=['metadatas'], limit=100)
+                inv_data = _kb_inst.collection.get(include=['metadatas'], limit=100)
             org_filenames = sorted(list(set([m.get("source") for m in inv_data.get("metadatas", []) if m.get("source")])))
-            _kb_filenames_cache[current_org_id] = {"files": org_filenames, "ts": now_ts}
+            _kb_filenames_cache[_kb_cache_key] = {"files": org_filenames, "ts": now_ts}
         except Exception as e:
             logger.debug(f"[system_prompt] kb collection get notice: {e}")
             org_filenames = org_kb_cache.get("files", [])
@@ -2078,12 +2108,24 @@ def pin_room_message(mid):
 @chat_bp.route("/api/chat/pin/<ctype>/<int:mid>", methods=["POST"])
 @login_required
 def pin_chat_message(ctype, mid):
+    user = session.get("user")
+    org_id = get_current_org_id()
     if ctype == 'room':
         if not _user_in_room_of_message(mid):
             return jsonify({"ok": False, "error": "ไม่พบข้อความหรือคุณไม่ได้อยู่ในห้องนี้"}), 404
         database.toggle_room_message_pin(mid)
     else: # dm
-        database.toggle_private_message_pin(mid, org_id=get_current_org_id())
+        conn = database._get_conn()
+        try:
+            row = conn.execute(
+                "SELECT sender, recipient FROM private_messages WHERE id = ? AND organization_id = ?",
+                (mid, org_id),
+            ).fetchone()
+        finally:
+            conn.close()
+        if not row or user.lower() not in ((row[0] or "").lower(), (row[1] or "").lower()):
+            return jsonify({"ok": False, "error": "ไม่พบข้อความหรือคุณไม่มีสิทธิ์ปักหมุดข้อความนี้"}), 403
+        database.toggle_private_message_pin(mid, org_id=org_id)
     return jsonify({"ok": True})
 
 
@@ -2091,12 +2133,27 @@ def pin_chat_message(ctype, mid):
 @login_required
 def delete_chat_message(ctype, mid):
     user = session.get("user")
+    org_id = get_current_org_id()
+    _is_org_adm = is_effective_org_admin(org_id, user)
     if ctype == 'ai':
         ok = database.delete_message(mid, username=user)
     elif ctype == 'room':
-        ok = database.delete_room_message(mid, username=user, is_admin=is_admin())
+        if not _user_in_room_of_message(mid) and not _is_org_adm:
+            return jsonify({"ok": False, "error": "ไม่พบข้อความ หรือคุณไม่มีสิทธิ์ลบข้อความนี้ค่ะ"}), 403
+        # Verify room belongs to caller's org
+        conn = database._get_conn()
+        try:
+            r_org = conn.execute(
+                "SELECT cr.organization_id FROM room_messages rm JOIN chat_rooms cr ON rm.room_id = cr.id WHERE rm.id = ?",
+                (mid,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if not r_org or int(r_org[0] or 0) != int(org_id or 0):
+            return jsonify({"ok": False, "error": "ไม่พบข้อความในองค์กรของคุณ"}), 404
+        ok = database.delete_room_message(mid, username=user, is_admin=_is_org_adm)
     elif ctype == 'dm':
-        ok = database.delete_private_message(mid, username=user, is_admin=is_admin(), org_id=get_current_org_id())
+        ok = database.delete_private_message(mid, username=user, is_admin=_is_org_adm, org_id=org_id)
     else:
         ok = database.delete_message(mid, username=user)
         
@@ -2108,22 +2165,34 @@ def delete_chat_message(ctype, mid):
 @chat_bp.route("/api/chat/edit/<ctype>/<int:mid>", methods=["PUT", "POST"])
 @login_required
 def edit_chat_message(ctype, mid):
-    """Edit a chat message (room or dm). Only the owner or admin can edit."""
+    """Edit a chat message (room or dm). Only the owner or org admin can edit."""
     user = session.get("user")
+    org_id = get_current_org_id()
+    _is_org_adm = is_effective_org_admin(org_id, user)
     data = request.get_json(force=True) or {}
     new_text = (data.get("text") or "").strip()
     if not new_text:
         return jsonify({"ok": False, "error": "ข้อความไม่สามารถแก้ไขเป็นค่าว่างได้ค่ะ"}), 400
 
     if ctype == 'room':
-        ok = database.edit_room_message(mid, new_text, user, is_admin_user=is_admin())
+        conn = database._get_conn()
+        try:
+            r_org = conn.execute(
+                "SELECT cr.organization_id FROM room_messages rm JOIN chat_rooms cr ON rm.room_id = cr.id WHERE rm.id = ?",
+                (mid,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if not r_org or int(r_org[0] or 0) != int(org_id or 0):
+            return jsonify({"ok": False, "error": "ไม่พบข้อความในองค์กรของคุณ"}), 404
+        ok = database.edit_room_message(mid, new_text, user, is_admin_user=_is_org_adm)
     elif ctype == 'dm':
-        ok = database.edit_private_message(mid, new_text, user, is_admin_user=is_admin(), org_id=get_current_org_id())
+        ok = database.edit_private_message(mid, new_text, user, is_admin_user=_is_org_adm, org_id=org_id)
     else:
         return jsonify({"ok": False, "error": "ประเภทแชทไม่ถูกต้องหรือไม่รองรับการแก้ไขค่ะ"}), 400
 
     if ok:
-        database.log_event(f"Message {mid} edited by {user}", user=user, org_id=get_current_org_id())
+        database.log_event(f"Message {mid} edited by {user}", user=user, org_id=org_id)
         return jsonify({"ok": True, "text": new_text})
     return jsonify({"ok": False, "error": "ไม่พบข้อความ หรือคุณไม่มีสิทธิ์แก้ไขข้อความนี้ค่ะ"}), 403
 

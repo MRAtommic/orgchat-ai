@@ -96,18 +96,30 @@ def get_upcoming_schedules(window_minutes=30):
     cursor = conn.cursor()
     rows = []
     try:
-        cursor.execute("""
-            SELECT s.*, p.display_name, p.line_user_id
-            FROM schedules s
-            LEFT JOIN user_profiles p ON s.username = p.username
-            WHERE (s.is_archived = 0 OR s.is_archived IS NULL)
-              AND (s.reminder_sent = 0 OR s.reminder_sent IS NULL)
-              AND (
-                (s.start_date = ? AND s.start_time >= ? AND s.start_time <= ?)
-                OR (s.start_date = ? AND s.start_time <= ? AND ? != ?)
-              )
-            ORDER BY s.start_date ASC, s.start_time ASC
-        """, (today_str, now_time, end_time, end_date_str, end_time, today_str, end_date_str))
+        if today_str == end_date_str:
+            cursor.execute("""
+                SELECT s.*, p.display_name, p.line_user_id
+                FROM schedules s
+                LEFT JOIN user_profiles p ON s.username = p.username
+                WHERE (s.is_archived = 0 OR s.is_archived IS NULL)
+                  AND (s.reminder_sent = 0 OR s.reminder_sent IS NULL)
+                  AND s.start_date = ? AND s.start_time >= ? AND s.start_time <= ?
+                ORDER BY s.start_date ASC, s.start_time ASC
+            """, (today_str, now_time, end_time))
+        else:
+            # Midnight-crossing window (e.g. 23:40 -> 00:10 next day)
+            cursor.execute("""
+                SELECT s.*, p.display_name, p.line_user_id
+                FROM schedules s
+                LEFT JOIN user_profiles p ON s.username = p.username
+                WHERE (s.is_archived = 0 OR s.is_archived IS NULL)
+                  AND (s.reminder_sent = 0 OR s.reminder_sent IS NULL)
+                  AND (
+                    (s.start_date = ? AND s.start_time >= ?)
+                    OR (s.start_date = ? AND s.start_time <= ?)
+                  )
+                ORDER BY s.start_date ASC, s.start_time ASC
+            """, (today_str, now_time, end_date_str, end_time))
         rows = [dict(r) for r in cursor.fetchall()]
     except Exception as e:
         logger.error(f"[get_upcoming_schedules] error: {e}")
@@ -272,41 +284,24 @@ def get_user_leaves(username):
         return []
 
 def get_all_leaves(limit=200, org_id=None):
-    """Fetch all leave requests for admins, filtered by org."""
+    """Fetch all leave requests for admins, strictly filtered by org_id."""
+    conn = _get_conn()
     try:
-        conn = _get_conn()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        # Check if org_id column exists
-        cursor.execute("PRAGMA table_info(leave_requests)")
-        cols = [r[1] for r in cursor.fetchall()]
-        has_org_col = 'org_id' in cols
-        if has_org_col and org_id is not None:
-            # Get members of this org and filter by them
-            members_conn = _get_conn()
-            members = [r[0] for r in members_conn.execute(
-                "SELECT username FROM organization_members WHERE organization_id = ?", (org_id,)
-            ).fetchall()]
-            members_conn.close()
-            if members:
-                placeholders = ','.join('?' * len(members))
-                cursor.execute(
-                    f"SELECT * FROM leave_requests WHERE (org_id = ? OR username IN ({placeholders})) ORDER BY timestamp DESC LIMIT ?",
-                    [org_id] + members + [limit]
-                )
-            else:
-                cursor.execute(
-                    "SELECT * FROM leave_requests WHERE org_id = ? ORDER BY timestamp DESC LIMIT ?",
-                    (org_id, limit)
-                )
+        if org_id is not None:
+            cursor.execute(
+                "SELECT * FROM leave_requests WHERE org_id = ? ORDER BY timestamp DESC LIMIT ?",
+                (org_id, limit),
+            )
         else:
             cursor.execute("SELECT * FROM leave_requests ORDER BY timestamp DESC LIMIT ?", (limit,))
-        rows = [dict(r) for r in cursor.fetchall()]
-        conn.close()
-        return rows
+        return [dict(r) for r in cursor.fetchall()]
     except Exception as e:
         print(f"[ERROR] get_all_leaves: {e}")
         return []
+    finally:
+        conn.close()
 
 def update_leave_status(leave_id, status, approver, note=""):
     """Approve or reject a leave request. Only transitions from 'pending' to prevent double-approval."""
@@ -364,11 +359,14 @@ def get_user_leave_balance(username: str, org_id: int = 1, year: int = None) -> 
             SELECT type, leave_type, start_date, end_date 
             FROM leave_requests 
             WHERE (username = ? COLLATE NOCASE OR line_user_id = ?) 
+              AND org_id = ?
               AND status = 'approved'
               AND (start_date LIKE ? OR end_date LIKE ?)
-        """, (username_clean, username_clean, f"{year}-%", f"{year}-%"))
+        """, (username_clean, username_clean, org_id, f"{year}-%", f"{year}-%"))
         
         rows = cursor.fetchall()
+        year_start = datetime(year, 1, 1)
+        year_end = datetime(year, 12, 31)
         
         sick_used, pers_used, vac_used, oth_used = 0, 0, 0, 0
         for r in rows:
@@ -376,7 +374,14 @@ def get_user_leave_balance(username: str, org_id: int = 1, year: int = None) -> 
             try:
                 s_dt = datetime.strptime(r["start_date"], "%Y-%m-%d")
                 e_dt = datetime.strptime(r["end_date"], "%Y-%m-%d")
-                days_count = max(1, (e_dt - s_dt).days + 1)
+                if e_dt < s_dt:
+                    continue
+                # Clip to target year so cross-year leaves are not double-counted
+                eff_s = max(s_dt, year_start)
+                eff_e = min(e_dt, year_end)
+                if eff_e < eff_s:
+                    continue
+                days_count = (eff_e - eff_s).days + 1
             except Exception:
                 days_count = 1
                 

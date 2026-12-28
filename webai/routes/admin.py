@@ -42,7 +42,7 @@ import settings_manager
 from routes.shared import qint
 from routes.shared import (
     platform_admin_required,
-    is_platform_superadmin, is_effective_org_admin, can_access_financial,
+    is_platform_superadmin, is_effective_org_admin, has_org_permission, can_access_financial,
     VERSION, socketio, _limiter, login_required, admin_required, superadmin_required, org_admin_required, is_superadmin_user, leave_manager_required,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
@@ -464,25 +464,29 @@ def clock_attendance_web():
         # องค์กรยังไม่ได้ตั้งพิกัดสำนักงาน → ไม่ตัดสินว่า "นอกพื้นที่" (เดิมใช้พิกัดกลางกรุงเทพ ทำให้ทุกคนถูกตีว่านอกพื้นที่)
         distance = 0.0
         is_outside = False
+    from datetime import timezone as _tz_att
     now_dt = datetime.now()
+    now_utc = datetime.now(_tz_att.utc).replace(tzinfo=None)
     time_str = now_dt.strftime("%H:%M")
 
     today_records = database.get_today_attendance(user, org_id=org_id)
     check_in_rec = next((r for r in today_records if r.get("check_type") == "check_in"), None)
     check_out_rec = next((r for r in reversed(today_records) if r.get("check_type") == "check_out"), None)
 
-    # --- Debounce & Idempotency Guard (Prevent rapid accidental double-clicks from toggling check-in to check-out) ---
+    # --- Debounce & Idempotency Guard (SQLite CURRENT_TIMESTAMP is UTC -> compare with now_utc) ---
     if check_in_rec:
         try:
             ci_time_str = check_in_rec.get("check_time") or ""
             ci_dt = None
+            _ref_now = now_utc
             if check_in_rec.get("created_at"):
                 ci_dt = datetime.strptime(str(check_in_rec["created_at"])[:19], "%Y-%m-%d %H:%M:%S")
             elif ci_time_str:
                 ci_parts = [int(p) for p in ci_time_str.split(":")[:3]]
                 ci_dt = now_dt.replace(hour=ci_parts[0], minute=ci_parts[1], second=ci_parts[2] if len(ci_parts) > 2 else 0)
+                _ref_now = now_dt
             
-            if ci_dt and abs((now_dt - ci_dt).total_seconds()) < 8:
+            if ci_dt and abs((_ref_now - ci_dt).total_seconds()) < 8:
                 return jsonify({
                     "ok": True,
                     "message": f"บันทึกเวลาเข้างานเรียบร้อยแล้วค่ะ ({check_in_rec.get('check_time', time_str)} น.)",
@@ -501,13 +505,15 @@ def clock_attendance_web():
         try:
             co_time_str = check_out_rec.get("check_time") or ""
             co_dt = None
+            _ref_now = now_utc
             if check_out_rec.get("created_at"):
                 co_dt = datetime.strptime(str(check_out_rec["created_at"])[:19], "%Y-%m-%d %H:%M:%S")
             elif co_time_str:
                 co_parts = [int(p) for p in co_time_str.split(":")[:3]]
                 co_dt = now_dt.replace(hour=co_parts[0], minute=co_parts[1], second=co_parts[2] if len(co_parts) > 2 else 0)
+                _ref_now = now_dt
             
-            if co_dt and abs((now_dt - co_dt).total_seconds()) < 5:
+            if co_dt and abs((_ref_now - co_dt).total_seconds()) < 5:
                 return jsonify({
                     "ok": True,
                     "message": f"บันทึกเวลาเลิกงานเรียบร้อยแล้วค่ะ ({check_out_rec.get('check_time', time_str)} น.)",
@@ -970,11 +976,16 @@ def register_line_group_api():
 
     org_id = get_current_org_id()
     username = session.get("user")
+    existing = database.get_group_mapping(group_id)
+    if existing:
+        ex_org = existing.get("org_id") or existing.get("organization_id")
+        if ex_org and org_id and int(ex_org) != int(org_id):
+            return jsonify({"ok": False, "error": "กลุ่ม LINE นี้ถูกลงทะเบียนกับองค์กรอื่นแล้ว"}), 409
     database.register_line_group(group_id, org_id, username, group_name or None)
     def _notify_group():
         try:
             import requests as _req
-            config = database.get_line_config()
+            config = database.get_line_config(org_id)
             tok = config.get("channel_access_token", "")
             if not tok:
                 return
@@ -1116,13 +1127,15 @@ def get_broadcast_history():
 
 
 @admin_bp.route("/api/admin/line/broadcast", methods=["POST"])
-@org_admin_required
+@login_required
 def api_line_broadcast():
     data = request.json or {}
     text = (data.get("text") or "").strip()
     schedule_time = data.get("schedule_time")  # HTML5 datetime-local format: 'YYYY-MM-DDTHH:MM' or empty
     user = session.get("user", "Unknown")
     org_id = get_current_org_id()
+    if not has_org_permission(org_id, user, "can_broadcast_line"):
+        return jsonify({"success": False, "error": "คุณไม่มีสิทธิ์ส่งประกาศเข้า LINE ค่ะ"}), 403
     
     if not text:
         return jsonify({"success": False, "error": "กรุณาระบุข้อความประกาศค่ะ"}), 400
@@ -1178,18 +1191,24 @@ def billing_status():
                 target_plan = meta.get("plan", "")
                 if target_plan in ("pro", "business"):
                     meta_org = int(meta.get("org_id", 0))
-                    # Security: ensure org_id matches the session's org
+                    # Security: ensure org_id matches the session's org AND sid is not replayed
                     if meta_org == org_id:
-                        from datetime import timedelta as _td, timezone as _tz
-                        days = int(meta.get("days", "30"))
-                        end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
-                        billing.set_org_plan(org_id, target_plan, end_iso)
-                        customer_id = cs.get("customer")
-                        if customer_id:
-                            database.set_org_stripe_info(org_id, customer_id, None, end_iso)
-                        logger.info(f"[Billing Poll] Org {org_id} → {target_plan} (Stripe verified via polling, expires {end_iso})")
-                        # Refresh status after setting plan
-                        status = billing.get_billing_status(org_id)
+                        _claim_key = f"poll_sid:{sid}"
+                        if database.stripe_is_event_processed(_claim_key):
+                            logger.warning(f"[Billing Poll] Blocked replay of already-redeemed sid={sid[:20]}...")
+                        else:
+                            from datetime import timedelta as _td, timezone as _tz
+                            _created_ts = int(cs.get("created") or 0)
+                            _age_ok = (not _created_ts) or (time.time() - _created_ts <= 7 * 86400)
+                            if _age_ok and database.stripe_mark_event_processed(_claim_key, "checkout.session.poll"):
+                                days = int(meta.get("days", "30"))
+                                end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
+                                billing.set_org_plan(org_id, target_plan, end_iso)
+                                customer_id = cs.get("customer")
+                                if customer_id:
+                                    database.set_org_stripe_info(org_id, customer_id, None, end_iso)
+                                logger.info(f"[Billing Poll] Org {org_id} → {target_plan} (Stripe verified via polling, expires {end_iso})")
+                                status = billing.get_billing_status(org_id)
         except Exception as _pe:
             logger.debug(f"[Billing Poll] Stripe check failed for sid={sid[:20]}...: {_pe}")
 
@@ -1300,6 +1319,8 @@ def billing_checkout():
 
     username = session.get("user")
     org_id = get_current_org_id()
+    if org_id and not is_effective_org_admin(org_id, username):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่อัปเกรดแพลนได้"}), 403
     if not org_id:
         try:
             org_name = f"องค์กรของ {username}"
@@ -1344,6 +1365,9 @@ def billing_checkout():
 @login_required
 def billing_checkout_promptpay():
     """Create a Stripe Checkout Session for PromptPay (one-time payment)."""
+    _chk_org = get_current_org_id()
+    if _chk_org and not is_effective_org_admin(_chk_org, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่ชำระเงินอัปเกรดแพลนได้"}), 403
     if not payment.is_configured():
         return jsonify({"ok": False, "error": "ระบบชำระเงินยังไม่พร้อม กรุณาติดต่อทีมงาน"}), 503
 
@@ -1354,6 +1378,8 @@ def billing_checkout_promptpay():
 
     username = session.get("user")
     org_id = get_current_org_id()
+    if org_id and not is_effective_org_admin(org_id, username):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่อัปเกรดแพลนได้"}), 403
     if not org_id:
         try:
             org_name = f"องค์กรของ {username}"
@@ -1388,6 +1414,8 @@ def billing_checkout_promptpay():
 def billing_portal():
     """Open Stripe Customer Portal to manage/cancel subscription."""
     org_id = get_current_org_id()
+    if not is_effective_org_admin(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่จัดการการชำระเงินได้"}), 403
     stripe_info = database.get_org_stripe_info(org_id)
     customer_id = stripe_info.get("customer_id")
 
@@ -1415,7 +1443,7 @@ def billing_cancel_plan():
     org_id = get_current_org_id()
     if not org_id:
         return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 404
-    if not database.is_org_admin(org_id, me) and not is_admin():
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่ยกเลิกแผนได้"}), 403
     current_plan = billing.get_effective_plan(org_id)
     if current_plan == "free":
@@ -1443,9 +1471,7 @@ def billing_cancel_plan():
             })
         except Exception as _se:
             logger.error(f"[Billing] Stripe cancel error: {_se}")
-            # Stripe ไม่ตอบ → ตัด access ทันทีเป็น fallback
-            billing.set_org_plan(org_id, "free", None)
-            logger.info(f"[Billing] org {org_id} force-free (Stripe cancel failed) by {me}")
+            return jsonify({"ok": False, "error": "ไม่สามารถติดต่อ Stripe เพื่อยกเลิกแผนได้ กรุณาลองใหม่อีกครั้ง"}), 502
             return jsonify({"ok": True, "plan": "free", "message": "ยกเลิกแผนแล้ว (force)"})
     else:
         # ─── PromptPay / no subscription: ใช้ได้ถึง expires_at เดิม ──
@@ -2255,11 +2281,11 @@ def set_key():
 @admin_bp.route("/api/admin/reconcile/local-scan", methods=["POST"])
 @login_required
 def api_admin_reconcile_local_scan():
-    if not is_admin():
-        return jsonify({"ok": False, "error": "Admins only"}), 403
+    org_id = get_current_org_id()
+    user = session.get("user")
+    if not has_org_permission(org_id, user, "can_manage_peak"):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สแกนกระทบยอด/PEAK"}), 403
     try:
-        org_id = get_current_org_id()
-        user = session.get("user")
 
         def _bg_scan_and_reconcile():
             try:
@@ -2290,8 +2316,9 @@ def api_admin_reconcile_local_scan():
 @login_required
 @billing.require_plan("pro")
 def process_reconciliation():
-    if not is_admin():
-        return jsonify({"ok": False, "error": "Only admins can perform reconciliation"}), 403
+    org_id = get_current_org_id()
+    if not has_org_permission(org_id, session.get("user"), "can_manage_peak"):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ทำรายการกระทบยอด/PEAK"}), 403
     
     mp_files = request.files.getlist('marketplace')
     ship_files = request.files.getlist('shipnity')
@@ -3185,12 +3212,13 @@ def invite_org_member():
                 "message": f"ไม่พบ user '{username}' ในระบบ กรุณาระบุรหัสผ่านเพื่อสร้างบัญชีใหม่ให้เขาด้วย",
                 "need_password": True,
             }), 404
-        # สร้าง user ใหม่อัตโนมัติ
+        # สร้าง user ใหม่อัตโนมัติ (เคารพ display_name ที่กรอก และใช้ role='user' ระดับระบบเพื่อไม่ให้ข้ามสิทธิ์องค์กร)
+        _disp = (data.get("display_name") or "").strip() or username
         created = database.admin_create_user(
             username=username.lower(),
             password=password,
-            role=role,
-            display_name=username,
+            role="user",
+            display_name=_disp,
         )
         if not created:
             return jsonify({"ok": False, "error": "ชื่อผู้ใช้นี้มีอยู่แล้ว (อาจเป็น case ต่างกัน)"}), 400
@@ -3543,24 +3571,12 @@ def api_admin_leave_status():
         if user_orgs:
             org_id = user_orgs[0]["id"]
 
-    is_authorized = is_effective_org_admin(org_id, admin_user)
-    if not is_authorized:
-        u_settings = database.get_user_setting(admin_user, org_id=org_id)
-        if u_settings and u_settings.get("can_manage_leave"):
+    is_authorized = has_org_permission(org_id, admin_user, "can_manage_leave")
+    if not is_authorized and org_id:
+        members = database.get_org_members(org_id)
+        applicant_member = next((m for m in members if m["username"].lower() == applicant.lower()), None)
+        if applicant_member and (applicant_member.get("manager_username") or "").lower() == admin_user.lower():
             is_authorized = True
-        elif org_id:
-            members = database.get_org_members(org_id)
-            applicant_member = next((m for m in members if m["username"].lower() == applicant.lower()), None)
-            if applicant_member and (applicant_member.get("manager_username") or "").lower() == admin_user.lower():
-                is_authorized = True
-        
-        if not is_authorized and applicant:
-            for uo in (database.get_user_orgs(applicant) or []):
-                m_list = database.get_org_members(uo["id"])
-                app_m = next((m for m in m_list if m["username"].lower() == applicant.lower()), None)
-                if app_m and (app_m.get("manager_username") or "").lower() == admin_user.lower():
-                    is_authorized = True
-                    break
 
     if not is_authorized:
         return jsonify({"ok": False, "error": "เฉพาะหัวหน้างานโดยตรง, ผู้มีสิทธิ์จัดการวันลา หรือ Admin เท่านั้นที่มีสิทธิ์ดำเนินการค่ะ"}), 403
@@ -3626,11 +3642,7 @@ def api_admin_leave_batch_status():
             continue
 
         org_id = leave.get("org_id") or leave.get("organization_id") or get_current_org_id()
-        is_authorized = is_effective_org_admin(org_id, admin_user)
-        if not is_authorized:
-            u_settings = database.get_user_setting(admin_user, org_id=org_id)
-            if u_settings and u_settings.get("can_manage_leave"):
-                is_authorized = True
+        is_authorized = has_org_permission(org_id, admin_user, "can_manage_leave")
 
         if not is_authorized:
             failed_reasons.append(f"ID {lid}: ไม่มีสิทธิ์ดำเนินการ")
@@ -3679,17 +3691,23 @@ def api_leave_balance():
 
 
 @admin_bp.route("/api/admin/leave/balances")
-@admin_required
+@login_required
 def api_admin_leave_balances():
     org_id = get_current_org_id()
+    if not has_org_permission(org_id, session.get("user"), "can_manage_leave"):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูโควต้าวันลาของพนักงาน"}), 403
     year = request.args.get("year", type=int)
     balances = database.get_org_leave_balances(org_id=org_id, year=year)
     return jsonify({"ok": True, "balances": balances})
 
 
 @admin_bp.route("/api/admin/leave/quota/update", methods=["POST"])
-@admin_required
+@login_required
 def api_admin_leave_quota_update():
+    me = session.get("user")
+    org_id = get_current_org_id()
+    if not has_org_permission(org_id, me, "can_manage_leave"):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขโควต้าวันลา"}), 403
     data = request.get_json(force=True) or {}
     target_user = data.get("username")
     sick = data.get("sick", 30)
@@ -3700,32 +3718,30 @@ def api_admin_leave_quota_update():
     
     if not target_user:
         return jsonify({"ok": False, "error": "กรุณาระบุชื่อผู้ใช้งานค่ะ"}), 400
+    if not is_platform_superadmin(me) and (not org_id or not database.is_org_member(org_id, target_user)):
+        return jsonify({"ok": False, "error": "ไม่พบสมาชิกคนนี้ในองค์กรของคุณ"}), 403
         
-    org_id = get_current_org_id()
     from datetime import datetime
     target_year = int(year) if year else datetime.now().year
     
     ok = database.update_user_leave_quota(target_user, org_id, target_year, int(sick), int(personal), int(vacation), int(other))
     if ok:
-        database.log_event(f"Updated leave quota for {target_user} ({target_year}): Sick={sick}, Personal={personal}, Vacation={vacation}, Other={other}", user=session.get("user"), org_id=org_id)
+        database.log_event(f"Updated leave quota for {target_user} ({target_year}): Sick={sick}, Personal={personal}, Vacation={vacation}, Other={other}", user=me, org_id=org_id)
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": "ไม่สามารถอัปเดตโควต้าวันลาได้ค่ะ"}), 500
 
 
 def _can_access_leave(user, leave) -> bool:
-    """เจ้าของใบลา / แอดมินระบบ / แอดมินองค์กรของใบลานั้น / ผู้มีสิทธิ์จัดการลา / หัวหน้าโดยตรง เท่านั้น"""
+    """เจ้าของใบลา / แอดมินระบบ / ผู้มีสิทธิ์จัดการลาขององค์กรนั้น / หัวหน้าโดยตรง เท่านั้น"""
     if not user or not leave:
         return False
     if (leave.get("username") or "").lower() == user.lower():
         return True
     try:
-        st = database.get_user_setting(user) or {}
         leave_org = leave.get("org_id")
-        if st.get("role") == "superadmin" or is_superadmin_user(user):  # ข้ามองค์กรได้เฉพาะผู้ดูแลแพลตฟอร์ม (role=admin = แอดมินองค์กรตัวเอง)
+        if is_platform_superadmin(user):
             return True
-        if leave_org and database.is_org_admin(leave_org, user):
-            return True
-        if st.get("can_manage_leave") and leave_org and database.is_org_member(leave_org, user):
+        if leave_org and has_org_permission(leave_org, user, "can_manage_leave"):
             return True
         if leave_org:
             for m in database.get_org_members(leave_org):
@@ -3934,14 +3950,14 @@ def admin_toggle_active_route(username):
     return jsonify({"ok": True, "is_active": new_active})
 
 
-@admin_bp.route("/api/admin/settings", methods=["GET"])
+@admin_bp.route("/api/superadmin/env-settings", methods=["GET"])
 @superadmin_required
 def get_admin_settings():
     settings = settings_manager.get_settings()
     return jsonify({"ok": True, "settings": settings})
 
 
-@admin_bp.route("/api/admin/settings", methods=["POST"])
+@admin_bp.route("/api/superadmin/env-settings", methods=["POST"])
 @superadmin_required
 def update_admin_settings():
     data = request.json or {}
@@ -4743,8 +4759,10 @@ def edit_expense_form():
     row_str = request.args.get('row')
 
     # Always use session context — never allow caller to override org/user via URL params
-    org_id = session.get('org_id')
+    org_id = get_current_org_id()
     username = session.get('user')
+    if not can_access_financial(org_id, username):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูหรือแก้ไขข้อมูลรายจ่ายองค์กร"}), 403
 
     if org_id or username:
         try:
@@ -5062,7 +5080,7 @@ def api_dashboard_all_expenses():
         try:
             with database._get_conn() as conn:
                 cur = conn.cursor()
-                cur.execute("SELECT filename, file_link, created_at, org_id, amount, doc_date, summary FROM drive_logs ORDER BY id ASC")
+                cur.execute("SELECT filename, file_link, created_at, org_id, amount, doc_date, summary FROM drive_logs WHERE org_id = ? ORDER BY id ASC", (org_id,))
                 for fn, flink, cat, d_org, damt, ddate, dsum in cur.fetchall():
                     cat_str = str(cat).strip() if cat else ''
                     if not cat_str: continue
@@ -5528,9 +5546,9 @@ def api_dashboard_delete_expense():
 @admin_bp.route("/api/peak/settings", methods=["GET"])
 @login_required
 def get_peak_settings():
-    if not is_admin():
-        return jsonify({"ok": False, "error": "Admins only"}), 403
     org_id = get_current_org_id()
+    if not has_org_permission(org_id, session.get("user"), "can_manage_peak"):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์จัดการการตั้งค่า PEAK"}), 403
     creds = peak_service.get_credentials(org_id)
     return jsonify({
         "ok": True,
@@ -5543,15 +5561,15 @@ def get_peak_settings():
 @admin_bp.route("/api/peak/settings", methods=["POST"])
 @login_required
 def save_peak_settings():
-    if not is_admin():
-        return jsonify({"ok": False, "error": "Admins only"}), 403
+    org_id = get_current_org_id()
+    if not has_org_permission(org_id, session.get("user"), "can_manage_peak"):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์จัดการการตั้งค่า PEAK"}), 403
     data = request.get_json() or {}
     connect_id = data.get("connect_id", "").strip()
     password = data.get("password", "").strip()
     user_token = data.get("user_token", "").strip()
     if not connect_id or not user_token:
         return jsonify({"ok": False, "error": "กรุณากรอก Connect ID และ User Token"}), 400
-    org_id = get_current_org_id()
     peak_service.save_credentials(connect_id, password, user_token, org_id)
     return jsonify({"ok": True})
 
@@ -5560,11 +5578,11 @@ def save_peak_settings():
 @login_required
 @billing.require_plan("pro")
 def fetch_peak_for_reconciliation():
-    if not is_admin():
-        return jsonify({"ok": False, "error": "Admins only"}), 403
+    org_id = get_current_org_id()
+    if not has_org_permission(org_id, session.get("user"), "can_manage_peak"):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดึงข้อมูลจาก PEAK"}), 403
     start_date = request.args.get("start_date", "")
     end_date = request.args.get("end_date", "")
-    org_id = get_current_org_id()
     try:
         rows = peak_service.fetch_receipts(start_date or None, end_date or None, org_id)
         return jsonify({"ok": True, "rows": rows, "count": len(rows)})
@@ -5580,9 +5598,8 @@ def fetch_peak_for_reconciliation():
 @login_required
 def get_audit_logs_endpoint():
     me = session.get("user")
-    org_id = session.get("current_org_id") or session.get("org_id")
-    is_admin_user = session.get("role") in ["admin", "superadmin"] or session.get("org_role") == "admin" or (org_id and database.is_org_admin(org_id, me))
-    if not is_admin_user:
+    org_id = get_current_org_id()
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin เท่านั้น"}), 403
 
     limit = qint("limit", 100, 1, 500)
@@ -5613,13 +5630,11 @@ def get_audit_logs_endpoint():
 @login_required
 def export_audit_logs_csv():
     me = session.get("user")
-    org_id = session.get("current_org_id") or session.get("org_id")
-    is_admin_user = session.get("role") in ["admin", "superadmin"] or session.get("org_role") == "admin" or (org_id and database.is_org_admin(org_id, me))
-    if not is_admin_user:
+    org_id = get_current_org_id()
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin เท่านั้น"}), 403
     import io, csv
     from flask import Response
-    org_id = get_current_org_id()
     res = database.get_audit_logs(org_id=org_id, limit=5000, offset=0)
     if isinstance(res, dict):
         logs = res.get("logs", [])
@@ -5658,7 +5673,9 @@ def export_audit_logs_csv():
 @admin_bp.route("/api/admin/user-clearance", methods=["POST"])
 @login_required
 def set_user_clearance():
-    if not is_admin():
+    me = session.get("user")
+    org_id = get_current_org_id()
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin เท่านั้น"}), 403
     data = request.get_json() or {}
     username = data.get("username")
@@ -5667,24 +5684,37 @@ def set_user_clearance():
         return jsonify({"ok": False, "error": "ระบุผู้ใช้งาน"}), 400
     if not database.user_exists(username):
         return jsonify({"ok": False, "error": "ไม่พบผู้ใช้ในระบบ"}), 404
+    if not is_platform_superadmin(me) and (not org_id or not database.is_org_member(org_id, username)):
+        return jsonify({"ok": False, "error": "ไม่พบสมาชิกคนนี้ในองค์กรของคุณ"}), 403
     
     ok = database.update_user_clearance_level(username, clearance)
     if ok:
-        database.log_audit_event(session.get("user", "Admin"), "UPDATE_CLEARANCE", f"Set {username} clearance to {clearance}", get_client_ip(), get_current_org_id() or 1)
+        database.log_audit_event(me or "Admin", "UPDATE_CLEARANCE", f"Set {username} clearance to {clearance}", get_client_ip(), org_id or 1)
     return jsonify({"ok": ok})
 
 
 @admin_bp.route("/api/kb/category/access-level", methods=["POST"])
 @login_required
 def set_category_access_level():
-    if not is_admin():
+    me = session.get("user")
+    org_id = get_current_org_id()
+    if not is_effective_org_admin(org_id, me):
         return jsonify({"ok": False, "error": "เฉพาะ Admin เท่านั้น"}), 403
     data = request.get_json() or {}
     cat_id = data.get("category_id")
     access_level = data.get("access_level", "public") # public, internal, confidential, executives
+    if not cat_id:
+        return jsonify({"ok": False, "error": "ระบุหมวดหมู่"}), 400
+    if not is_platform_superadmin(me):
+        try:
+            from db import org_features as _of
+            if not org_id or not _of.category_in_org(int(cat_id), int(org_id)):
+                return jsonify({"ok": False, "error": "ไม่พบหมวดหมู่นี้ในองค์กรของคุณ"}), 403
+        except Exception:
+            return jsonify({"ok": False, "error": "รหัสหมวดหมู่ไม่ถูกต้อง"}), 400
     ok = database.update_kb_category_access_level(cat_id, access_level)
     if ok:
-        database.log_audit_event(session.get("user", "Admin"), "UPDATE_CATEGORY_ACCESS", f"Set category #{cat_id} access to {access_level}", get_client_ip(), get_current_org_id() or 1)
+        database.log_audit_event(me or "Admin", "UPDATE_CATEGORY_ACCESS", f"Set category #{cat_id} access to {access_level}", get_client_ip(), org_id or 1)
     return jsonify({"ok": ok})
 
 

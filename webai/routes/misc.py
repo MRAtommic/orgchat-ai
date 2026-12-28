@@ -116,13 +116,14 @@ def serve_social_uploads(filename):
         target_path = request.full_path if request.query_string else request.path
         return redirect(f"/login?next={urllib.parse.quote(target_path)}")
 
-    # 4. User is logged in: Verify organization membership!
+    # 4. User is logged in: Verify organization membership (fail-closed if unmapped)
     post_org_id = get_social_file_org_id(filename)
-    if post_org_id is not None:
-        user_is_sa = is_superadmin_user(user)
-        user_in_org = database.is_org_member(post_org_id, user)
-        if not user_is_sa and not user_in_org:
+    user_is_sa = is_superadmin_user(user)
+    if post_org_id is None:
+        if not user_is_sa:
             abort(403)
+    elif not user_is_sa and not database.is_org_member(post_org_id, user):
+        abort(403)
 
     # 5. Access authorized: Serve the file securely
     return send_from_directory('uploads/social_feed', filename, as_attachment=as_att, download_name=clean_name)
@@ -158,7 +159,7 @@ def serve_receipts_backup(filename):
     conn = database._get_conn()
     try:
         row = conn.execute(
-            "SELECT org_id, username FROM offline_upload_queue WHERE local_path LIKE ? OR file_name = ? LIMIT 1",
+            "SELECT org_id, username FROM offline_upload_queue WHERE local_filepath LIKE ? OR original_filename = ? LIMIT 1",
             (f"%{base}", base),
         ).fetchone()
         if row and row[0] is not None:

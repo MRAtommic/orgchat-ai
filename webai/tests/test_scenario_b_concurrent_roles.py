@@ -120,7 +120,21 @@ def test_scenario_b_concurrent_roles_permissions(concurrent_roles_env):
     rag_engine.ingest_file(gen_file, original_name="คู่มือการทำงานทั่วไป.txt", department="General", category_id=cat_gen, org_id=org_id)
 
     # 2. Member queries
-    # Member belongs to Sales department -> should ONLY see General file in list_files
+    # Under the new RBAC system, a member without can_view_kb gets 403 first.
+    res_member_denied = client_member.get("/api/files", headers={"X-CSRF-Token": csrf_member})
+    assert res_member_denied.status_code == 403
+
+    # Owner grants can_view_kb to member_b -> now member_b belongs to Sales dept and should ONLY see General file
+    import database
+    _c = database._get_conn()
+    try:
+        _c.execute(
+            "INSERT OR REPLACE INTO org_member_settings (organization_id, username, can_view_kb) VALUES (?, ?, 1)",
+            (org_id, "member_b"),
+        )
+        _c.commit()
+    finally:
+        _c.close()
     res_member_files = client_member.get("/api/files", headers={"X-CSRF-Token": csrf_member})
     assert res_member_files.status_code == 200
     files = res_member_files.get_json().get("files", [])

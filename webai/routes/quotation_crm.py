@@ -55,6 +55,7 @@ from routes.shared import (
     _set_session_org, get_current_org_id,
     _get_gemini_api_key, _configure_gemini,
     can_edit_knowledge_base, can_view_knowledge_base, can_delete_knowledge_base,
+    can_access_financial, can_access_receipt_replacement,
     is_admin, get_rag_filter,
     safe_thread_target, validate_uploaded_file,
     ALLOWED_EXTENSIONS, _is_safe_url,
@@ -84,11 +85,14 @@ quotation_bp = Blueprint('quotation_crm', __name__)
 @login_required
 def save_reconcile_entry():
     """Saves AI extracted receipt/slip data to Google Sheets."""
+    username = session.get("user", "")
+    org_id = get_current_org_id()
+    if not can_access_financial(org_id, username):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์บันทึกรายจ่ายหรือข้อมูลกระทบยอด"}), 403
     try:
         from google_drive_service import google_manager
         data = request.json or {}
-        username = session.get("user", "Admin")
-        org_id = get_current_org_id()
+        username = username or "Admin"
         google_manager.set_context(username, org_id)
         res = google_manager.log_expense(data, org_id=org_id, username=username)
         return jsonify({"ok": True, "result": res})

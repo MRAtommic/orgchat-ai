@@ -85,6 +85,8 @@ knowledge_bp = Blueprint('knowledge', __name__)
 @login_required
 def cleanup_stale_kb():
     """ล้างไฟล์ KB ที่ค้างอยู่ที่ status='processing' นานเกิน 30 นาที"""
+    if not can_edit_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์จัดการคลังความรู้"}), 403
     cleaned = rag_engine.cleanup_stale_processing(max_age_minutes=30)
     return jsonify({"ok": True, "cleaned": cleaned,
                     "message": f"ล้างไฟล์ค้าง {cleaned} ไฟล์"})
@@ -98,6 +100,8 @@ def cleanup_stale_kb():
 @login_required
 def kb_crawl_preview():
     """Extract and preview content from a web URL before ingesting."""
+    if not can_edit_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เพิ่มหรือแก้ไขคลังความรู้"}), 403
     data = request.json or {}
     url = (data.get("url") or "").strip()
     if not url:
@@ -187,8 +191,11 @@ def kb_crawl_refresh():
     file_id = data.get("file_id")
     url = data.get("url")
 
+    org_id = get_current_org_id()
     meta = rag_engine._load_meta()
     if file_id and file_id in meta:
+        if meta[file_id].get("organization_id") and org_id and int(meta[file_id].get("organization_id")) != int(org_id):
+            return jsonify({"ok": False, "error": "ไม่พบเอกสารนี้ในองค์กรของคุณ"}), 403
         url = meta[file_id].get("url") or meta[file_id].get("path")
         dept = meta[file_id].get("department", "General")
         cat_id = meta[file_id].get("category_id")
@@ -197,8 +204,6 @@ def kb_crawl_refresh():
     else:
         dept = data.get("department", "General")
         cat_id = data.get("category_id")
-
-    org_id = get_current_org_id()
 
     try:
         result = web_crawler.ingest_website_url(
@@ -224,11 +229,24 @@ def kb_crawl_refresh():
 @knowledge_bp.route("/api/departments")
 @login_required
 def list_all_departments():
+    org_id = get_current_org_id()
     conn = database._get_conn()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT DISTINCT department FROM user_profiles WHERE department IS NOT NULL AND department != ''")
-        rows = cursor.fetchall()
+        if org_id:
+            cursor.execute("""
+                SELECT DISTINCT COALESCE(NULLIF(oms.department, ''), up.department)
+                FROM organization_members om
+                LEFT JOIN org_member_settings oms ON oms.organization_id = om.organization_id AND lower(oms.username) = lower(om.username)
+                LEFT JOIN user_profiles up ON lower(up.username) = lower(om.username)
+                WHERE om.organization_id = ?
+                  AND COALESCE(NULLIF(oms.department, ''), up.department) IS NOT NULL
+                  AND COALESCE(NULLIF(oms.department, ''), up.department) != ''
+            """, (org_id,))
+        else:
+            rows = []
+            cursor = None
+        rows = cursor.fetchall() if cursor else []
     finally:
         conn.close()
     depts = [r[0] for r in rows]

@@ -64,66 +64,70 @@ def run_migrations(conn=None) -> list[str]:
     Executes all pending migrations against the database.
     Returns the list of newly applied version IDs.
     """
-    if conn is None:
+    owned_conn = conn is None
+    if owned_conn:
         from .connection import _get_conn
         conn = _get_conn()
+    try:
+        cur = conn.cursor()
 
-    cur = conn.cursor()
-
-    # Step 1: Ensure _migrations table exists
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS _migrations (
-            version TEXT PRIMARY KEY,
-            description TEXT,
-            applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-    conn.commit()
-
-    # Step 2: Fetch already applied versions
-    cur.execute("SELECT version FROM _migrations")
-    applied_versions = {row[0] for row in cur.fetchall()}
-
-    newly_applied = []
-    for version, description, stmts in MIGRATIONS:
-        if version in applied_versions:
-            continue
-
-        logger.info(f"🔄 Applying migration: {version} — {description}...")
-        try:
-            for sql in stmts:
-                sql_clean = sql.strip()
-                if sql_clean:
-                    cur.execute(sql_clean)
-
-            cur.execute(
-                "INSERT INTO _migrations (version, description, applied_at) VALUES (?, ?, ?)",
-                (version, description, datetime.now().isoformat())
+        # Step 1: Ensure _migrations table exists
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS _migrations (
+                version TEXT PRIMARY KEY,
+                description TEXT,
+                applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-            conn.commit()
-            newly_applied.append(version)
-            logger.info(f"✅ Migration applied: {version}")
-        except Exception as e:
-            conn.rollback()
-            logger.error(f"❌ Migration failed: {version} — {e}")
-            raise
+        """)
+        conn.commit()
 
-    if newly_applied:
-        logger.info(f"🎉 Applied {len(newly_applied)} pending database migrations.")
-    else:
-        logger.debug("Database schema is fully up-to-date (0 pending migrations).")
+        # Step 2: Fetch already applied versions
+        cur.execute("SELECT version FROM _migrations")
+        applied_versions = {row[0] for row in cur.fetchall()}
 
-    return newly_applied
+        newly_applied = []
+        for version, description, stmts in MIGRATIONS:
+            if version in applied_versions:
+                continue
+
+            logger.info(f"🔄 Applying migration: {version} — {description}...")
+            try:
+                for sql in stmts:
+                    sql_clean = sql.strip()
+                    if sql_clean:
+                        cur.execute(sql_clean)
+
+                cur.execute(
+                    "INSERT INTO _migrations (version, description, applied_at) VALUES (?, ?, ?)",
+                    (version, description, datetime.now().isoformat())
+                )
+                conn.commit()
+                newly_applied.append(version)
+                logger.info(f"✅ Migration applied: {version}")
+            except Exception as e:
+                conn.rollback()
+                logger.error(f"❌ Migration failed: {version} — {e}")
+                raise
+
+        if newly_applied:
+            logger.info(f"🎉 Applied {len(newly_applied)} pending database migrations.")
+        else:
+            logger.debug("Database schema is fully up-to-date (0 pending migrations).")
+
+        return newly_applied
+    finally:
+        if owned_conn:
+            conn.close()
 
 
 def get_migration_history(conn=None) -> list[dict]:
     """Returns a list of all migrations applied to the database."""
-    if conn is None:
+    owned_conn = conn is None
+    if owned_conn:
         from .connection import _get_conn
         conn = _get_conn()
-
-    cur = conn.cursor()
     try:
+        cur = conn.cursor()
         cur.execute("SELECT version, description, applied_at FROM _migrations ORDER BY applied_at ASC")
         rows = cur.fetchall()
         return [
@@ -132,3 +136,6 @@ def get_migration_history(conn=None) -> list[dict]:
         ]
     except Exception:
         return []
+    finally:
+        if owned_conn:
+            conn.close()

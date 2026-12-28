@@ -30,8 +30,8 @@ def create_wiki_page(title, content, author, category_id=None, org_id=1):
     cursor = conn.cursor()
     try:
         cursor.execute(
-            "INSERT INTO wiki_pages (slug, title, content, author, category_id, organization_id) VALUES (?, ?, ?, ?, ?, ?)",
-            (slug, title, content, author, category_id, org_id)
+            "INSERT INTO wiki_pages (slug, title, content, author, category_id, org_id, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (slug, title, content, author, category_id, org_id, org_id)
         )
         page_id = cursor.lastrowid
         conn.commit()
@@ -41,8 +41,8 @@ def create_wiki_page(title, content, author, category_id=None, org_id=1):
         import uuid
         slug = f"{slug}-{str(uuid.uuid4())[:4]}"
         cursor.execute(
-            "INSERT INTO wiki_pages (slug, title, content, author, category_id, organization_id) VALUES (?, ?, ?, ?, ?, ?)",
-            (slug, title, content, author, category_id, org_id)
+            "INSERT INTO wiki_pages (slug, title, content, author, category_id, org_id, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (slug, title, content, author, category_id, org_id, org_id)
         )
         page_id = cursor.lastrowid
         conn.commit()
@@ -714,36 +714,38 @@ def kanban_can_manage_columns(
 def wiki_get_all_pages(org_id: int = 1) -> list[dict]:
     """Retrieve all wiki pages scoped to an organization."""
     conn = _get_conn()
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT id, slug, title, author, category_id, views, created_at, updated_at FROM wiki_pages WHERE (org_id = ? OR organization_id = ?) ORDER BY updated_at DESC",
-        (org_id, org_id)
-    )
-    pages = [dict(r) for r in cursor.fetchall()]
-    conn.close()
-    return pages
+    try:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, slug, title, author, category_id, views, created_at, updated_at FROM wiki_pages WHERE COALESCE(organization_id, org_id) = ? ORDER BY updated_at DESC",
+            (org_id,)
+        )
+        return [dict(r) for r in cursor.fetchall()]
+    finally:
+        conn.close()
 
 def wiki_get_page(page_id: int = None, slug: str = None, org_id: int = 1) -> dict | None:
     """Retrieve a wiki page by ID or slug within an organization and increment views."""
     conn = _get_conn()
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    if page_id:
-        cursor.execute("SELECT * FROM wiki_pages WHERE id = ? AND (org_id = ? OR organization_id = ?)", (page_id, org_id, org_id))
-    elif slug:
-        cursor.execute("SELECT * FROM wiki_pages WHERE slug = ? AND (org_id = ? OR organization_id = ?)", (slug, org_id, org_id))
-    else:
+    try:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        if page_id:
+            cursor.execute("SELECT * FROM wiki_pages WHERE id = ? AND COALESCE(organization_id, org_id) = ?", (page_id, org_id))
+        elif slug:
+            cursor.execute("SELECT * FROM wiki_pages WHERE slug = ? AND COALESCE(organization_id, org_id) = ?", (slug, org_id))
+        else:
+            return None
+        row = cursor.fetchone()
+        res = dict(row) if row else None
+        if res:
+            cursor.execute("UPDATE wiki_pages SET views = COALESCE(views, 0) + 1 WHERE id = ?", (res["id"],))
+            conn.commit()
+            res["views"] = (res.get("views") or 0) + 1
+        return res
+    finally:
         conn.close()
-        return None
-    row = cursor.fetchone()
-    res = dict(row) if row else None
-    if res:
-        cursor.execute("UPDATE wiki_pages SET views = COALESCE(views, 0) + 1 WHERE id = ?", (res["id"],))
-        conn.commit()
-        res["views"] = (res.get("views") or 0) + 1
-    conn.close()
-    return res
 
 def wiki_create_page(title: str, content: str = "", author: str = "System", category_id: int = None, org_id: int = 1) -> tuple[int, str]:
     """Create a new wiki page with unique slug scoped to an organization."""
@@ -751,58 +753,64 @@ def wiki_create_page(title: str, content: str = "", author: str = "System", cate
     slug = re.sub(r"[^a-z0-9-]", "-", title.lower())
     slug = re.sub(r"-+", "-", slug).strip("-") or f"page-{int(datetime.datetime.now().timestamp())}"
     conn = _get_conn()
-    cursor = conn.cursor()
-    base_slug = slug
-    i = 1
-    while True:
-        cursor.execute("SELECT id FROM wiki_pages WHERE slug = ? AND (org_id = ? OR organization_id = ?)", (slug, org_id, org_id))
-        if not cursor.fetchone():
-            break
-        slug = f"{base_slug}-{i}"
-        i += 1
-    cursor.execute(
-        "INSERT INTO wiki_pages (slug, title, content, author, category_id, org_id, organization_id, views) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
-        (slug, title, content, author, category_id, org_id, org_id)
-    )
-    page_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return page_id, slug
+    try:
+        cursor = conn.cursor()
+        base_slug = slug
+        i = 1
+        while True:
+            cursor.execute("SELECT id FROM wiki_pages WHERE slug = ? AND COALESCE(organization_id, org_id) = ?", (slug, org_id))
+            if not cursor.fetchone():
+                break
+            slug = f"{base_slug}-{i}"
+            i += 1
+        cursor.execute(
+            "INSERT INTO wiki_pages (slug, title, content, author, category_id, org_id, organization_id, views) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+            (slug, title, content, author, category_id, org_id, org_id)
+        )
+        page_id = cursor.lastrowid
+        conn.commit()
+        return page_id, slug
+    finally:
+        conn.close()
 
 def wiki_update_page(page_id: int, title: str = None, content: str = None, category_id: int = None, org_id: int = 1) -> bool:
     """Update fields of an existing wiki page belonging to the specified org."""
     conn = _get_conn()
-    cursor = conn.cursor()
-    updates = []
-    values = []
-    if title is not None:
-        updates.append("title = ?")
-        values.append(title)
-    if content is not None:
-        updates.append("content = ?")
-        values.append(content)
-    if category_id is not None:
-        updates.append("category_id = ?")
-        values.append(category_id)
-    if not updates:
+    try:
+        cursor = conn.cursor()
+        updates = []
+        values = []
+        if title is not None:
+            updates.append("title = ?")
+            values.append(title)
+        if content is not None:
+            updates.append("content = ?")
+            values.append(content)
+        if category_id is not None:
+            updates.append("category_id = ?")
+            values.append(category_id)
+        if not updates:
+            return False
+        updates.append("updated_at = CURRENT_TIMESTAMP")
+        values.extend([page_id, org_id])
+        cursor.execute(f"UPDATE wiki_pages SET {', '.join(updates)} WHERE id = ? AND COALESCE(organization_id, org_id) = ?", values)
+        ok = cursor.rowcount > 0
+        conn.commit()
+        return ok
+    finally:
         conn.close()
-        return False
-    updates.append("updated_at = CURRENT_TIMESTAMP")
-    values.extend([page_id, org_id, org_id])
-    cursor.execute(f"UPDATE wiki_pages SET {', '.join(updates)} WHERE id = ? AND (org_id = ? OR organization_id = ?)", values)
-    ok = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
-    return ok
 
 def wiki_delete_page(page_id: int, org_id: int = 1) -> bool:
     """Delete a wiki page belonging to the specified org."""
     conn = _get_conn()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM wiki_pages WHERE id = ? AND (org_id = ? OR organization_id = ?)", (page_id, org_id, org_id))
-    ok = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM wiki_pages WHERE id = ? AND COALESCE(organization_id, org_id) = ?", (page_id, org_id))
+        ok = cursor.rowcount > 0
+        conn.commit()
+        return ok
+    finally:
+        conn.close()
     return ok
 
 def wiki_search(query: str, org_id: int = 1) -> list[dict]:

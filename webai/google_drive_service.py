@@ -1139,25 +1139,11 @@ class GoogleWorkspaceManager:
                 valueInputOption="RAW", body={"values": [headers]}
             ).execute()
             
-            # Update .env
-            env_path = os.path.join(os.path.dirname(__file__), '.env')
-            if os.path.exists(env_path):
-                with open(env_path, 'r', encoding='utf-8') as f:
-                    lines = f.readlines()
-                
-                with open(env_path, 'w', encoding='utf-8') as f:
-                    updated = False
-                    for line in lines:
-                        if line.startswith("SPREADSHEET_ID="):
-                            f.write(f"SPREADSHEET_ID={new_id}\n")
-                            updated = True
-                        else:
-                            f.write(line)
-                    if not updated:
-                        f.write(f"\nSPREADSHEET_ID={new_id}\n")
-            
-            os.environ["SPREADSHEET_ID"] = new_id
-            self.spreadsheet_id = new_id
+            # Only persist global .env/singleton SPREADSHEET_ID when NOT operating inside an org context
+            _ctx_org = getattr(self._local, 'org_id', None)
+            if not _ctx_org:
+                os.environ["SPREADSHEET_ID"] = new_id
+                self.spreadsheet_id = new_id
             
             if not hasattr(self, "_validated_spreadsheets"):
                 self._validated_spreadsheets = set()
@@ -2493,10 +2479,11 @@ class GoogleWorkspaceManager:
                                 if match_dashes:
                                     account_id = match_dashes.group(0)
                                 else:
-                                    # Fallback: any 4+ digit number not standard years
+                                    # Fallback: any 4+ digit number not calendar years (CE 2000-2100 or BE 2500-2600)
                                     match_digits_any = re.findall(r'\b\d{4,10}\b', orig_fn)
                                     for d_seq in match_digits_any:
-                                        if d_seq not in ["2026", "2025", "2024"]:
+                                        _is_year = len(d_seq) == 4 and (2000 <= int(d_seq) <= 2100 or 2500 <= int(d_seq) <= 2600)
+                                        if not _is_year:
                                             account_id = d_seq
                                             break
                 

@@ -69,12 +69,16 @@ database.add_org_member(org_id, "bob_hw", "member", "alice_hw")
 check("2. Bob joined HeartWarming Corp as member", database.is_org_member(org_id, "bob_hw"))
 
 # ── 3. Upload 3 Sample Product Files ─────────────────────────────
-sample_dir = Path("เอกสาร โปรจบ") / "เอกสารสินค้าตัวอย่างสำหรับอัปโหลด"
-sample_files = [
-    "คู่มือสินค้า_duit_น้ำพุแมว.txt",
-    "คู่มือสินค้า_thumb_toe_ถุงเท้าพิลาทิส.txt",
-    "ภาพรวมแบรนด์และสินค้า_ฮาร์ทวอมมิ่ง.txt"
-]
+sample_dir = Path(os.environ.get("DATA_DIR", ".")) / "_sample_docs"
+sample_dir.mkdir(parents=True, exist_ok=True)
+sample_contents = {
+    "คู่มือสินค้า_duit_น้ำพุแมว.txt": "duit น้ำพุแมวอัตโนมัติ ความจุ 2.5 ลิตร ไส้กรองคาร์บอน เปลี่ยนไส้กรองทุก 30 วัน รับประกัน 1 ปี ราคา 1,290 บาท",
+    "คู่มือสินค้า_thumb_toe_ถุงเท้าพิลาทิส.txt": "thumb toe ถุงเท้าพิลาทิสกันลื่น พื้นซิลิโคน ผ้าคอตตอนระบายอากาศ ซักเครื่องได้ มีไซส์ S M L ราคา 350 บาท",
+    "ภาพรวมแบรนด์และสินค้า_ฮาร์ทวอมมิ่ง.txt": "บริษัท ฮาร์ทวอมมิ่ง จำกัด จำหน่ายสินค้าสำหรับสัตว์เลี้ยงและไลฟ์สไตล์ ได้แก่ แบรนด์ duit (น้ำพุแมวอัตโนมัติ) และ thumb toe (ถุงเท้าพิลาทิสกันลื่น) ติดต่อฝ่ายบริการลูกค้าได้ทุกวัน 09:00-18:00 น.",
+}
+sample_files = list(sample_contents.keys())
+for sname, body in sample_contents.items():
+    (sample_dir / sname).write_text(body, encoding="utf-8")
 
 for sname in sample_files:
     sfile = sample_dir / sname

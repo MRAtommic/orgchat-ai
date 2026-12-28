@@ -135,7 +135,10 @@ function applyProfile(profile) {
     }
   }
   if (profile.avatar_url && sidebarAvatar) {
-    sidebarAvatar.innerHTML = `<img src="${profile.avatar_url}" class="w-full h-full object-cover">`;
+    const safeAvatar = typeof _safeUrl === 'function' ? _safeUrl(profile.avatar_url) : '';
+    if (safeAvatar) {
+      sidebarAvatar.innerHTML = `<img src="${safeAvatar}" class="w-full h-full object-cover">`;
+    }
   }
 
 }
@@ -165,19 +168,24 @@ saveApiKeyBtn.addEventListener('click', async () => {
   if (!key) { toast('กรุณาใส่ API Key', 'error'); return; }
   saveApiKeyBtn.disabled = true;
   saveApiKeyBtn.textContent = 'กำลังตรวจสอบ...';
-  const data = await apiFetch('/api/set_key', {
-    method: 'POST',
-    body: JSON.stringify({ api_key: key }),
-  });
-  saveApiKeyBtn.disabled = false;
-  saveApiKeyBtn.textContent = 'ยืนยันและเริ่มต้น';
-  if (data.ok) {
-    toast('บันทึก API Key สำเร็จ', 'success');
-    hideApiModal();
-    await loadStatus();
-    await loadFiles();
-  } else {
-    toast(data.error || 'เกิดข้อผิดพลาด', 'error');
+  try {
+    const data = await apiFetch('/api/set_key', {
+      method: 'POST',
+      body: JSON.stringify({ api_key: key }),
+    });
+    if (data.ok) {
+      toast('บันทึก API Key สำเร็จ', 'success');
+      hideApiModal();
+      await loadStatus();
+      await loadFiles();
+    } else {
+      toast(data.error || 'เกิดข้อผิดพลาด', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'เกิดข้อผิดพลาดในการบันทึก API Key', 'error');
+  } finally {
+    saveApiKeyBtn.disabled = false;
+    saveApiKeyBtn.textContent = 'ยืนยันและเริ่มต้น';
   }
 });
 

@@ -103,12 +103,17 @@ def export_to_pdf(history: list[dict], folder: Path) -> Path:
         if sources:
             pdf.ln(2)
             pdf.set_font(pdf.font_family, '' if font_path else 'I', 8)
-            pdf.cell(0, 5, txt=f"Sources: {', '.join(sources)}", ln=1)
+            src_labels = [
+                (s.get("name") or s.get("file_name") or s.get("source") or str(s)) if isinstance(s, dict) else str(s)
+                for s in sources
+            ]
+            pdf.cell(0, 5, txt=f"Sources: {', '.join(src_labels)}", ln=1)
             
         pdf.ln(5)
         pdf.line(pdf.get_x(), pdf.get_y(), pdf.get_x() + 190, pdf.get_y())
         pdf.ln(5)
 
+    folder.mkdir(parents=True, exist_ok=True)
     filename = f"chat_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
     file_path = folder / filename
     pdf.output(str(file_path))

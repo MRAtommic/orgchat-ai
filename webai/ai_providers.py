@@ -184,14 +184,6 @@ class GeminiProvider(AIProvider):
     _cache_time = time.time()
 
     def __init__(self, api_key: str = None):
-        try:
-            from dotenv import load_dotenv
-            from pathlib import Path
-            _env_p = Path(__file__).parent / ".env"
-            if _env_p.exists():
-                load_dotenv(_env_p, override=True)
-        except Exception:
-            pass
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY_BACKUP")
         # Collect ALL available API keys for rotation chain
         self._all_keys = [self.api_key] if self.api_key else []
@@ -201,8 +193,8 @@ class GeminiProvider(AIProvider):
                 self._all_keys.append(k)
         self.backup_key = self._all_keys[1] if len(self._all_keys) > 1 else None
         if HAS_NEW_SDK:
-            self.client = genai.Client(api_key=api_key)
-            self._client_pool = {api_key: self.client}
+            self.client = genai.Client(api_key=self.api_key) if self.api_key else None
+            self._client_pool = {self.api_key: self.client} if self.api_key else {}
             for k in self._all_keys[1:]:
                 try:
                     self._client_pool[k] = genai.Client(api_key=k)
@@ -210,7 +202,7 @@ class GeminiProvider(AIProvider):
                     logger.error(f"⚠️ Failed to init Gemini client for backup key: {e}")
         else:
             self._client_pool = {}
-            old_genai.configure(api_key=api_key)
+            old_genai.configure(api_key=self.api_key)
 
     def _get_active_models(self) -> list:
         if not HAS_NEW_SDK or not self.client:
@@ -336,12 +328,13 @@ class GeminiProvider(AIProvider):
                         clients_to_try.append((label, client_obj))
 
                     has_yielded = False
-                    overloaded_models = set()
+                    deprecated_models = set()
 
                     for client_name, client_obj in clients_to_try:
                         key_quota_exhausted = False
+                        key_overloaded = set()
                         for model in models:
-                            if model in overloaded_models:
+                            if model in deprecated_models or model in key_overloaded:
                                 continue
                             try:
                                 for chunk in client_obj.models.generate_content_stream(model=model, contents=contents, config=config):
@@ -356,33 +349,28 @@ class GeminiProvider(AIProvider):
                                     return
                                 e_str = str(e).lower()
 
-                                # 1. Model Overload / High Demand (503 / 500 / 502 / 504 / high demand / overloaded / unavailable)
-                                # This is a Google backend/capacity issue on this specific MODEL.
-                                # Mark the model as overloaded, and immediately continue to the NEXT MODEL on the SAME key!
+                                # 1. Model Overload / High Demand (503 / 500 / 502 / 504)
                                 if any(code in e_str for code in ["503", "500", "502", "504", "unavailable", "high demand", "overloaded", "spikes in demand"]):
                                     print(f"🔄 Model '{model}' is experiencing high demand/unavailable (503). Switching to next model on {client_name}...", flush=True)
-                                    overloaded_models.add(model)
-                                    continue  # Try NEXT model in `models` on this same client!
-
-                                # 2. Model Deprecated / Not Found (404 / no longer available / not found)
-                                # The model has been retired by Google. Exclude from all keys and try next model.
-                                if any(code in e_str for code in ["404", "not_found", "no longer available", "not found"]):
-                                    print(f"🚫 Model '{model}' is deprecated or not available (404). Excluding model from all keys...", flush=True)
-                                    overloaded_models.add(model)
+                                    key_overloaded.add(model)
                                     continue
 
-                                # 3. Key Quota Exceeded / Rate-limit (429 / resource_exhausted / quota)
+                                # 2. Model Deprecated / Not Found (404) — exclude across all keys
+                                if any(code in e_str for code in ["404", "not_found", "no longer available", "not found"]):
+                                    print(f"🚫 Model '{model}' is deprecated or not available (404). Excluding model from all keys...", flush=True)
+                                    deprecated_models.add(model)
+                                    continue
+
+                                # 3. Key Quota Exceeded / Rate-limit (429) — only skip on THIS key, allow backup keys to try primary model!
                                 if any(code in e_str for code in ["429", "resource_exhausted", "quota"]):
-                                    # If the quota failure is model-specific (e.g. Free Tier limit on gemini-2.5-flash)
                                     if "model" in e_str or "free_tier" in e_str or "generate_content_free_tier_requests" in e_str:
                                         print(f"🔄 Model '{model}' hit model-specific quota (429). Switching to next model on {client_name}...", flush=True)
-                                        overloaded_models.add(model)
-                                        continue  # Try next model on this same key!
+                                        key_overloaded.add(model)
+                                        continue
                                     else:
                                         print(f"🔄 {client_name} hit general account quota/rate-limit on {model}. Trying next key...", flush=True)
                                         key_quota_exhausted = True
-                                        overloaded_models.add(model)
-                                        break  # Break out to next client in clients_to_try
+                                        break
 
                                 # Any other unexpected error, try next model
                                 continue
@@ -552,17 +540,29 @@ class GroqProvider(AIProvider):
                         
                         if response.status_code == 200:
                             key_worked = True
-                            for line in response.iter_lines():
-                                if line:
-                                    line_str = line.decode('utf-8').replace('data: ', '')
-                                    if line_str == '[DONE]': break
-                                    try:
-                                        data = json.loads(line_str)
-                                        content = data['choices'][0]['delta'].get('content', '')
-                                        if content: yield content
-                                    except (json.JSONDecodeError, KeyError, IndexError):
-                                        continue
+                            groq_yielded = False
+                            try:
+                                for line in response.iter_lines():
+                                    if line:
+                                        line_str = line.decode('utf-8').replace('data: ', '')
+                                        if line_str == '[DONE]': break
+                                        try:
+                                            data = json.loads(line_str)
+                                            content = data['choices'][0]['delta'].get('content', '')
+                                            if content:
+                                                groq_yielded = True
+                                                yield content
+                                        except (json.JSONDecodeError, KeyError, IndexError):
+                                            continue
+                            except Exception as _ge:
+                                if groq_yielded:
+                                    logger.warning(f"⚠️ Groq mid-stream error after partial output: {_ge}")
+                                    return
+                                raise
                             return # Success
+                        elif response.status_code == 429:
+                            logger.warning(f"⚠️ Groq ({model}) hit 429 rate-limit, trying next key...")
+                            break
                         elif response.status_code == 401:
                             print(f"❌ Groq key {active_key[:10]} is invalid (401). Trying next key...", flush=True)
                             break # Break inner model loop to try the next key immediately!
@@ -1051,17 +1051,8 @@ RULES:
         if pdf_text:
             prompt += f"\n\nEMBEDDED PDF TEXT (extracted directly from PDF for accuracy):\n{pdf_text}\n"
     
-    # 🚀 Prioritize Gemini for Media Analysis
-    try:
-        from dotenv import load_dotenv
-        from pathlib import Path
-        _env_p = Path(__file__).parent / ".env"
-        if _env_p.exists():
-            load_dotenv(_env_p, override=True)
-    except Exception:
-        pass
-
     # 🚀 Primary: Gemini Structured Output (JSON Schema + Locked Enum, temperature=0.0)
+    # Note: do NOT call load_dotenv(override=True) here (breaks tz_fix & runtime env overrides)
     full_response = ""
     if HAS_NEW_SDK:
         direct_keys = []

@@ -105,7 +105,8 @@ def get_audit_logs(org_id: int = 1, limit: int = 100, offset: int = 0, event_typ
             sig = row_dict.get("hash_signature")
             payload = f"{oid}:{uname}:{act}:{det}:{ip}"
             expected_sig = hmac.new(secret_salt.encode('utf-8'), payload.encode('utf-8'), hashlib.sha256).hexdigest()
-            row_dict["is_verified"] = (sig == expected_sig) if sig else True
+            row_dict["is_verified"] = bool(sig and hmac.compare_digest(str(sig), expected_sig))
+            row_dict["verify_status"] = "verified" if row_dict["is_verified"] else ("unsigned" if not sig else "tampered")
         
         return AuditLogList(rows, total=total)
     except Exception as e:
@@ -132,7 +133,7 @@ def get_security_audit_metrics(org_id: int = 1, days: int = 30) -> dict:
         # จึงต้องอ่านคอลัมน์ที่มีอยู่จริง ไม่เช่นนั้นหน้า Security Audit ล่มด้วย 'no such column: event_type'
         cols = {r[1] for r in cursor.execute('PRAGMA table_info(audit_logs)').fetchall()}
         ET = 'event_type' if 'event_type' in cols else 'action'
-        TOK = '{TOK}' if '{TOK}' in cols else '0'
+        TOK = 'tokens_used' if 'tokens_used' in cols else '0'
         DEPT = 'department' if 'department' in cols else "'General'"
         MODEL = 'ai_model' if 'ai_model' in cols else "''"
         # ชื่อกิจกรรมแบบเดิมที่ระบบบันทึกจริง (USER_LOGIN ฯลฯ) ให้นับรวมกับชื่อแบบใหม่

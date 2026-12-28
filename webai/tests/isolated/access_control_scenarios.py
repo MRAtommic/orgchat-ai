@@ -59,6 +59,15 @@ def user(u, org=None, dept="", role="member"):
     sql("INSERT OR IGNORE INTO user_profiles (username, display_name, department) VALUES (?,?,?)", (u, u, dept))
     sql("UPDATE user_profiles SET department=? WHERE username=? COLLATE NOCASE", (dept, u))
     sql("UPDATE user_settings SET can_view_kb=1, can_edit_kb=1 WHERE username=? COLLATE NOCASE", (u,))
+    if org:
+        sql(
+            "INSERT OR IGNORE INTO org_member_settings (organization_id, username, can_view_kb, can_edit_kb) VALUES (?,?,1,1)",
+            (org, u),
+        )
+        sql(
+            "UPDATE org_member_settings SET can_view_kb=1, can_edit_kb=1 WHERE organization_id=? AND username=? COLLATE NOCASE",
+            (org, u),
+        )
 
 
 def login(u):
@@ -83,6 +92,9 @@ ORG_B, _ = database.create_organization("Org B", "ownerB")
 for o in (ORG_A, ORG_B):
     sql("UPDATE organizations SET plan='business', max_users=50 WHERE id=?", (o,))
 sql("UPDATE user_settings SET can_view_kb=1, can_edit_kb=1 WHERE username IN ('ownerA','ownerB')")
+for _u, _o in (("ownerA", ORG_A), ("ownerB", ORG_B)):
+    sql("INSERT OR IGNORE INTO org_member_settings (organization_id, username, can_view_kb, can_edit_kb) VALUES (?,?,1,1)", (_o, _u))
+    sql("UPDATE org_member_settings SET can_view_kb=1, can_edit_kb=1 WHERE organization_id=? AND username=?", (_o, _u))
 sql("INSERT OR IGNORE INTO user_profiles (username, display_name, department) VALUES ('ownerA','ownerA','')")
 user("acc", ORG_A, "บัญชี")
 user("hr", ORG_A, "HR")
@@ -134,9 +146,11 @@ r = call(CA["hr"], "put", "/api/files/F_SECRET/category", {"category_id": CAT_PU
 check("HR cannot move a restricted file into a public category", code(r) in (403, 404), str(r.get_json()))
 check("category still restricted", rag_engine._load_meta()["F_SECRET"]["category_id"] == CAT_ACC)
 sql("UPDATE user_settings SET can_edit_kb=0 WHERE username='acc'")
+sql("UPDATE org_member_settings SET can_edit_kb=0 WHERE organization_id=? AND username='acc'", (ORG_A,))
 r = call(CA["acc"], "put", "/api/files/F_OPEN/category", {"category_id": CAT_PUB})
 check("member without edit permission cannot re-categorise", code(r) == 403, str(r.get_json()))
 sql("UPDATE user_settings SET can_edit_kb=1 WHERE username='acc'")
+sql("UPDATE org_member_settings SET can_edit_kb=1 WHERE organization_id=? AND username='acc'", (ORG_A,))
 r = call(CA["ownerA"], "put", "/api/files/F_OPEN/category", {"category_id": CAT_B})
 check("admin cannot assign another org's category", code(r) == 403, str(r.get_json()))
 rag_engine.update_file_category = lambda fid, cat: (rag_engine._save_meta({**rag_engine._load_meta(), fid: {**rag_engine._load_meta()[fid], "category_id": cat}}) or True)

@@ -372,7 +372,7 @@ function filterHelp(q){
 window.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&_helpOpen()){closeHelp();return;}
   // กำลังพิมพ์อยู่ ให้ ? เป็นตัวอักษรปกติ
-  if(e.key!=='?'||_ta||(e.target.closest&&e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return;
+  if(e.key!=='?'||(e.target.closest&&e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return;
   _helpOpen()?closeHelp():openHelp();
 });
 

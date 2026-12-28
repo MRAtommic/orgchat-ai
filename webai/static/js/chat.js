@@ -791,11 +791,10 @@ async function loadDashboard() {
 // ─── View Management ────────────────────────
 function switchView(viewId) {
   // ── Permission guard: block unauthorized view access ──────────
-  const _ADMIN_VIEWS = ['admin', 'stats', 'line-manager', 'reconciliation'];
-  const _ORG_ADMIN_VIEWS = ['org', 'line-groups'];
-  const _SUPERADMIN_VIEWS = ['super-admin'];
+  const _ADMIN_VIEWS = ['stats', 'line-manager', 'reconciliation'];
+  const _SUPERADMIN_VIEWS = ['super-admin', 'admin'];
 
-  if (_SUPERADMIN_VIEWS.includes(viewId) && !state.isSuperAdmin) {
+  if (_SUPERADMIN_VIEWS.includes(viewId) && !state.isSuperAdmin && !state.isAdmin) {
     toast('เฉพาะ Super Admin เท่านั้น', 'error');
     return;
   }
@@ -803,8 +802,12 @@ function switchView(viewId) {
     toast('เฉพาะ Admin เท่านั้นที่มีสิทธิ์เข้าถึงส่วนนี้', 'error');
     return;
   }
-  if (_ORG_ADMIN_VIEWS.includes(viewId) && !state.isOrgAdmin && !state.isAdmin) {
+  if (viewId === 'org' && !state.isOrgAdmin && !state.isAdmin) {
     toast('เฉพาะ Admin องค์กรเท่านั้น', 'error');
+    return;
+  }
+  if (viewId === 'line-groups' && !state.isOrgAdmin && !state.isAdmin && !state.canBroadcastLine) {
+    toast('เฉพาะ Admin องค์กรหรือผู้มีสิทธิ์ส่งประกาศ LINE เท่านั้น', 'error');
     return;
   }
   const _hasFin = !!(state.isSuperAdmin || state.isOrgOwner || state.canViewFinancial);
@@ -3658,7 +3661,11 @@ function initSocket() {
 
   socket.on('reconnect_attempt', (n) => {
     const el = document.getElementById('_connBanner');
-    if (el) el.querySelector('span').textContent = `กำลังเชื่อมต่อใหม่... (${n})`;
+    if (el) {
+      const sp = el.querySelector('span');
+      if (sp) sp.textContent = `กำลังเชื่อมต่อใหม่... (${n})`;
+      else el.textContent = `กำลังเชื่อมต่อใหม่... (${n})`;
+    }
   });
 
   socket.on('reconnect', () => {
@@ -9648,15 +9655,34 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     let _scrollToFlex = false;
+    let _orgSubTab = null;
     if (view === 'flex-card' || view === 'flex-designer' || view === 'flex' || view === 'line-card' || view === 'line-manager') {
       view = 'line-groups';
       _scrollToFlex = true;
+    } else if (/^post-\d+$/.test(view)) {
+      view = 'feed';
+    } else if (view.startsWith('view=')) {
+      view = view.slice(5);
+    } else if (view === 'org-announcements') {
+      view = 'org';
+      _orgSubTab = 'announcements';
+    } else if (view === 'org-leave') {
+      view = 'org';
+      _orgSubTab = 'leave';
+    }
+
+    // Never strand user on a blank page if hash doesn't match an existing #view-* section
+    if (view && !document.getElementById(`view-${view}`)) {
+      view = 'home';
     }
 
     if (view) {
       setTimeout(() => {
         if (typeof switchView === 'function') {
           switchView(view);
+        }
+        if (_orgSubTab && typeof switchOrgTab === 'function') {
+          setTimeout(() => switchOrgTab(_orgSubTab), 300);
         }
         if (_scrollToFlex) {
           setTimeout(() => {

@@ -16,10 +16,17 @@ _client_token_caches = {} # Dict of org_id -> {"token": None, "expires_at": 0}
 
 
 def get_credentials(org_id: int = 1):
+    # Strict per-org credentials (only Org 1 falls back to legacy unprefixed keys)
+    if org_id == 1:
+        return {
+            "connect_id": database.get_app_setting("peak_connect_id_1") or database.get_app_setting("peak_connect_id") or "",
+            "password": database.get_app_setting("peak_password_1") or database.get_app_setting("peak_password") or "",
+            "user_token": database.get_app_setting("peak_user_token_1") or database.get_app_setting("peak_user_token") or "",
+        }
     return {
-        "connect_id": database.get_app_setting(f"peak_connect_id_{org_id}") or database.get_app_setting("peak_connect_id") or "",
-        "password": database.get_app_setting(f"peak_password_{org_id}") or database.get_app_setting("peak_password") or "",
-        "user_token": database.get_app_setting(f"peak_user_token_{org_id}") or database.get_app_setting("peak_user_token") or "",
+        "connect_id": database.get_app_setting(f"peak_connect_id_{org_id}") or "",
+        "password": database.get_app_setting(f"peak_password_{org_id}") or "",
+        "user_token": database.get_app_setting(f"peak_user_token_{org_id}") or "",
     }
 
 
@@ -177,9 +184,10 @@ def _parse_receipt(item: dict) -> dict | None:
     )
     doc_date = ""
     if raw_date:
-        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d", "%d/%m/%Y", "%Y%m%d"):
+        s_raw = str(raw_date).strip()
+        for fmt, slen in (("%Y-%m-%dT%H:%M:%S", 19), ("%Y-%m-%d", 10), ("%d/%m/%Y", 10), ("%Y%m%d%H%M%S", 14), ("%Y%m%d", 8)):
             try:
-                doc_date = datetime.strptime(raw_date[:10], fmt[:10]).strftime("%Y-%m-%d")
+                doc_date = datetime.strptime(s_raw[:slen], fmt).strftime("%Y-%m-%d")
                 break
             except ValueError:
                 continue

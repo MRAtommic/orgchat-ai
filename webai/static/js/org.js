@@ -191,7 +191,7 @@ async function openOrgMemberEditModal(username) {
       ${m.is_owner ? '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">เจ้าขององค์กรมีสิทธิ์ครบทุกฟังก์ชันโดยอัตโนมัติ</small>' : '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ระบบบังคับสิทธิ์จริงตามช่องที่ติ๊ก (แม้เป็นผู้ดูแลองค์กรก็สามารถเอาติ๊กบางช่องออกได้)</small>'}
       ${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"><input type="checkbox" name="${k}"${(m.is_owner || m[k]) ? ' checked' : ''}${m.is_owner ? ' disabled' : ''}>${label}</label>`).join('')}
     </div>
-    ${state.isAdmin ? `<div><b>บัญชี</b><label class="ui-check"><input type="checkbox" name="is_active"${m.is_active === false ? '' : ' checked'}>เข้าสู่ระบบได้</label></div>` : ''}`,
+    ${(state.isAdmin || state.isOrgAdmin) ? `<div><b>บัญชี</b><label class="ui-check"><input type="checkbox" name="is_active"${m.is_active === false ? '' : ' checked'}>เข้าสู่ระบบได้</label></div>` : ''}`,
   async f => {
     const v = f.elements;
     if (!m.is_owner && v.role.value !== m.role) await apiSend(`${url}/role`, 'POST', { role: v.role.value });

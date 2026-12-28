@@ -43,6 +43,7 @@ from routes.shared import (
     get_weather_context, THAI_HOLIDAYS_2026, get_current_time,
     VAPID_PUBLIC_KEY,
     get_current_org_id, is_admin, is_superadmin_user, get_client_ip,
+    can_view_knowledge_base, can_edit_knowledge_base, can_delete_knowledge_base,
     _is_safe_url, _get_gemini_api_key,
     validate_uploaded_file,
     generate_file_token,
@@ -207,7 +208,22 @@ def get_link_preview():
 
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'}
-        response = http_requests.get(url, timeout=5, headers=headers, allow_redirects=True, stream=True)
+        curr_url = url
+        response = None
+        for _ in range(5):
+            if not _is_safe_url(curr_url):
+                return jsonify({"ok": False, "error": "URL ไม่อนุญาต"}), 400
+            response = http_requests.get(curr_url, timeout=5, headers=headers, allow_redirects=False, stream=True)
+            if response.is_redirect or response.status_code in (301, 302, 303, 307, 308):
+                loc = response.headers.get("Location")
+                response.close()
+                if not loc:
+                    break
+                curr_url = urllib.parse.urljoin(curr_url, loc)
+                continue
+            break
+        if response is None:
+            return jsonify({"ok": False}), 400
         raw = b""
         for chunk in response.iter_content(chunk_size=8192):
             raw += chunk
@@ -782,10 +798,13 @@ def manage_posts():
                     logger.error(f"Failed to send social post LINE push: {_e}")
             threading.Thread(target=run_social_line_push, daemon=True).start()
         
-        # --- @Mentions in post ---
+        # --- @Mentions in post (strictly scoped to current org members) ---
         import re
         mentions = re.findall(r'@(\w+)', content or '')
-        mention_targets = [m for m in set(mentions) if m.lower() != author.lower()]
+        mention_targets = [
+            m for m in set(mentions)
+            if m.lower() != author.lower() and (_oid and database.is_org_member(_oid, m))
+        ]
         if mention_targets:
             notification_db.notify_users(
                 mention_targets,
@@ -793,11 +812,11 @@ def manage_posts():
                 f'{display_name} แท็กคุณในโพสต์',
                 f'"{(content or "")[:60]}..."',
                 link='#feed',
-                org_id=org_id,
+                org_id=_oid,
             )
             # Push to LINE for mentions
             for target in mention_targets:
-                threading.Thread(target=send_line_push_notification, args=(target, f'{display_name} แท็กคุณในโพสต์', f'"{(content or "")[:60]}..."'), kwargs={"org_id": org_id}).start()
+                threading.Thread(target=send_line_push_notification, args=(target, f'{display_name} แท็กคุณในโพสต์', f'"{(content or "")[:60]}..."'), kwargs={"org_id": _oid}).start()
             batch_send_push_notification(mention_targets, f'{display_name} แท็กคุณในโพสต์', f'"{(content or "")[:40]}..."', url='#feed')
         
         return jsonify({"ok": True, "id": pid})
@@ -1232,19 +1251,35 @@ def summarize_post_route(pid):
         return jsonify({"ok": False, "error": "ไม่สามารถสรุปเนื้อหาได้ กรุณาลองใหม่"}), 500
 
 
+def _poll_in_org(poll_id: int, org_id) -> bool:
+    if not org_id:
+        return False
+    conn = database._get_conn()
+    try:
+        r = conn.execute(
+            "SELECT p.organization_id FROM polls pl JOIN posts p ON pl.post_id = p.id WHERE pl.id = ?",
+            (poll_id,),
+        ).fetchone()
+        return bool(r and r[0] is not None and int(r[0]) == int(org_id))
+    finally:
+        conn.close()
+
+
 @social_bp.route("/api/polls/<int:poll_id>/vote", methods=["POST"])
 @login_required
 def vote_poll_route(poll_id):
     data = request.get_json(force=True)
     option_id = data.get("option_id")
     user = session.get("user")
-    
+    org_id = get_current_org_id()
+    if not _poll_in_org(poll_id, org_id):
+        return jsonify({"ok": False, "error": "ไม่พบโพลนี้ในองค์กรของคุณ"}), 404
     if option_id is None:
         return jsonify({"ok": False, "error": "Missing option_id"}), 400
         
     ok = database.vote_poll(poll_id, option_id, user)
     if ok:
-        database.log_event(f"User {user} voted on poll {poll_id}", user=user, org_id=get_current_org_id())
+        database.log_event(f"User {user} voted on poll {poll_id}", user=user, org_id=org_id)
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": "คุณได้ลงคะแนนโหวตแล้ว หรือมีข้อผิดพลาดเกิดขึ้นค่ะ"}), 500
 
@@ -1253,6 +1288,9 @@ def vote_poll_route(poll_id):
 @login_required
 def get_user_vote_route(poll_id):
     user = session.get("user")
+    org_id = get_current_org_id()
+    if not _poll_in_org(poll_id, org_id):
+        return jsonify({"option_id": None}), 404
     vote = database.get_user_vote(poll_id, user)
     return jsonify({"option_id": vote})
 
@@ -1311,6 +1349,8 @@ def list_wiki_pages():
 @social_bp.route("/api/wiki", methods=["POST"])
 @login_required
 def create_wiki_page_route():
+    if not can_edit_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างหน้าวิกิ"}), 403
     data = request.json or {}
     title = data.get("title", "").strip()
     content = data.get("content", "").strip()
@@ -1333,6 +1373,8 @@ def create_wiki_page_route():
 @social_bp.route("/api/wiki/<slug>", methods=["GET"])
 @login_required
 def get_wiki_page_route(slug):
+    if not can_view_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูวิกิองค์กร"}), 403
     org_id = get_current_org_id()
     page = database.get_wiki_page(slug, org_id=org_id)
     if not page:
@@ -1343,6 +1385,8 @@ def get_wiki_page_route(slug):
 @social_bp.route("/api/wiki/<slug>", methods=["PUT"])
 @login_required
 def update_wiki_page_route(slug):
+    if not can_edit_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขหน้าวิกิ"}), 403
     data = request.json or {}
     title = data.get("title", "").strip()
     content = data.get("content", "").strip()
@@ -1364,14 +1408,19 @@ def update_wiki_page_route(slug):
 @social_bp.route("/api/wiki/<slug>", methods=["DELETE"])
 @login_required
 def delete_wiki_page_route(slug):
+    if not can_delete_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ลบหน้าวิกิ"}), 403
     org_id = get_current_org_id()
     page = database.get_wiki_page(slug, org_id=org_id)
     if not page:
         return jsonify({"ok": False}), 404
         
     if database.delete_wiki_page(slug, org_id=org_id):
-        # Remove from RAG
-        rag_engine._kb.delete_by_source(f"Wiki: {page['title']}")
+        # Remove from RAG scoped to this org
+        try:
+            rag_engine._get_kb().delete_by_source(f"Wiki: {page['title']}", org_id=org_id)
+        except TypeError:
+            pass
         database.log_event(f"Deleted Wiki page: {slug}", user=session.get("user"), org_id=org_id)
         return jsonify({"ok": True})
     return jsonify({"ok": False}), 500
@@ -1784,6 +1833,8 @@ def wiki_update_page(page_id):
 @social_bp.route("/api/wiki/pages/<int:page_id>", methods=["DELETE"])
 @login_required
 def wiki_delete_page(page_id):
+    if not can_delete_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ลบหน้าวิกิ"}), 403
     org_id = get_current_org_id()
     ok = database.wiki_delete_page(page_id, org_id=org_id)
     return jsonify({"ok": ok})
@@ -1792,6 +1843,8 @@ def wiki_delete_page(page_id):
 @social_bp.route("/api/wiki/pages/<int:page_id>/export", methods=["GET"])
 @login_required
 def export_wiki_page(page_id):
+    if not can_view_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ส่งออกวิกิ"}), 403
     export_format = request.args.get("format", "txt").lower()
     org_id = get_current_org_id()
     page = database.wiki_get_page(page_id=page_id, org_id=org_id)
@@ -1803,15 +1856,14 @@ def export_wiki_page(page_id):
     author = page.get("author", "Unknown")
     updated_at = page.get("updated_at", "")
 
-    import tempfile
+    from flask import Response
     ext = "md" if export_format == "md" else "txt"
-    download_name = f"{title}_{page_id}.{ext}"
-    temp_dir = tempfile.gettempdir()
-    file_path = os.path.join(temp_dir, download_name)
-    
+    safe_title = secure_filename(title) or "wiki_export"
+    download_name = f"{safe_title}_{page_id}.{ext}"
     export_text = f"# {title}\nAuthor: {author}\nUpdated: {updated_at}\n\n{content}"
-    with open(file_path, "w", encoding="utf-8") as f:
-        f.write(export_text)
-
-    return send_file(file_path, as_attachment=True, download_name=download_name)
+    return Response(
+        export_text.encode("utf-8"),
+        mimetype="text/markdown; charset=utf-8" if ext == "md" else "text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
+    )
 
