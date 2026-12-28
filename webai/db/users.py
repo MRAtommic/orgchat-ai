@@ -667,8 +667,16 @@ def get_categories(username=None, org_id=None):
     is_org_adm = False
     if org_id is not None and username:
         try:
-            from db.orgs import is_org_admin
-            is_org_adm = is_org_admin(org_id, username)
+            from db.orgs import is_org_admin, is_org_owner
+            if is_org_owner(org_id, username):
+                is_org_adm = True
+            elif is_org_admin(org_id, username):
+                # Respect Owner's explicit revocation of can_view_kb on non-owner Admins
+                oms_row = cursor.execute(
+                    "SELECT can_view_kb FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                    (int(org_id), username),
+                ).fetchone()
+                is_org_adm = True if (oms_row is None or oms_row[0] is None) else bool(oms_row[0])
         except Exception:
             is_org_adm = False
 

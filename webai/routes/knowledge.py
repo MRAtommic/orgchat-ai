@@ -646,8 +646,12 @@ def compare_knowledge_base_files():
         # We'll use a simple non-streaming response for compare for now to keep it simple, or we could stream it.
         # But for comparison, a solid final result is often preferred.
         full_reply = ""
-        for chunk in reply:
-             if chunk: full_reply += chunk
+        try:
+            for chunk in reply:
+                 if chunk: full_reply += chunk
+        except ai_providers.StreamTruncatedError as ste:
+            logger.warning(f"⚠️ Document Comparison stream truncated: {ste}")
+            return jsonify({"ok": False, "error": "การเชื่อมต่อ AI ขัดข้องชั่วคราว กรุณากดเปรียบเทียบใหม่อีกครั้งค่ะ", "truncated": True}), 503
              
         return jsonify({"ok": True, "comparison": full_reply})
     except Exception as e:

@@ -245,6 +245,41 @@ def _google_failed(text, back="/"):
     return render_template("message.html", mood="no", title="เชื่อม Google ไม่สำเร็จ", text=text, links=[("กลับไปลองใหม่", back)])
 
 
+_GOOGLE_RESERVED_USERNAMES = frozenset({
+    "admin", "root", "system", "support", "api", "null", "undefined",
+    "test", "guest", "owner", "superadmin", "staff", "bot", "service",
+    "help", "info", "mail", "billing", "account", "security",
+})
+
+
+def _allocate_google_username(email: str) -> tuple[str, bool]:
+    """Resolve an existing bound user by verified Google email, or allocate a brand-new unique username.
+    SECURITY: Never attaches a Google email to an existing password-only account that happens to have
+    an empty email (prevents pre-account takeover). Existing accounts must explicitly link via /api/user/bind-google.
+    Returns (username, is_bound_existing).
+    """
+    bound_user = database.get_user_by_email(email)
+    if bound_user and bound_user.get("username"):
+        return bound_user["username"], True
+
+    base_uname = re.sub(r'[^a-z0-9_]', '_', email.split('@')[0].lower())[:28]
+    if not base_uname or base_uname in _GOOGLE_RESERVED_USERNAMES:
+        base_uname = f"{base_uname or 'user'}_g"[:30]
+
+    if not database.user_exists(base_uname):
+        return base_uname, False
+
+    domain_hash = hashlib.sha256(email.lower().encode()).hexdigest()[:6]
+    candidate = f"{base_uname[:23]}_{domain_hash}"
+    suffix = 2
+    while database.user_exists(candidate):
+        suffix_str = f"_{suffix}"
+        candidate = f"{base_uname[:max(1, 23 - len(suffix_str))]}_{domain_hash}{suffix_str}"
+        suffix += 1
+    logger.info(f"[GoogleLogin] username '{base_uname}' already exists — allocated new '{candidate}' for {email}")
+    return candidate, False
+
+
 def _resolve_and_login_google_email(email: str, display_name: str = "") -> tuple[dict | None, str | None, int]:
     """Resolve an OrgChat user by verified Google email, auto-join whitelisted orgs, and create session.
     Returns (result_dict, error_msg, http_status).
@@ -253,25 +288,7 @@ def _resolve_and_login_google_email(email: str, display_name: str = "") -> tuple
     if not email:
         return None, "ไม่พบอีเมลจาก Google Account", 400
 
-    bound_user = database.get_user_by_email(email)
-    if bound_user and bound_user.get("username"):
-        username = bound_user["username"]
-    else:
-        _GOOGLE_RESERVED = frozenset({
-            "admin", "root", "system", "support", "api", "null", "undefined",
-            "test", "guest", "owner", "superadmin", "staff", "bot", "service",
-            "help", "info", "mail", "billing", "account", "security",
-        })
-        base_uname = re.sub(r'[^a-z0-9_]', '_', email.split('@')[0].lower())[:28]
-        if base_uname in _GOOGLE_RESERVED:
-            base_uname = f"{base_uname}_g"[:30]
-        username = base_uname
-        existing_settings = database.get_user_setting(username)
-        if existing_settings:
-            stored_email = (existing_settings.get("email") or "").lower()
-            if stored_email and stored_email != email.lower():
-                domain_hash = hashlib.sha256(email.lower().encode()).hexdigest()[:6]
-                username = f"{base_uname[:23]}_{domain_hash}"
+    username, _is_bound = _allocate_google_username(email)
 
     display_name = (display_name or email.split('@')[0]).strip()
     _auto_join_whitelisted_orgs(username, email)
@@ -286,10 +303,6 @@ def _resolve_and_login_google_email(email: str, display_name: str = "") -> tuple
         cur.execute(
             "INSERT OR IGNORE INTO user_profiles (username, display_name, department) VALUES (?, ?, 'General')",
             (username, display_name)
-        )
-        cur.execute(
-            "UPDATE user_settings SET email=? WHERE username=? AND (email IS NULL OR email='')",
-            (email, username)
         )
         conn.commit()
         conn.close()
@@ -1500,34 +1513,10 @@ def api_login_google():
         if not email:
             return jsonify({"ok": False, "error": "ไม่พบอีเมลจาก Google Account"}), 400
 
-        # ── 1. Check if an existing account has already bound this Google email ──
-        bound_user = database.get_user_by_email(email)
-        if bound_user and bound_user.get("username"):
-            username = bound_user["username"]
+        # ── 1. Resolve bound account or safely allocate a brand-new username (never hijack unlinked accounts) ──
+        username, _is_bound = _allocate_google_username(email)
+        if _is_bound:
             logger.info(f"[GoogleLogin] Found existing bound user '{username}' for email '{email}'")
-        else:
-            # ── Resolve username (ป้องกัน collision ระหว่าง email จาก domain ต่างกัน) ──
-            # ขั้นแรก: ลองใช้ email prefix เหมือนเดิมเพื่อ backward compat
-            _GOOGLE_RESERVED = frozenset({
-                "admin", "root", "system", "support", "api", "null", "undefined",
-                "test", "guest", "owner", "superadmin", "staff", "bot", "service",
-                "help", "info", "mail", "billing", "account", "security",
-            })
-            base_uname = re.sub(r'[^a-z0-9_]', '_', email.split('@')[0].lower())[:28]
-            # ถ้าชนกับ reserved word → เพิ่ม _g ต่อท้าย
-            if base_uname in _GOOGLE_RESERVED:
-                base_uname = f"{base_uname}_g"[:30]
-                logger.info(f"[GoogleLogin] reserved username '{base_uname}' from {email} — using '{base_uname}'")
-            username = base_uname
-            # ตรวจสอบว่า username มีอยู่แล้วและเป็นคนละ email หรือไม่
-            existing_settings = database.get_user_setting(username)
-            if existing_settings:
-                stored_email = (existing_settings.get("email") or "").lower()
-                if stored_email and stored_email != email.lower():
-                    # collision! ใช้ suffix จาก domain เพื่อทำให้ unique
-                    domain_tag = re.sub(r'[^a-z0-9]', '', email.split('@')[1].split('.')[0].lower())[:8]
-                    username = f"{base_uname}_{domain_tag}"[:30]
-                    logger.info(f"[GoogleLogin] username collision on {base_uname!r} — using {username!r} for {email}")
 
         # --- Whitelist Check & Auto-Binding (Multi-Org: joins ALL whitelisted orgs for this email) ---
         try:
@@ -1582,11 +1571,6 @@ def api_login_google():
             cur.execute(
                 "INSERT OR IGNORE INTO user_profiles (username, display_name, department) VALUES (?, ?, 'General')",
                 (username, display_name)
-            )
-            # ── บันทึก email ลง user_settings เพื่อใช้ตรวจ collision ในอนาคต ──
-            cur.execute(
-                "UPDATE user_settings SET email=? WHERE username=? AND (email IS NULL OR email='')",
-                (email, username)
             )
             conn.commit()
             conn.close()
@@ -2574,14 +2558,16 @@ def join_via_invite():
     if not database.is_email_allowed(org_id, invited_email, max_age_days=7):
         return jsonify({"ok": False, "error": "คำเชิญสำหรับอีเมลนี้หมดอายุแล้ว (เกิน 7 วัน) หรือถูกยกเลิก กรุณาขอคำเชิญใหม่จากผู้ดูแล"}), 403
 
-    # Get role from whitelist record
+    # Get role & pre-configured permissions from whitelist record
     whitelist = database.get_whitelist_emails(org_id)
     role = "member"
     invited_by = "system"
+    invited_perms = None
     for w in whitelist:
         if w.get("email", "").lower() == invited_email:
             role = w.get("role", "member")
             invited_by = w.get("added_by", "system")
+            invited_perms = w.get("permissions")
             break
 
     # Validate new account fields
@@ -2629,12 +2615,23 @@ def join_via_invite():
         logger.error(f"[JoinInvite] create user failed for '{username}' org={org_id}: {e}")
         return jsonify({"ok": False, "error": "ไม่สามารถสร้างบัญชีได้ กรุณาลองใหม่"}), 500
 
+    # Apply pre-configured invite permissions (if any) from organization_allowed_emails
+    if invited_perms:
+        try:
+            database.apply_org_member_permissions_preset(org_id, username, invited_perms)
+        except Exception as _pe_inv:
+            logger.warning(f"[JoinInvite] apply_org_member_permissions_preset failed for '{username}': {_pe_inv}")
+
     # Auto-login
     session.clear()
     session.permanent = True
     session["user"] = username
     session["role"] = "user"
     session["org_id"] = org_id
+    session["org_role"] = role
+    session["session_version"] = database.get_user_session_version(username)
+    _stamp_session_ua()
+    _log_auth_audit(username, "USER_JOIN_EMAIL_INVITE", f"Joined org {org_id} via email invite ({invited_email}, role={role})", org_id=org_id)
     # Automatically link LINE account if line_token is provided from LINE Magic Link
     line_token = data.get("line_token")
     if line_token:

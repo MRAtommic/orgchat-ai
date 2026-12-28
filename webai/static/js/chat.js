@@ -4009,7 +4009,7 @@ function renderUpcoming() {
       const d = new Date(s.date + 'T00:00');
       const when = s.date === today ? 'วันนี้' : d.toLocaleDateString('th-TH', { weekday: 'long' });
       return `
-    <button type="button" class="ui-row cal-up" onclick="openDayDetailModal('${escHtml(s.date)}'${s.id ? `, ${Number(s.id)}` : ''})">
+    <button type="button" class="ui-row cal-up" onclick="openDayDetailModal('${_jsq(s.date)}'${s.id ? `, ${Number(s.id)}` : ''})">
       <span class="d-tile ${s.category === 'Holiday' ? 'hol' : ''}"><b>${d.getDate()}</b><small>${d.toLocaleDateString('th-TH', { month: 'short' })}</small></span>
       <span class="grow"><b class="clip">${escHtml(s.title)}</b><small>${when}${s.time ? ` · ${escHtml(s.time)} น.` : s.category === 'Holiday' ? ' · วันหยุด' : ''}</small></span>
     </button>`;

@@ -207,6 +207,10 @@ def offboard_member(username):
         return jsonify({"ok": False, "error": "ไม่พบสมาชิกคนนี้ในองค์กร"}), 404
     if database.is_org_owner(org_id, username):
         return jsonify({"ok": False, "error": "ไม่สามารถทำกับเจ้าขององค์กรได้ ต้องโอนความเป็นเจ้าของก่อน"}), 400
+    from routes.shared import is_platform_superadmin
+    _is_owner = database.is_org_owner(org_id, me) or is_platform_superadmin(me)
+    if database.is_org_admin(org_id, username) and not _is_owner:
+        return jsonify({"ok": False, "error": "เฉพาะเจ้าขององค์กร (Owner) เท่านั้นที่ดำเนินการลาออกให้ผู้ดูแลองค์กรท่านอื่นได้"}), 403
     if reassign_to and not database.is_org_member(org_id, reassign_to):
         return jsonify({"ok": False, "error": "ผู้รับช่วงงานต้องเป็นสมาชิกขององค์กร"}), 400
 

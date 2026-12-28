@@ -112,8 +112,11 @@ def quotation_update(qid):
     if existing.get("status") in ("paid", "approved"):
         return jsonify({"ok": False, "error": "เอกสารถูกล็อกแล้ว (อนุมัติ/ชำระเงินแล้ว) ไม่สามารถแก้ไขย้อนหลังได้"}), 409
     data = request.get_json(force=True) or {}
+    merged = {**existing, **data}
+    if "status" not in data:
+        merged["status"] = existing.get("status", "draft")
     try:
-        ok = database.quotation_update(qid, org_id, data)
+        ok = database.quotation_update(qid, org_id, merged)
     except ValueError as ve:
         return jsonify({"ok": False, "error": str(ve)}), 400
     if not ok:
@@ -152,6 +155,22 @@ def quotation_status(qid):
     valid = ["draft", "sent", "approved", "rejected", "paid"]
     if status not in valid:
         return jsonify({"ok": False, "error": f"status ต้องเป็น {valid}"}), 400
+    existing = database.quotation_get(qid, org_id)
+    if not existing:
+        return jsonify({"ok": False, "error": "ไม่พบเอกสาร"}), 404
+    prev_status = existing.get("status", "draft")
+    if prev_status in ("paid", "approved") and status != prev_status:
+        is_forward_paid = (prev_status == "approved" and status == "paid")
+        if not is_forward_paid:
+            from routes.shared import is_platform_superadmin
+            me = _user()
+            if not (is_platform_superadmin(me) or database.is_org_owner(org_id, me)):
+                return jsonify({"ok": False, "error": "เอกสารถูกล็อกแล้ว (อนุมัติ/ชำระเงินแล้ว) เฉพาะเจ้าขององค์กรเท่านั้นที่ปลดล็อกสถานะได้"}), 409
+            database.log_audit_event(
+                me, "QUOTATION_STATUS_UNLOCK",
+                f"Unlocked quotation #{qid} ({existing.get('quotation_no', '')}): {prev_status} -> {status}",
+                request.remote_addr or "", org_id,
+            )
     ok = database.quotation_set_status(qid, org_id, status)
     if ok:
         database.log_event(f"Quotation #{qid} status → {status}", user=_user(), org_id=org_id)
@@ -1210,8 +1229,16 @@ def browser_agent_execute():
     if not task_prompt:
         return jsonify({"ok": False, "error": "กรุณาระบุคำสั่งหรือ URL สำหรับท่องเว็บค่ะ"}), 400
 
+    # Org & AI permission check (never fall back to org 1!)
+    org_id = _org()
+    me = _user()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    u_set = database.get_user_setting(me, org_id=org_id) or {}
+    if not u_set.get("can_use_ai", True):
+        return jsonify({"ok": False, "error": "บัญชีของคุณถูกปิดสิทธิ์การใช้งาน AI ในองค์กรนี้"}), 403
+
     # Rate/billing check
-    org_id = _org() or 1
     allowed, used, limit = billing.check_and_increment(org_id, "ai_query_count")
     if not allowed:
         return jsonify({"ok": False, "error": f"โควตา AI ประจำเดือนขององค์กรเต็มแล้ว ({used}/{limit}) กรุณาอัปเกรดแพ็กเกจค่ะ"}), 403

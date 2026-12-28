@@ -1177,22 +1177,41 @@ class KnowledgeBase:
         final_list = sorted(vector_results, key=lambda x: x["score"], reverse=True)
         return final_list[:n_results]
 
-    def prune_orphaned_chunks(self, valid_file_ids: list[str]) -> int:
-        """Remove chunks that don't belong to any file in the current metadata."""
+    def prune_orphaned_chunks(self, valid_file_ids: list[str], valid_wiki_file_ids: set[str] | None = None) -> int:
+        """Remove chunks that don't belong to any file in file_meta OR any live Wiki page."""
         try:
             # This is a bit expensive as we have to fetch all IDs or iterate
             all_data = self.collection.get(include=['metadatas'])
             all_metas = all_data.get('metadatas', [])
             all_ids = all_data.get('ids', [])
-            if all_ids and not valid_file_ids:
+            valid_set = set(valid_file_ids or [])
+
+            # Resolve valid Wiki file_ids from DB so startup kb_cleanup NEVER wipes live Wiki chunks
+            wiki_ids = valid_wiki_file_ids
+            wiki_db_ok = True
+            if wiki_ids is None:
+                wiki_ids = _get_valid_wiki_file_ids()
+                if wiki_ids is None:
+                    wiki_db_ok = False
+                    wiki_ids = set()
+
+            if all_ids and not valid_set and not wiki_ids:
                 # รายการไฟล์ว่างแต่ดัชนีมีข้อมูล = ผิดปกติ (meta หาย/ชี้ผิดที่) ห้ามล้าง — เคยทำให้ดัชนีหายทั้งก้อน
                 logger.error("⛔ prune refused: file list is empty but the index has %d chunks", len(all_ids))
                 return 0
             
             to_delete = []
             for i, meta in enumerate(all_metas):
+                meta = meta or {}
                 fid = meta.get('file_id')
-                if fid not in valid_file_ids:
+                is_wiki_chunk = (meta.get('type') == 'wiki') or str(fid or '').startswith('text_')
+                if is_wiki_chunk:
+                    if not wiki_db_ok:
+                        continue  # Fail-safe: keep wiki chunks if DB could not be queried
+                    if fid in wiki_ids:
+                        continue
+                    to_delete.append(all_ids[i])
+                elif fid not in valid_set:
                     to_delete.append(all_ids[i])
             
             if to_delete and len(to_delete) == len(all_ids) and os.environ.get("KB_ALLOW_FULL_PRUNE") != "1":
@@ -1604,14 +1623,74 @@ def set_file_drive_link(file_id: str, link: str) -> bool:
     return False
 
 
+def _compute_text_file_id(org_id: int, source_name: str) -> str:
+    import hashlib
+    _oid = int(org_id) if org_id is not None else 1
+    source_id = hashlib.sha256(f"{_oid}:{source_name}".encode()).hexdigest()[:12]
+    return f"text_o{_oid}_{source_id}"
+
+
+def _get_valid_wiki_file_ids() -> set[str] | None:
+    """Return expected vector-store file_ids for all live wiki_pages rows, or None if DB unavailable."""
+    try:
+        import database as _db
+        conn = _db._get_conn()
+        try:
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wiki_pages'"
+            ).fetchone()
+            if not has_tbl:
+                return set()
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(wiki_pages)").fetchall()}
+            if "organization_id" in cols:
+                rows = conn.execute("SELECT COALESCE(organization_id, 1), title FROM wiki_pages").fetchall()
+            else:
+                rows = [(1, r[0]) for r in conn.execute("SELECT title FROM wiki_pages").fetchall()]
+            return {_compute_text_file_id(int(oid or 1), f"Wiki: {title}") for oid, title in rows if title}
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"⚠️ Could not query wiki_pages for prune: {e}")
+        return None
+
+
+def rebuild_wiki_index(org_id: int = None) -> int:
+    """Re-ingest live wiki_pages rows into the vector store (recovers pages pruned before S-3)."""
+    import database as _db
+    conn = _db._get_conn()
+    try:
+        has_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wiki_pages'"
+        ).fetchone()
+        if not has_tbl:
+            return 0
+        if org_id is not None:
+            rows = conn.execute(
+                "SELECT title, content, category_id, COALESCE(organization_id, 1) FROM wiki_pages WHERE organization_id = ?",
+                (int(org_id),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT title, content, category_id, COALESCE(organization_id, 1) FROM wiki_pages"
+            ).fetchall()
+    finally:
+        conn.close()
+    indexed = 0
+    for title, content, cat_id, oid in rows:
+        if title and content and str(content).strip():
+            res = ingest_text(str(content), source_name=f"Wiki: {title}", category_id=cat_id, org_id=int(oid or 1))
+            if res.get("status") == "ok":
+                indexed += 1
+    return indexed
+
+
 def ingest_text(text: str, source_name: str, department: str = "General", category_id: int = None, org_id: int = 1) -> dict:
     """Useful for ingesting Wiki pages or AI-generated content directly."""
     if not text.strip():
         return {"status": "empty"}
 
-    import hashlib
     _oid = int(org_id) if org_id is not None else 1
-    source_id = hashlib.sha256(f"{_oid}:{source_name}".encode()).hexdigest()[:12]
+    file_id = _compute_text_file_id(_oid, source_name)
 
     # First, clear previous version of this source within this org if it exists
     _get_kb().delete_by_source(source_name, org_id=_oid)
@@ -1624,7 +1703,7 @@ def ingest_text(text: str, source_name: str, department: str = "General", catego
         chunk_metas.append(m)
 
     try:
-        _get_kb().add_chunks(chunks, source_name=source_name, file_id=f"text_o{_oid}_{source_id}", metadatas=chunk_metas)
+        _get_kb().add_chunks(chunks, source_name=source_name, file_id=file_id, metadatas=chunk_metas)
         return {"status": "ok", "chunks": len(chunks), "source": source_name}
     except Exception as e:
         logger.error(f"❌ ingest_text Error: {e}")

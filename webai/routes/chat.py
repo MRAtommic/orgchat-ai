@@ -1487,18 +1487,25 @@ def handle_bot_response(cid, user_text, ctype, original_sender=None, image_data=
         if bot_key not in _typing_status: _typing_status[bot_key] = {}
         _typing_status[bot_key]["AI-Assistant"] = time.time()
         
-        for chunk in stream:
-            response_text += chunk
-            # Emit chunk to client for real-time streaming
-            socketio.emit('ai_chunk', {
-                "cid": cid,
-                "ctype": ctype,
-                "chunk": chunk,
-                "is_start": (len(response_text) == len(chunk))
-            }, room=socket_room)
-            
-            # Keep typing status alive
-            _typing_status[bot_key]["AI-Assistant"] = time.time()
+        from ai_providers import StreamTruncatedError
+        try:
+            for chunk in stream:
+                response_text += chunk
+                # Emit chunk to client for real-time streaming
+                socketio.emit('ai_chunk', {
+                    "cid": cid,
+                    "ctype": ctype,
+                    "chunk": chunk,
+                    "is_start": (len(response_text) == len(chunk))
+                }, room=socket_room)
+                
+                # Keep typing status alive
+                _typing_status[bot_key]["AI-Assistant"] = time.time()
+        except StreamTruncatedError as _ste:
+            log_bot(f"⚠️ Group/DM AI stream truncated: {_ste}")
+            notice = "\n\n_(การเชื่อมต่อ AI ขัดข้องชั่วคราว คำตอบอาจไม่ครบ กรุณาลองถามใหม่อีกครั้งค่ะ)_"
+            response_text += notice
+            socketio.emit('ai_chunk', {"cid": cid, "ctype": ctype, "chunk": notice, "is_start": False}, room=socket_room)
             
         if not response_text:
             log_bot("⚠️ Provider returned empty response.")
@@ -1980,11 +1987,17 @@ def chat():
 
     # If voice call mode is requested, return direct JSON response
     if data.get("voice_mode"):
+        from ai_providers import StreamTruncatedError
         try:
             bot_full_text = ""
-            for chunk in provider_obj.chat_stream(question, history, system_prompt, image_data=image_bytes, mime_type=mime_type):
-                if chunk:
-                    bot_full_text += chunk
+            _voice_truncated = False
+            try:
+                for chunk in provider_obj.chat_stream(question, history, system_prompt, image_data=image_bytes, mime_type=mime_type):
+                    if chunk:
+                        bot_full_text += chunk
+            except StreamTruncatedError as _vste:
+                logger.warning(f"Voice mode chat stream truncated: {_vste}")
+                _voice_truncated = True
             bot_full_text = re.sub(r'ครับ\s*/\s*ค่ะ', 'ค่ะ', bot_full_text).replace("ครับ", "ค่ะ")
             database.save_message("user", question, username=current_user, org_id=_chat_org_id)
             _cited_v = select_cited_sources(bot_full_text, sources)
@@ -1992,7 +2005,8 @@ def chat():
             return jsonify({
                 "ok": True,
                 "response": bot_full_text,
-                "sources": _cited_v
+                "sources": _cited_v,
+                "truncated": _voice_truncated,
             })
         except Exception as e:
             logger.error(f"Voice mode chat error: {e}")

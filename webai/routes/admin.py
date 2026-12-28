@@ -1195,8 +1195,8 @@ def billing_status():
                     meta_org = int(meta.get("org_id", 0))
                     # Security: ensure org_id matches the session's org AND sid is not replayed
                     if meta_org == org_id:
-                        _claim_key = f"poll_sid:{sid}"
-                        if database.stripe_is_event_processed(_claim_key):
+                        _claim_key = f"cs_fulfilled:{sid}"
+                        if database.stripe_is_event_processed(_claim_key) or database.stripe_is_event_processed(f"poll_sid:{sid}"):
                             logger.warning(f"[Billing Poll] Blocked replay of already-redeemed sid={sid[:20]}...")
                         else:
                             from datetime import timedelta as _td, timezone as _tz
@@ -1205,14 +1205,21 @@ def billing_status():
                             if _age_ok and database.stripe_try_claim_event(_claim_key):
                                 _upgraded = False
                                 try:
-                                    days = int(meta.get("days", "30"))
-                                    end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
+                                    subscription_id = cs.get("subscription")
+                                    payment_type = meta.get("payment_type", "")
+                                    if payment_type == "promptpay" or not subscription_id:
+                                        days = int(meta.get("days", "30"))
+                                        end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
+                                    else:
+                                        end_iso = payment.get_subscription_period_end(subscription_id)
+                                        if not end_iso:
+                                            end_iso = (datetime.now(_tz.utc) + _td(days=35)).isoformat()
                                     billing.set_org_plan(org_id, target_plan, end_iso)
                                     _upgraded = True
                                     customer_id = cs.get("customer")
                                     if customer_id:
                                         try:
-                                            database.set_org_stripe_info(org_id, customer_id, None, end_iso)
+                                            database.set_org_stripe_info(org_id, customer_id, subscription_id, end_iso)
                                         except Exception as _ce:
                                             logger.warning(f"[Billing Poll] set_org_stripe_info failed for org {org_id}: {_ce}")
                                     logger.info(f"[Billing Poll] Org {org_id} → {target_plan} (Stripe verified via polling, expires {end_iso})")
@@ -1600,25 +1607,43 @@ def stripe_webhook():
                 logger.error(f"[Stripe webhook] org_id={org_id} does not exist — ignoring event")
                 return jsonify({"ok": True})  # org deleted — retrying won't help
 
-            if payment_type == "promptpay" or not subscription_id:
-                from datetime import timedelta as _td, timezone as _tz
-                days = int(meta.get("days", "30"))
-                end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
-                billing.set_org_plan(org_id, plan, end_iso)
-                if customer_id:
-                    database.set_org_stripe_info(org_id, customer_id, None, end_iso)
-                logger.info(f"[Stripe PromptPay] Org {org_id} → {plan} for {days} days (expires {end_iso})")
-            else:
-                end_iso = payment.get_subscription_period_end(subscription_id)
-                if not end_iso:
-                    # Stripe API ไม่ตอบ → fallback 35 วัน (monthly + 5-day buffer)
-                    # Stripe จะส่ง invoice.payment_succeeded ครั้งถัดไปพร้อม end_iso จริง
-                    from datetime import timedelta as _td2, timezone as _tz2
-                    end_iso = (datetime.now(_tz2.utc) + _td2(days=35)).isoformat()
-                    logger.warning(f"[Stripe] Could not get period_end for sub {subscription_id} — using 35d fallback")
-                billing.set_org_plan(org_id, plan, end_iso)
-                database.set_org_stripe_info(org_id, customer_id, subscription_id, end_iso)
-                logger.info(f"[Stripe] Org {org_id} → {plan} (expires {end_iso})")
+            # Shared idempotency key with /api/billing/status polling so a session is fulfilled at most once
+            _cs_id = (obj.get("id") or "").strip()
+            _cs_claim_key = f"cs_fulfilled:{_cs_id}" if _cs_id else ""
+            if _cs_claim_key:
+                if database.stripe_is_event_processed(f"poll_sid:{_cs_id}") or not database.stripe_try_claim_event(_cs_claim_key):
+                    logger.info(f"[Stripe webhook] session {_cs_id} already fulfilled (polling/duplicate) — skipping")
+                    return jsonify({"ok": True})
+
+            _wh_upgraded = False
+            try:
+                if payment_type == "promptpay" or not subscription_id:
+                    from datetime import timedelta as _td, timezone as _tz
+                    days = int(meta.get("days", "30"))
+                    end_iso = (datetime.now(_tz.utc) + _td(days=days)).isoformat()
+                    billing.set_org_plan(org_id, plan, end_iso)
+                    _wh_upgraded = True
+                    if customer_id:
+                        database.set_org_stripe_info(org_id, customer_id, None, end_iso)
+                    logger.info(f"[Stripe PromptPay] Org {org_id} → {plan} for {days} days (expires {end_iso})")
+                else:
+                    end_iso = payment.get_subscription_period_end(subscription_id)
+                    if not end_iso:
+                        # Stripe API ไม่ตอบ → fallback 35 วัน (monthly + 5-day buffer)
+                        # Stripe จะส่ง invoice.payment_succeeded ครั้งถัดไปพร้อม end_iso จริง
+                        from datetime import timedelta as _td2, timezone as _tz2
+                        end_iso = (datetime.now(_tz2.utc) + _td2(days=35)).isoformat()
+                        logger.warning(f"[Stripe] Could not get period_end for sub {subscription_id} — using 35d fallback")
+                    billing.set_org_plan(org_id, plan, end_iso)
+                    _wh_upgraded = True
+                    database.set_org_stripe_info(org_id, customer_id, subscription_id, end_iso)
+                    logger.info(f"[Stripe] Org {org_id} → {plan} (expires {end_iso})")
+            finally:
+                if _cs_claim_key and not _wh_upgraded:
+                    try:
+                        database.stripe_remove_event_claim(_cs_claim_key)
+                    except Exception:
+                        pass
 
         elif etype in ("customer.subscription.updated", "invoice.payment_succeeded"):
             meta   = obj.get("metadata", {}) or {}
@@ -4567,7 +4592,8 @@ def _superadmin_validate_table_and_cols(table_name, columns=None):
     """
     import sqlite3
     # ใช้ DB_PATH จาก database module
-    with database._get_conn() as conn:
+    conn = database._get_conn()
+    try:
         cursor = conn.cursor()
         # 1. ตรวจสอบชื่อตาราง (Whitelist validation via sqlite_master)
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table_name,))
@@ -4581,75 +4607,85 @@ def _superadmin_validate_table_and_cols(table_name, columns=None):
             for col in columns:
                 if col not in valid_cols:
                     raise ValueError(f"Invalid column '{col}' in table '{table_name}'")
+    finally:
+        conn.close()
 
 
 @admin_bp.route("/api/superadmin/db/tables")
 @superadmin_required
 def superadmin_db_tables():
+    conn = None
     try:
-        with database._get_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
-            tables = [r[0] for r in cursor.fetchall() if not r[0].startswith("sqlite_")]
+        conn = database._get_conn()
+        cursor = conn.cursor()
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        tables = [r[0] for r in cursor.fetchall() if not r[0].startswith("sqlite_")]
+        
+        table_info = []
+        for t in tables:
+            cursor.execute(f"SELECT COUNT(*) FROM `{t}`")
+            count = cursor.fetchone()[0]
+            table_info.append({"name": t, "count": count})
             
-            table_info = []
-            for t in tables:
-                cursor.execute(f"SELECT COUNT(*) FROM `{t}`")
-                count = cursor.fetchone()[0]
-                table_info.append({"name": t, "count": count})
-                
-            return jsonify({"ok": True, "tables": table_info})
+        return jsonify({"ok": True, "tables": table_info})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_bp.route("/api/superadmin/db/table/<table_name>")
 @superadmin_required
 def superadmin_db_table_data(table_name):
     limit = qint("limit", 50, 1, 500)
-    offset = int(request.args.get("offset", 0))
+    offset = qint("offset", 0, 0, 1_000_000)
     q = request.args.get("q", "").strip()
     
+    conn = None
     try:
         # Validate table name first
         _superadmin_validate_table_and_cols(table_name)
         
-        with database._get_conn() as conn:
-            cursor = conn.cursor()
+        conn = database._get_conn()
+        cursor = conn.cursor()
+        
+        # Get schema columns
+        cursor.execute(f"PRAGMA table_info(`{table_name}`)")
+        cols_raw = cursor.fetchall()
+        cols = [{"name": r[1], "type": r[2], "pk": r[5]} for r in cols_raw]
+        col_names = [c["name"] for c in cols]
+        
+        # Search query if specified
+        where_clause = ""
+        params = []
+        if q and col_names:
+            where_conditions = []
+            for col in col_names:
+                where_conditions.append(f"`{col}` LIKE ?")
+                params.append(f"%{q}%")
+            where_clause = " WHERE " + " OR ".join(where_conditions)
             
-            # Get schema columns
-            cursor.execute(f"PRAGMA table_info(`{table_name}`)")
-            cols_raw = cursor.fetchall()
-            cols = [{"name": r[1], "type": r[2], "pk": r[5]} for r in cols_raw]
-            col_names = [c["name"] for c in cols]
-            
-            # Search query if specified
-            where_clause = ""
-            params = []
-            if q and col_names:
-                where_conditions = []
-                for col in col_names:
-                    where_conditions.append(f"`{col}` LIKE ?")
-                    params.append(f"%{q}%")
-                where_clause = " WHERE " + " OR ".join(where_conditions)
-                
-            # Count total rows
-            count_query = f"SELECT COUNT(*) FROM `{table_name}`" + where_clause
-            cursor.execute(count_query, params)
-            total = cursor.fetchone()[0]
-            
-            # Get rows
-            select_query = f"SELECT * FROM `{table_name}`" + where_clause + " LIMIT ? OFFSET ?"
-            cursor.execute(select_query, params + [limit, offset])
-            col_headers = [desc[0] for desc in cursor.description]
-            raw_rows = cursor.fetchall()
-            rows = [dict(zip(col_headers, r)) for r in raw_rows]
-            
-            return jsonify({"ok": True, "columns": cols, "rows": rows, "total": total})
+        # Count total rows
+        count_query = f"SELECT COUNT(*) FROM `{table_name}`" + where_clause
+        cursor.execute(count_query, params)
+        total = cursor.fetchone()[0]
+        
+        # Get rows
+        select_query = f"SELECT * FROM `{table_name}`" + where_clause + " LIMIT ? OFFSET ?"
+        cursor.execute(select_query, params + [limit, offset])
+        col_headers = [desc[0] for desc in cursor.description]
+        raw_rows = cursor.fetchall()
+        rows = [dict(zip(col_headers, r)) for r in raw_rows]
+        
+        return jsonify({"ok": True, "columns": cols, "rows": rows, "total": total})
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 404
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_bp.route("/api/superadmin/db/table/<table_name>/row", methods=["POST"])
@@ -4659,6 +4695,7 @@ def superadmin_db_table_insert(table_name):
     if not data:
         return jsonify({"ok": False, "error": "ไม่มีข้อมูลส่งมา"}), 400
         
+    conn = None
     try:
         # Validate table and columns
         _superadmin_validate_table_and_cols(table_name, columns=data.keys())
@@ -4667,15 +4704,19 @@ def superadmin_db_table_insert(table_name):
         placeholders = [f":" + c for c in cols]
         
         query = f"INSERT INTO `{table_name}` (" + ", ".join([f"`{c}`" for c in cols]) + ") VALUES (" + ", ".join(placeholders) + ")"
-        with database._get_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, data)
+        conn = database._get_conn()
+        cursor = conn.cursor()
+        cursor.execute(query, data)
+        conn.commit()
         database.log_event(f"[SuperAdmin] Inserted row into {table_name}", user=session.get("user"), org_id=get_current_org_id())
         return jsonify({"ok": True})
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_bp.route("/api/superadmin/db/table/<table_name>/row/update", methods=["POST"])
@@ -4688,6 +4729,7 @@ def superadmin_db_table_update(table_name):
     if not pk_cols or not fields:
         return jsonify({"ok": False, "error": "_pk_cols and _fields required"}), 400
         
+    conn = None
     try:
         # Validate table and columns (both PK and data fields)
         all_cols = list(pk_cols.keys()) + list(fields.keys())
@@ -4706,15 +4748,19 @@ def superadmin_db_table_update(table_name):
             params.append(val)
             
         query = f"UPDATE `{table_name}` SET " + ", ".join(set_parts) + " WHERE " + " AND ".join(where_parts)
-        with database._get_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
+        conn = database._get_conn()
+        cursor = conn.cursor()
+        cursor.execute(query, params)
+        conn.commit()
         database.log_event(f"[SuperAdmin] Updated row in {table_name} where {pk_cols}", user=session.get("user"), org_id=get_current_org_id())
         return jsonify({"ok": True})
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_bp.route("/api/superadmin/db/table/<table_name>/row/delete", methods=["POST"])
@@ -4724,6 +4770,7 @@ def superadmin_db_table_delete(table_name):
     if not pk_cols:
         return jsonify({"ok": False, "error": "Primary key columns are required for deletion"}), 400
         
+    conn = None
     try:
         # Validate table and PK columns
         _superadmin_validate_table_and_cols(table_name, columns=pk_cols.keys())
@@ -4735,15 +4782,19 @@ def superadmin_db_table_delete(table_name):
             params.append(val)
             
         query = f"DELETE FROM `{table_name}` WHERE " + " AND ".join(where_parts)
-        with database._get_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
+        conn = database._get_conn()
+        cursor = conn.cursor()
+        cursor.execute(query, params)
+        conn.commit()
         database.log_event(f"[SuperAdmin] Deleted row from {table_name} where {pk_cols}", user=session.get("user"), org_id=get_current_org_id())
         return jsonify({"ok": True})
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_bp.route("/api/superadmin/db/query", methods=["POST"])
@@ -4754,35 +4805,40 @@ def superadmin_db_query():
     if not sql:
         return jsonify({"ok": False, "error": "โปรดกรอก SQL query ที่ต้องการสั่งงาน"}), 400
         
+    conn = None
     try:
-        with database._get_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute(sql)
-            is_select = cursor.description is not None
-            
-            if is_select:
-                cols = [desc[0] for desc in cursor.description]
-                rows_raw = cursor.fetchmany(500)
-                rows_dict = [dict(zip(cols, r)) for r in rows_raw]
-                database.log_event(f"[SuperAdmin] Executed SQL SELECT: {sql[:100]}...", user=session.get("user"), org_id=get_current_org_id())
-                return jsonify({
-                    "ok": True, 
-                    "is_select": True, 
-                    "columns": cols, 
-                    "rows": rows_dict, 
-                    "total": len(rows_dict),
-                    "truncated": len(rows_dict) == 500
-                })
-            else:
-                affected = cursor.rowcount
-                database.log_event(f"[SuperAdmin] Executed SQL WRITE: {sql[:100]}...", user=session.get("user"), org_id=get_current_org_id())
-                return jsonify({
-                    "ok": True, 
-                    "is_select": False, 
-                    "affected_rows": affected
-                })
+        conn = database._get_conn()
+        cursor = conn.cursor()
+        cursor.execute(sql)
+        is_select = cursor.description is not None
+        
+        if is_select:
+            cols = [desc[0] for desc in cursor.description]
+            rows_raw = cursor.fetchmany(500)
+            rows_dict = [dict(zip(cols, r)) for r in rows_raw]
+            database.log_event(f"[SuperAdmin] Executed SQL SELECT: {sql[:100]}...", user=session.get("user"), org_id=get_current_org_id())
+            return jsonify({
+                "ok": True, 
+                "is_select": True, 
+                "columns": cols, 
+                "rows": rows_dict, 
+                "total": len(rows_dict),
+                "truncated": len(rows_dict) == 500
+            })
+        else:
+            conn.commit()
+            affected = cursor.rowcount
+            database.log_event(f"[SuperAdmin] Executed SQL WRITE: {sql[:100]}...", user=session.get("user"), org_id=get_current_org_id())
+            return jsonify({
+                "ok": True, 
+                "is_select": False, 
+                "affected_rows": affected
+            })
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_bp.route('/edit_expense_form', methods=['GET', 'POST'])

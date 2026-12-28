@@ -992,7 +992,7 @@ async function loadSaBlacklist() {
               <span class="mono" style="font-weight:500; color:var(--error);">${escHtml(b.ip_address)}</span>
               <span style="color:var(--muted); font-size:14px; margin-left:6px;">${escHtml(b.reason)} (${b.violation_count} ครั้ง)</span>
             </div>
-            <button class="btn btn-xs btn-danger" onclick="unblockSaIp('${escHtml(b.ip_address)}')" style="padding:2px 8px; font-size:14px;">ปลดบล็อค</button>
+            <button class="btn btn-xs btn-danger" onclick="unblockSaIp('${_jsq(b.ip_address)}')" style="padding:2px 8px; font-size:14px;">ปลดบล็อค</button>
           </div>
         `).join('');
       }
@@ -1740,19 +1740,19 @@ function openUserModal(username) {
 
     <!-- Actions -->
     <div style="display:flex;flex-wrap:wrap;gap:6px;padding:12px;background: var(--surface2);border:1px solid var(--border);border-radius:10px;margin-bottom:14px;">
-      <button class="btn ${isActive?'btn-warning':'btn-success'} btn-xs" onclick="toggleActive('${username}',${isActive})">
+      <button class="btn ${isActive?'btn-warning':'btn-success'} btn-xs" onclick="toggleActive('${_jsq(username)}',${isActive})">
         ${isActive?'⏸ ระงับบัญชี':'▶ เปิดบัญชี'}
       </button>
-      <button class="btn btn-info btn-xs" onclick="changeRole('${username}','${escHtml(u.role)}')">
+      <button class="btn btn-info btn-xs" onclick="changeRole('${_jsq(username)}','${_jsq(u.role)}')">
         ${u.role==='admin'?'↓ เปลี่ยนเป็น User':'↑ เปลี่ยนเป็น Admin'}
       </button>
-      <button class="btn btn-ghost btn-xs" onclick="resetPw('${username}')">
+      <button class="btn btn-ghost btn-xs" onclick="resetPw('${_jsq(username)}')">
         Reset รหัสผ่าน
       </button>
-      <button class="btn btn-info btn-xs" onclick="impersonate('${username}')" title="Login as this user (ออกได้ตลอดเวลา)">
+      <button class="btn btn-info btn-xs" onclick="impersonate('${_jsq(username)}')" title="Login as this user (ออกได้ตลอดเวลา)">
         Impersonate
       </button>
-      ${username!=='Admin'?`<button class="btn btn-danger btn-xs" onclick="confirmDeleteUser('${username}')">🗑 ลบ User</button>`:''}
+      ${username!=='Admin'?`<button class="btn btn-danger btn-xs" onclick="confirmDeleteUser('${_jsq(username)}')">🗑 ลบ User</button>`:''}
     </div>
 
     <!-- Orgs -->
@@ -2278,7 +2278,7 @@ async function loadDbTables() {
   el.innerHTML = d.tables.map(t => {
     const isSelected = dbState.currentTable === t.name;
     return `
-      <button class="nav-item ${isSelected?'active':''}" data-table="${escHtml(t.name)}" onclick="selectDbTable('${escHtml(t.name)}')" style="justify-content:space-between; width:100%; padding:6px 10px;">
+      <button class="nav-item ${isSelected?'active':''}" data-table="${escHtml(t.name)}" onclick="selectDbTable('${_jsq(t.name)}')" style="justify-content:space-between; width:100%; padding:6px 10px;">
         <span class="mono text-xs" style="color:${isSelected?'var(--link)':'var(--text)'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(t.name)}</span>
         <span class="nav-badge" style="font-size:14px; ">${t.count}</span>
       </button>

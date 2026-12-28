@@ -1274,8 +1274,12 @@ def generate_response(question: str, history: list = None, system_prompt: str = 
     provider = get_provider()
     history = history or []
     full_response = ""
-    for chunk in provider.chat_stream(question, history, system_prompt):
-        full_response += chunk
+    try:
+        for chunk in provider.chat_stream(question, history, system_prompt):
+            full_response += chunk
+    except StreamTruncatedError as ste:
+        logger.warning(f"⚠️ generate_response truncated after {len(full_response)} chars: {ste}")
+        raise
     return strip_think_tags(full_response)
 
 generate_chat_response = generate_response

@@ -124,7 +124,7 @@ def get_user_department(username: str, org_id=None) -> str:
 
 
 def _is_privileged(username: str, org_id) -> bool:
-    """แอดมินระบบ / แอดมินองค์กร มองเห็นทุกหมวดเสมอ"""
+    """SuperAdmin / เจ้าขององค์กร มองเห็นทุกหมวดเสมอ; Admin รองต้องมีสิทธิ์ can_view_kb จริง"""
     if not username:
         return False
     if username == "Admin":
@@ -132,13 +132,22 @@ def _is_privileged(username: str, org_id) -> bool:
     conn = _get_conn()
     try:
         row = conn.execute("SELECT role FROM user_settings WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
-        if row and row[0] in ("admin", "superadmin"):
+        if row and (row[0] or "").lower() == "superadmin":
             return True
         if org_id is not None:
+            from db.orgs import is_org_owner
+            if is_org_owner(int(org_id), username):
+                return True
             r = conn.execute(
                 "SELECT role FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
-                (org_id, username)).fetchone()
-            if r and (r[0] or "").lower() in ("admin", "owner"):
+                (int(org_id), username)).fetchone()
+            if r and (r[0] or "").lower() == "admin":
+                oms = conn.execute(
+                    "SELECT can_view_kb FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                    (int(org_id), username),
+                ).fetchone()
+                if oms is not None and oms[0] is not None:
+                    return bool(oms[0])
                 return True
     except Exception:
         return False
@@ -169,12 +178,12 @@ def category_is_open(category_id) -> bool:
 
 
 def list_org_categories(org_id: int) -> list:
-    """หมวดความรู้ของ org (รวมหมวดเก่าที่ไม่มี org) พร้อมแผนกที่จำกัดไว้"""
+    """หมวดความรู้ของ org พร้อมแผนกที่จำกัดไว้และจำนวนผู้มีสิทธิ์รายบุคคล"""
     conn = _get_conn()
     try:
         _ensure(conn)
         cols = [r[1] for r in conn.execute("PRAGMA table_info(kb_categories)").fetchall()]
-        where = "WHERE (organization_id = ? OR organization_id IS NULL)" if "organization_id" in cols else ""
+        where = "WHERE organization_id = ?" if "organization_id" in cols else ""
         params = (int(org_id),) if where else ()
         rows = conn.execute(f"SELECT id, name, COALESCE(visibility,'public'), COALESCE(access_level,'public') FROM kb_categories {where} ORDER BY name", params).fetchall()
         deps = defaultdict(list)
@@ -346,11 +355,8 @@ def _has_leave_perm(org_id: int, username: str) -> bool:
         if r_sys and (r_sys[0] or "").lower() == "superadmin":
             return True
         if org_id is not None:
-            r_mem = conn.execute(
-                "SELECT role FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
-                (int(org_id), username),
-            ).fetchone()
-            if r_mem and (r_mem[0] or "").lower() == "owner":
+            from db.orgs import is_org_owner
+            if is_org_owner(int(org_id), username):
                 return True
             try:
                 r_oms = conn.execute(
@@ -361,8 +367,6 @@ def _has_leave_perm(org_id: int, username: str) -> bool:
                     return bool(r_oms[0])
             except Exception:
                 pass
-            if r_mem and (r_mem[0] or "").lower() == "admin":
-                return True
         return False
     finally:
         conn.close()

@@ -122,14 +122,63 @@ class BrowserAgent:
             logger.error(f"[BrowserAgent Search Error] {e}")
             return []
 
+    def _safe_fetch_with_redirects(self, url: str, max_redirects: int = 5, timeout: int = 10, max_bytes: int = 2 * 1024 * 1024):
+        """Follow HTTP redirects manually, validating EVERY hop with is_safe_url() to prevent SSRF bypass."""
+        current_url = url
+        for _ in range(max_redirects + 1):
+            safe, reason = is_safe_url(current_url)
+            if not safe:
+                return False, f"Security Block: {reason}", None, current_url
+
+            res = requests.get(
+                current_url,
+                headers={"User-Agent": self.user_agent},
+                timeout=timeout,
+                allow_redirects=False,
+                stream=True,
+            )
+            if res.is_redirect or res.is_permanent_redirect or (300 <= res.status_code < 400 and res.headers.get("Location")):
+                loc = res.headers.get("Location", "").strip()
+                res.close()
+                if not loc:
+                    return False, "Empty redirect location", None, current_url
+                current_url = urllib.parse.urljoin(current_url, loc)
+                continue
+
+            # Read bounded body to prevent memory exhaustion
+            chunks = []
+            total = 0
+            try:
+                for chunk in res.iter_content(chunk_size=65536):
+                    if chunk:
+                        total += len(chunk)
+                        if total > max_bytes:
+                            chunks.append(chunk[: max(0, max_bytes - (total - len(chunk)))])
+                            break
+                        chunks.append(chunk)
+            finally:
+                res.close()
+            raw = b"".join(chunks)
+            encoding = res.encoding or res.apparent_encoding or "utf-8"
+            text = raw.decode(encoding, errors="replace")
+            return True, None, (res.status_code, text), current_url
+
+        return False, "Security Block: Too many redirects", None, current_url
+
     def browse_page(self, url: str, capture_screenshot: bool = True) -> Dict[str, Any]:
         """
         Navigates to a webpage using Selenium Headless Chrome.
         Extracts title, clean text summary, and an optional Base64 screenshot thumbnail.
+        Validates initial URL, redirect chain, and post-load current_url against SSRF.
         """
         safe, reason = is_safe_url(url)
         if not safe:
             return {"ok": False, "error": f"Security Block: {reason}", "url": url}
+
+        # Pre-flight redirect chain check before handing URL to Headless Chrome
+        ok_pre, err_pre, _, final_url = self._safe_fetch_with_redirects(url, max_redirects=5, timeout=8, max_bytes=65536)
+        if not ok_pre:
+            return {"ok": False, "error": err_pre or "Security Block: Unsafe redirect", "url": final_url}
 
         driver = None
         try:
@@ -148,9 +197,14 @@ class BrowserAgent:
             driver = webdriver.Chrome(options=options)
             driver.set_page_load_timeout(15)
 
-            logger.info(f"🌐 [BrowserAgent] Navigating to: {url}")
-            driver.get(url)
+            logger.info(f"🌐 [BrowserAgent] Navigating to: {final_url}")
+            driver.get(final_url)
             time.sleep(1.5)  # Allow initial scripts/renders to settle
+
+            # Re-check final URL after JS / meta-refresh redirects
+            safe_after, reason_after = is_safe_url(driver.current_url or "")
+            if not safe_after:
+                return {"ok": False, "error": f"Security Block: {reason_after}", "url": driver.current_url}
 
             title = driver.title or ""
             html = driver.page_source
@@ -193,14 +247,15 @@ class BrowserAgent:
     def _browse_page_requests_fallback(self, url: str) -> Dict[str, Any]:
         """Lightweight fallback using requests when headless browser cannot launch."""
         try:
-            safe, reason = is_safe_url(url)
-            if not safe:
-                return {"ok": False, "error": f"Security Block: {reason}", "url": url}
+            ok_req, err_req, payload, final_url = self._safe_fetch_with_redirects(url, max_redirects=5, timeout=10)
+            if not ok_req:
+                return {"ok": False, "error": err_req or "Security Block", "url": final_url}
 
-            res = requests.get(url, headers={"User-Agent": self.user_agent}, timeout=10)
-            res.raise_for_status()
+            status_code, html_text = payload
+            if status_code >= 400:
+                return {"ok": False, "error": f"HTTP {status_code}", "url": final_url}
 
-            soup = BeautifulSoup(res.text, "html.parser")
+            soup = BeautifulSoup(html_text, "html.parser")
             title = soup.title.string if soup.title else ""
             for tag in soup(["script", "style", "nav", "footer", "header", "svg", "noscript"]):
                 tag.decompose()
@@ -211,7 +266,7 @@ class BrowserAgent:
             return {
                 "ok": True,
                 "title": title,
-                "url": url,
+                "url": final_url,
                 "text_summary": clean_text,
                 "screenshot": None,
             }

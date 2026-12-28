@@ -322,12 +322,28 @@ def signup_create_user_and_org(username: str, password: str, display_name: str, 
             "INSERT INTO user_settings (username, role, custom_password, can_view_kb, can_edit_kb, can_delete_kb, is_active) VALUES (?, 'user', ?, 1, 1, 1, 1)",
             (username, hashed_pw),
         )
-        cursor.execute("INSERT INTO organizations (name, slug) VALUES (?, ?)", (org_name, slug))
+        cursor.execute("INSERT INTO organizations (name, slug, owner_username) VALUES (?, ?, ?)", (org_name, slug, username))
         org_id = cursor.lastrowid
         cursor.execute(
             "INSERT OR IGNORE INTO organization_members (organization_id, username, role) VALUES (?, ?, 'admin')",
             (org_id, username),
         )
+        cursor.execute("""
+            INSERT OR REPLACE INTO org_member_settings (
+                organization_id, username, department, position, is_active,
+                can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
+                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_use_ai, can_claim_expense,
+                can_broadcast_line, can_manage_peak, line_permissions
+            ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
+        """, (org_id, username))
+        try:
+            cursor.execute(
+                "INSERT OR IGNORE INTO organization_departments (organization_id, name, color) VALUES (?, 'ผู้บริหาร', '#8b5cf6')",
+                (org_id,),
+            )
+        except Exception:
+            pass
         # Create organization default room and add the user
         cursor.execute(
             "INSERT INTO chat_rooms (name, owner, organization_id) VALUES ('กลุ่มทั่วไป', 'system', ?)",
@@ -367,13 +383,23 @@ def signup_create_user_and_join_org(
             (username, display_name),
         )
         cursor.execute(
-            "INSERT INTO user_settings (username, role, custom_password, email, can_view_kb, can_edit_kb, can_delete_kb, is_active) VALUES (?, 'user', ?, ?, 1, 1, 1, 1)",
+            "INSERT INTO user_settings (username, role, custom_password, email, can_view_kb, can_edit_kb, can_delete_kb, is_active) VALUES (?, 'user', ?, ?, 0, 0, 0, 1)",
             (username, hashed_pw, email),
         )
         cursor.execute(
-            "INSERT OR IGNORE INTO organization_members (organization_id, username, role) VALUES (?, ?, ?)",
-            (org_id, username, role),
+            "INSERT OR IGNORE INTO organization_members (organization_id, username, role, invited_by) VALUES (?, ?, ?, ?)",
+            (org_id, username, role, invited_by),
         )
+        is_adm = 1 if role == "admin" else 0
+        cursor.execute("""
+            INSERT OR IGNORE INTO org_member_settings (
+                organization_id, username, department, is_active,
+                can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
+                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_use_ai, can_claim_expense,
+                can_broadcast_line, can_manage_peak
+            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
         
         # Get default room for this organization or create one if missing
         cursor.execute(
@@ -1466,6 +1492,37 @@ def get_whitelist_emails(org_id: int) -> list:
     from datetime import datetime
     now_utc = datetime.utcnow()
     try:
+        cursor.execute(
+            "SELECT email, added_by, created_at, role, permissions_json FROM organization_allowed_emails WHERE organization_id = ? ORDER BY created_at DESC",
+            (org_id,),
+        )
+        rows = cursor.fetchall()
+        emails = []
+        for r in rows:
+            created_at = r[2]
+            is_expired = False
+            if created_at:
+                try:
+                    dt = datetime.fromisoformat(str(created_at).replace('Z', ''))
+                    if (now_utc - dt).total_seconds() > 7 * 86400:
+                        is_expired = True
+                except Exception:
+                    pass
+            perms_val = None
+            if r[4]:
+                try:
+                    perms_val = json.loads(r[4])
+                except Exception:
+                    perms_val = None
+            emails.append({
+                "email": r[0],
+                "added_by": r[1],
+                "created_at": r[2],
+                "role": r[3] or "member",
+                "permissions": perms_val,
+                "is_expired": is_expired,
+            })
+    except Exception:
         cursor.execute("SELECT email, added_by, created_at, role FROM organization_allowed_emails WHERE organization_id = ? ORDER BY created_at DESC", (org_id,))
         rows = cursor.fetchall()
         emails = []
@@ -1479,22 +1536,7 @@ def get_whitelist_emails(org_id: int) -> list:
                         is_expired = True
                 except Exception:
                     pass
-            emails.append({"email": r[0], "added_by": r[1], "created_at": r[2], "role": r[3] or "member", "is_expired": is_expired})
-    except Exception:
-        cursor.execute("SELECT email, added_by, created_at FROM organization_allowed_emails WHERE organization_id = ? ORDER BY created_at DESC", (org_id,))
-        rows = cursor.fetchall()
-        emails = []
-        for r in rows:
-            created_at = r[2]
-            is_expired = False
-            if created_at:
-                try:
-                    dt = datetime.fromisoformat(str(created_at).replace('Z', ''))
-                    if (now_utc - dt).total_seconds() > 7 * 86400:
-                        is_expired = True
-                except Exception:
-                    pass
-            emails.append({"email": r[0], "added_by": r[1], "created_at": r[2], "role": "member", "is_expired": is_expired})
+            emails.append({"email": r[0], "added_by": r[1], "created_at": r[2], "role": (r[3] if len(r) > 3 else None) or "member", "permissions": None, "is_expired": is_expired})
     conn.close()
     return emails
 

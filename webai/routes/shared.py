@@ -644,7 +644,7 @@ def get_rag_filter(username, org_id=None):
             return {"organization_id": org_id}
         return {"organization_id": -1}  # Impossible org_id → returns no results
 
-    if org_id is not None and is_effective_org_admin(org_id, username):
+    if org_id is not None and is_effective_org_admin(org_id, username) and has_org_permission(org_id, username, "can_view_kb"):
         return {"organization_id": org_id}
 
     cats = database.get_categories(username, org_id=org_id)
