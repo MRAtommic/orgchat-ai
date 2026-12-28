@@ -28,6 +28,8 @@ except ImportError:
         class FPDF:
             def __init__(self, *args, **kwargs): pass
             def add_page(self): pass
+            def set_auto_page_break(self, *args, **kwargs): pass
+            def set_fill_color(self, *args, **kwargs): pass
             def add_font(self, *args, **kwargs): pass
             def set_font(self, *args, **kwargs): pass
             def cell(self, *args, **kwargs): pass
@@ -35,6 +37,15 @@ except ImportError:
             def multi_cell(self, *args, **kwargs): pass
             def line(self, *args, **kwargs): pass
             def output(self, *args): pass
+
+
+def _to_float(val, default: float = 0.0) -> float:
+    if val is None or val == "":
+        return default
+    try:
+        return float(str(val).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return default
 
 def _cell(pdf, w, h, text="", border=0, new_line=False, align="", fill=False):
     if HAS_FPDF_ENUMS:
@@ -97,10 +108,11 @@ def generate_receipt_substitute_pdf(item_data: dict, org_name: str = "องค�
     downloads_dir = Path("static/downloads")
     downloads_dir.mkdir(parents=True, exist_ok=True)
 
+    import secrets as _sec_pv
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     ref_id = item_data.get("ref_number") or f"RS-{timestamp[-6:]}"
-    safe_ref = "".join(c for c in ref_id if c.isalnum() or c in ['-', '_'])
-    filename = f"Receipt_Substitute_{safe_ref}.pdf"
+    safe_ref = "".join(c for c in str(ref_id) if c.isalnum() or c in ['-', '_'])
+    filename = f"Receipt_Substitute_{safe_ref}_{_sec_pv.token_hex(6)}.pdf"
     file_path = downloads_dir / filename
 
     pdf = ThaiPDF()
@@ -109,9 +121,9 @@ def generate_receipt_substitute_pdf(item_data: dict, org_name: str = "องค�
 
     # Header Title
     pdf.set_thai_font(size=18)
-    pdf.cell(0, 10, text="ใบรับรองแทนใบเสร็จรับเงิน (Form 50)", new_x="LMARGIN", new_y="NEXT", align="C")
+    _cell(pdf, 0, 10, text="ใบรับรองแทนใบเสร็จรับเงิน (Form 50)", new_line=True, align="C")
     pdf.set_thai_font(size=12)
-    pdf.cell(0, 8, text=f"ส่วนงาน / องค์กร: {org_name}", new_x="LMARGIN", new_y="NEXT", align="C")
+    _cell(pdf, 0, 8, text=f"ส่วนงาน / องค์กร: {org_name}", new_line=True, align="C")
     pdf.ln(5)
 
     # Info Box
@@ -119,7 +131,7 @@ def generate_receipt_substitute_pdf(item_data: dict, org_name: str = "องค�
     requester = item_data.get("line_sender_name") or item_data.get("requester") or "ผู้ขอเบิกเงิน"
     merchant = item_data.get("merchant") or item_data.get("vendor") or "-"
     details = item_data.get("details") or item_data.get("summary") or "ค่าใช้จ่ายทั่วไป"
-    net_amount = float(item_data.get("net_amount") or 0.0)
+    net_amount = _to_float(item_data.get("net_amount"), 0.0)
 
     pdf.set_thai_font(size=11)
     _cell(pdf, 100, 7, text=f"เลขที่เอกสาร: {ref_id}", new_line=False)
@@ -174,9 +186,10 @@ def generate_batch_payment_voucher_pdf(items: list[dict], org_name: str = "อ�
     downloads_dir = Path("static/downloads")
     downloads_dir.mkdir(parents=True, exist_ok=True)
 
+    import secrets as _sec_pv
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     pv_no = f"PV-{timestamp}"
-    filename = f"Payment_Voucher_{pv_no}.pdf"
+    filename = f"Payment_Voucher_{pv_no}_{_sec_pv.token_hex(6)}.pdf"
     file_path = downloads_dir / filename
 
     pdf = ThaiPDF()
@@ -185,9 +198,9 @@ def generate_batch_payment_voucher_pdf(items: list[dict], org_name: str = "อ�
 
     # Header Title
     pdf.set_thai_font(size=20)
-    pdf.cell(0, 10, text="ใบสำคัญจ่าย (Payment Voucher)", new_x="LMARGIN", new_y="NEXT", align="C")
+    _cell(pdf, 0, 10, text="ใบสำคัญจ่าย (Payment Voucher)", new_line=True, align="C")
     pdf.set_thai_font(size=12)
-    pdf.cell(0, 8, text=org_name, new_x="LMARGIN", new_y="NEXT", align="C")
+    _cell(pdf, 0, 8, text=org_name, new_line=True, align="C")
     pdf.ln(4)
 
     # Voucher Info Box
@@ -222,10 +235,14 @@ def generate_batch_payment_voucher_pdf(items: list[dict], org_name: str = "อ�
         det_val = str(item.get("details") or item.get("summary") or "-")[:28]
         ref_val = str(item.get("ref_number") or "-")[:12]
         
-        net_amt = float(item.get("net_amount") or 0.0)
-        gross_amt = float(item.get("gross_amount") or net_amt)
-        vat_amt = float(item.get("vat_amount") or 0.0)
-        wht_amt = float(item.get("wht_amount") or 0.0)
+        net_amt = _to_float(item.get("net_amount"), 0.0)
+        vat_amt = _to_float(item.get("vat_amount"), 0.0)
+        wht_amt = _to_float(item.get("wht_amount"), 0.0)
+        raw_gross = item.get("gross_amount")
+        if raw_gross is not None and raw_gross != "" and _to_float(raw_gross, 0.0) != 0.0:
+            gross_amt = _to_float(raw_gross, 0.0)
+        else:
+            gross_amt = round(net_amt - vat_amt + wht_amt, 2)
 
         total_gross += gross_amt
         total_vat += vat_amt

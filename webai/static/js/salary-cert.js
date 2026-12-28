@@ -35,7 +35,11 @@ function _scTodayIso() {
 function _scSafeUrl(u) {
   const s = String(u || '').trim();
   if (!s) return '';
-  if (s.startsWith('/') || /^https?:\/\//i.test(s) || s.startsWith('data:image/')) return s;
+  const low = s.toLowerCase();
+  if (low.startsWith('//') || low.startsWith('data:image/svg')) return '';
+  if ((s.startsWith('/') && !s.startsWith('//')) || /^https?:\/\//i.test(s) || /^data:image\/(png|jpe?g|webp|gif);/i.test(s)) {
+    return _scEsc(s);
+  }
   return '';
 }
 
@@ -490,7 +494,11 @@ async function salaryCertExport(how, btn) {
     }).from(paper);
 
     if (how === 'open') {
-      tab.location = await pdf.output('bloburl');
+      if (!tab) {
+        if (typeof toast === 'function') toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต Popup หรือกดดาวน์โหลด PDF แทน', 'warning');
+      } else {
+        tab.location = await pdf.output('bloburl');
+      }
     } else if (how === 'save') {
       await pdf.save();
     } else if (how === 'drive') {
@@ -601,6 +609,7 @@ function scLoadFromHistory(certId) {
   el.allowance_other_label.value = c.allowance_other_label || '';
   el.addressee.value = c.addressee || '';
   el.purpose.value = c.purpose || 'bank_loan';
+  if (el.purpose_custom) el.purpose_custom.value = c.purpose_custom || '';
   el.visa_leave_start.value = c.visa_leave_start || '';
   el.visa_leave_end.value = c.visa_leave_end || '';
   el.visa_return_date.value = c.visa_return_date || '';

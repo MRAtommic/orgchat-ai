@@ -47,8 +47,8 @@ def process_pending_uploads_task(self, pending_id, dest_id, folder_id, folder_na
         return {"ok": False, "error": "No pending files"}
 
     try:
-        # Import the inner processor function from routes.chat to run the exact same logic
-        from routes.chat import _process_pending_uploads_inner
+        # Import the inner processor function from routes.line_webhook
+        from routes.line_webhook import _process_pending_uploads_inner
         _process_pending_uploads_inner(pending_id, dest_id, folder_id, folder_name, reply_token, files, _upload_org_id)
         return {"ok": True}
     except Exception as e:

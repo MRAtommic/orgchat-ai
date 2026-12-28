@@ -133,6 +133,10 @@ function _getPositionOrSkip(onOk, onErr) {
 }
 
 function _getPositionWithFallback(onOk, onErr) {
+  if (!navigator.geolocation) {
+    onErr({ code: 0, message: 'เบราว์เซอร์ของคุณไม่รองรับระบบระบุตำแหน่ง GPS' });
+    return;
+  }
   navigator.geolocation.getCurrentPosition(onOk, (err) => {
     if (err && err.code === err.PERMISSION_DENIED) { onErr(err); return; }
     navigator.geolocation.getCurrentPosition(onOk, onErr, { enableHighAccuracy: false, timeout: 10000, maximumAge: 120000 });
@@ -145,13 +149,7 @@ async function handleClockAction() {
 
   const clockBtn = document.getElementById('attClockBtn');
 
-  if (!navigator.geolocation) {
-    _isAttendanceClocking = false;
-    showToast('เบราว์เซอร์ของคุณไม่รองรับระบบระบุตำแหน่ง GPS', 'error');
-    return;
-  }
-
-  // Set loading state
+  // Set loading state (GPS support is checked inside _getPositionWithFallback only if org requires GPS)
   if (clockBtn) clockBtn.disabled = true;
   if (clockBtn) clockBtn.textContent = 'กำลังหาตำแหน่ง';
 
@@ -344,7 +342,7 @@ async function loadAttendanceHistory() {
   const list = document.getElementById('attHistoryTableBody');
   if (!list) return;
   try {
-    const res = await fetch('/api/attendance/my-history?limit=30');
+    const res = await fetch('/api/attendance/my-history?limit=100');
     const { daily_summary: days = [] } = await res.json();
     list.innerHTML = days.map(day => {
       const { check_in: cin, check_out: cout } = day;

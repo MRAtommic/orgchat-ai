@@ -83,7 +83,11 @@ class TestMultiOrgIsolation(BaseTestCase):
         self.assertEqual(res.status_code, 200)
 
         # Regular Member in Alpha Corp creates their own Beta Studio org using the same account/email
-        create_res = self.client.post("/api/org/create-for-user", json={"org_name": f"Beta Studio {self.uid}"})
+        create_res = self.client.post(
+            "/api/org/create-for-user",
+            json={"org_name": f"Beta Studio {self.uid}"},
+            headers=self._csrf_headers(),
+        )
         self.assertEqual(create_res.status_code, 200)
         c_data = create_res.get_json()
         self.assertTrue(c_data["ok"])

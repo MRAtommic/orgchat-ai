@@ -627,7 +627,7 @@ def create_app():
 
             if not csrf_exempt and 'user' in session:
                 from routes.shared import validate_csrf_token
-                csrf_header = _req.headers.get("X-CSRF-Token")
+                csrf_header = _req.headers.get("X-CSRF-Token") or _req.form.get("csrf_token")
                 if not csrf_header or not validate_csrf_token(csrf_header):
                     from flask import jsonify as _json_csrf
                     logger.warning(f"🛡️ CSRF Blocked: Invalid or missing token from IP={_req.remote_addr} path={_req.path}")
@@ -949,7 +949,7 @@ try:
                     # ส่งแจ้งเตือนในระบบเว็บ Dashboard
                     summary_web = f"🌅 สรุปยามเช้า {org_name}: วันนี้มี {len(tasks)} นัดหมาย, {len(leaves)} คนลา, ค่าใช้จ่าย 24 ชม. {finance.get('total_amount', 0):,.2f} ฿"
                     if admin_unames:
-                        notification_db.notify_users(admin_unames, "exec_brief", "Smart Morning Briefing", summary_web, link="#dashboard")
+                        notification_db.notify_users(admin_unames, "exec_brief", "Smart Morning Briefing", summary_web, link="#dashboard", org_id=org_id)
 
                     # ส่ง LINE Push Notification หาผู้ใช้ทุกคนที่มีการผูก LINE ในองค์กร
                     for m in members:
@@ -958,7 +958,7 @@ try:
                             uname,
                             f"🌅 สรุปภาพรวมยามเช้า • {org_name}",
                             summary_web
-                        ), kwargs={"flex_bubble": brief_bubble}).start()
+                        ), kwargs={"flex_bubble": brief_bubble, "org_id": org_id}).start()
 
                     logger.info(f">>> 🌅 Smart Morning Briefing delivered for org={org_id} ({org_name}) → {len(members)} members")
                 except Exception as _oe:

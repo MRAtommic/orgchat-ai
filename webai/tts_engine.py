@@ -50,10 +50,13 @@ AVAILABLE_VOICES = [
 
 DEFAULT_VOICE = "th-TH-PremwadeeNeural"
 
-# In-Memory Cache (LRU up to 256 generated audio clips)
+# In-Memory Cache (thread-safe LRU up to 256 generated audio clips)
+import threading as _threading
+_CACHE_LOCK = _threading.Lock()
 _AUDIO_CACHE: Dict[str, bytes] = {}
 _CACHE_ORDER = []
 _MAX_CACHE_SIZE = 256
+_ALLOWED_VOICE_IDS = None
 
 
 def clean_text_for_tts(text: str) -> str:
@@ -106,12 +109,19 @@ async def synthesize_speech_async(
     if not cleaned:
         return None
 
+    # Validate voice against allowlist to prevent arbitrary voice selection / cache churn
+    allowed = {v["id"] for v in AVAILABLE_VOICES}
+    if voice not in allowed:
+        voice = DEFAULT_VOICE
+
     # Cap text length to 1,500 characters for snappy latency
     cleaned = cleaned[:1500]
 
     cache_key = _get_cache_key(cleaned, voice, rate, pitch)
-    if cache_key in _AUDIO_CACHE:
-        return _AUDIO_CACHE[cache_key]
+    with _CACHE_LOCK:
+        cached = _AUDIO_CACHE.get(cache_key)
+    if cached:
+        return cached
 
     try:
         communicate = edge_tts.Communicate(
@@ -126,13 +136,17 @@ async def synthesize_speech_async(
                 audio_buffer.extend(chunk["data"])
 
         audio_bytes = bytes(audio_buffer)
+        if not audio_bytes:
+            return None
 
-        # Cache management
-        if len(_CACHE_ORDER) >= _MAX_CACHE_SIZE:
-            oldest = _CACHE_ORDER.pop(0)
-            _AUDIO_CACHE.pop(oldest, None)
-        _AUDIO_CACHE[cache_key] = audio_bytes
-        _CACHE_ORDER.append(cache_key)
+        # Thread-safe cache management (never cache empty audio)
+        with _CACHE_LOCK:
+            if cache_key not in _AUDIO_CACHE:
+                if len(_CACHE_ORDER) >= _MAX_CACHE_SIZE:
+                    oldest = _CACHE_ORDER.pop(0)
+                    _AUDIO_CACHE.pop(oldest, None)
+                _CACHE_ORDER.append(cache_key)
+            _AUDIO_CACHE[cache_key] = audio_bytes
 
         return audio_bytes
     except Exception as e:

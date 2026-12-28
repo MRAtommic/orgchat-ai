@@ -171,10 +171,18 @@ def build_search_query(question: str, history: list = None, max_len: int = 300) 
         combined_parts.append(q_clean)
 
     expanded_query = " ".join(combined_parts).strip()
-    
-    # Cap total length to max_len
+
+    # Cap total length while ALWAYS preserving the current question (critical for Thai without spaces)
     if len(expanded_query) > max_len:
-        expanded_query = expanded_query[:max_len].rsplit(" ", 1)[0]
+        if len(q_clean) >= max_len:
+            expanded_query = q_clean[:max_len]
+        else:
+            budget = max_len - len(q_clean) - 1
+            hist_text = " ".join(p for p in combined_parts if p != q_clean).strip()
+            if budget > 10 and hist_text:
+                expanded_query = f"{hist_text[-budget:].strip()} {q_clean}"
+            else:
+                expanded_query = q_clean
 
     logger.debug(f"[RAG Query] Expanded query: '{q_clean}' -> '{expanded_query}'")
     return expanded_query

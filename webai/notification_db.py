@@ -163,7 +163,8 @@ def notify_all_except(sender_username, n_type, title, message, link=None, org_id
 def notify_org_members_except(org_id, sender_username, n_type, title, message, link=None):
     """Broadcast a notification to all members of an organization except the sender."""
     if not org_id:
-        return notify_all_except(sender_username, n_type, title, message, link)
+        # Never fall back to global cross-org broadcast when org_id is missing
+        return False
     import database
     members = database.get_org_members(org_id)
     org_users = [m["username"] for m in members]

@@ -71,8 +71,16 @@ def generate_monthly_expense_chart(data, output_dir="uploads/social_feed"):
         (190, 18, 60),    # Crimson
     ]
     
-    # Filter out zero or negative values
-    data = {k: v for k, v in data.items() if v > 0}
+    # Filter out zero, negative, or non-numeric values safely
+    clean_data = {}
+    for k, v in (data or {}).items():
+        try:
+            fv = float(v)
+            if fv > 0:
+                clean_data[k] = fv
+        except (TypeError, ValueError):
+            continue
+    data = clean_data
     if not data:
         # Draw fallback empty state
         draw.text((width//2, height//2), "ไม่มีข้อมูลรายจ่ายสำหรับเดือนนี้ค่ะ", fill=(100, 116, 139), font=font_title, anchor="mm")
@@ -98,9 +106,9 @@ def generate_monthly_expense_chart(data, output_dir="uploads/social_feed"):
         percentage = (amount / total) * 100
         angle = (percentage / 100) * 360
         
-        # Draw slice
+        # Draw slice (Pillow uses positional/keyword 'start' and 'end', NOT 'start_angle'/'end_angle')
         end_angle = start_angle + angle
-        draw.pieslice(box, start_angle=start_angle, end_angle=end_angle, fill=color)
+        draw.pieslice(box, start=start_angle, end=end_angle, fill=color)
         start_angle = end_angle
 
     # Draw center hole (Donut)

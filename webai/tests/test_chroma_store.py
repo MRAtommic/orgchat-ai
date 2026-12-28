@@ -145,7 +145,9 @@ def test_real_production_filter_builder(stores, monkeypatch):
     py, ch, _ = stores
     from routes import shared
     monkeypatch.setattr(shared.database, "get_categories", lambda u, org_id=None: [{"id": 3}, {"id": 4}])
-    monkeypatch.setattr(shared.database, "get_user_setting", lambda u: {"role": "user"})
+    monkeypatch.setattr(shared.database, "get_user_setting", lambda u, org_id=None: {"role": "user"})
+    monkeypatch.setattr(shared.database, "is_org_owner", lambda o, u: False)
+    monkeypatch.setattr(shared.database, "is_org_admin", lambda o, u: False)
     f = shared.get_rag_filter("someone", org_id=1)
     a, b = set(py.get(where=f)["ids"]), set(ch.get(where=f)["ids"])
     assert a == b and a

@@ -2889,6 +2889,7 @@ def join_org_page():
             "join_org.html",
             valid=False,
             error="ไม่พบรหัสเชิญในลิงก์ที่ระบุ กรุณาตรวจสอบลิงก์อีกครั้งค่ะ",
+            error_message="ไม่พบรหัสเชิญในลิงก์ที่ระบุ กรุณาตรวจสอบลิงก์อีกครั้งค่ะ",
             google_client_id=google_client_id
         )
         
@@ -3123,6 +3124,23 @@ def update_org_profile_api():
         if not data.get(f):
             return jsonify({"ok": False, "error": "กรุณากรอกข้อมูลในช่องที่จำเป็น (*) ให้ครบถ้วน"}), 400
             
+    # Sanitize logo_url and signature_url to prevent stored DOM XSS
+    def _clean_img_url(u):
+        s = str(u or "").strip()
+        if not s:
+            return ""
+        low = s.lower()
+        if low.startswith("//") or low.startswith("javascript:") or low.startswith("data:image/svg"):
+            return ""
+        if any(ch in s for ch in ('"', "'", "<", ">")):
+            return ""
+        if (s.startswith("/") and not s.startswith("//")) or low.startswith(("https://", "http://", "data:image/png;", "data:image/jpeg;", "data:image/webp;")):
+            return s
+        return ""
+    for _img_k in ("logo_url", "signature_url"):
+        if _img_k in data:
+            data[_img_k] = _clean_img_url(data.get(_img_k))
+
     if database.update_org_profile(org_id, data):
         database.log_event(f"Updated business profile for org_id: {org_id}", user=me, org_id=org_id)
         return jsonify({"ok": True})
@@ -3135,6 +3153,8 @@ def get_org_logs_api():
     org_id = get_current_org_id()
     if not org_id:
         return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
+    if not is_effective_org_admin(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่ดูกิจกรรมองค์กรได้"}), 403
     logs = database.get_events(limit=100, org_id=org_id)
     return jsonify({"ok": True, "logs": logs})
 

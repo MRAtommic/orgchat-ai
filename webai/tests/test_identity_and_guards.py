@@ -142,6 +142,10 @@ def test_line_login_unlinked_account_refuses_auto_provision(client, clean_db):
     mock_session.post.return_value = mock_token_resp
     mock_session.get.return_value = mock_prof_resp
 
+    with client.session_transaction() as sess:
+        sess["line_login_state"] = "valid_test_state"
+        sess["line_login_mode"] = "login"
+
     with patch("routes.auth._get_line_http_session", return_value=mock_session), \
          patch("routes.auth._get_line_login_config", return_value={"channel_id": "mock_cid", "channel_secret": "mock_sec"}):
         resp = client.get("/api/line/login-callback?code=valid_test_code&state=valid_test_state")

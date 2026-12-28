@@ -116,7 +116,12 @@ def submit_expense(requester: str, org_id: int, amount: float, title: str, push)
 def handle_decision(action: str, req_id, line_user_id: str, push_text) -> str:
     """ประมวลผลการกดอนุมัติ/ปฏิเสธ คืนข้อความตอบกลับผู้กด
     push_text(username, text) ใช้แจ้งผลกลับไปยังผู้ขอ"""
-    status = "approved" if action == "approve_expense" else "rejected"
+    if action == "approve_expense":
+        status = "approved"
+    elif action in ("reject_expense", "deny_expense"):
+        status = "rejected"
+    else:
+        return "⚠️ คำสั่งไม่ถูกต้อง กรุณากดปุ่มใหม่อีกครั้งค่ะ"
     try:
         req = org_features.get_request(int(req_id))
     except (TypeError, ValueError):
@@ -146,7 +151,7 @@ def handle_decision(action: str, req_id, line_user_id: str, push_text) -> str:
     except Exception as e:
         logger.error(f"[approval] notify requester failed: {e}")
     threading.Thread(target=org_features.append_to_sheet, args=(req,), daemon=True).start()
-    return f"{'✅' if status == 'approved' else '❌'} {label}คำขอ #{req['id']} เรียบร้อยแล้วค่ะ และบันทึกลงชีตให้แล้ว"
+    return f"{'✅' if status == 'approved' else '❌'} {label}คำขอ #{req['id']} เรียบร้อยแล้วค่ะ (กำลังบันทึกลงชีตในพื้นหลัง)"
 
 
 def log_leave_decision(leave: dict, status: str, approver: str, org_id):

@@ -34,19 +34,21 @@ class KnowledgeHarvester:
             from .ai_providers import generate_response
 
         conn = _get_conn()
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
+        try:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
 
-        # Get messages from the last 7 days
-        cursor.execute("""
-            SELECT username, text, timestamp 
-            FROM messages 
-            WHERE organization_id = ? AND timestamp >= datetime('now', '-7 days')
-            ORDER BY timestamp DESC LIMIT ?
-        """, (org_id, limit))
+            # Get messages from the last 7 days
+            cursor.execute("""
+                SELECT username, text, timestamp 
+                FROM messages 
+                WHERE organization_id = ? AND timestamp >= datetime('now', '-7 days')
+                ORDER BY timestamp DESC LIMIT ?
+            """, (org_id, limit))
 
-        rows = cursor.fetchall()
-        conn.close()
+            rows = cursor.fetchall()
+        finally:
+            conn.close()
 
         if not rows:
             return None
@@ -102,10 +104,13 @@ class KnowledgeHarvester:
         conn = _get_conn()
         cursor = conn.cursor()
         try:
+            import re, time
+            slug_base = re.sub(r'[^a-z0-9-]+', '-', str(title or '').lower()).strip('-')
+            slug = f"{slug_base or 'draft'}-{int(time.time())}-{os.urandom(2).hex()}" if 'os' in globals() else f"{slug_base or 'draft'}-{int(time.time())}"
             cursor.execute("""
-                INSERT INTO wiki_pages (title, content, author, organization_id, status)
-                VALUES (?, ?, ?, ?, 'draft')
-            """, (title, content, author, org_id))
+                INSERT INTO wiki_pages (slug, title, content, author, org_id, organization_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'draft')
+            """, (slug, title, content, author, org_id, org_id))
             conn.commit()
             return cursor.lastrowid
         except Exception as e:

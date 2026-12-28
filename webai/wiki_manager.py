@@ -1,5 +1,6 @@
 import os
 import json
+import secrets
 from pathlib import Path
 from fpdf import FPDF
 
@@ -13,22 +14,27 @@ def export_page_to_file(page_id: int, title: str, content: str, author: str, upd
     Formats and exports a wiki page to PDF, Docx, or TXT.
     Returns (file_path, download_name, error_message).
     """
-    export_format = export_format.lower()
+    title = str(title or "")
+    content = str(content or "")
+    author = str(author or "Unknown")
+    updated_at = str(updated_at or "")
+    export_format = str(export_format or "").lower()
     safe_title = "".join([c for c in title if c.isalnum() or c in [' ', '-', '_']]).strip().replace(" ", "_")
     if not safe_title:
         safe_title = f"wiki_page_{page_id}"
+    tok = secrets.token_hex(6)
 
     downloads_dir = Path("static/downloads")
     downloads_dir.mkdir(parents=True, exist_ok=True)
 
     if export_format == "txt":
-        file_path = downloads_dir / f"{safe_title}.txt"
+        file_path = downloads_dir / f"{safe_title}_{tok}.txt"
         file_content = f"Title: {title}\nAuthor: {author}\nLast Updated: {updated_at}\n\n{content}"
         file_path.write_text(file_content, encoding="utf-8")
         return str(file_path), f"{safe_title}.txt", None
 
     elif export_format == "pdf":
-        file_path = downloads_dir / f"{safe_title}.pdf"
+        file_path = downloads_dir / f"{safe_title}_{tok}.pdf"
         # fpdf2 supports unicode and complex scripts better
         pdf = FPDF()
         pdf.add_page()
@@ -75,7 +81,7 @@ def export_page_to_file(page_id: int, title: str, content: str, author: str, upd
         if Document is None:
             return None, None, "python-docx package is not installed."
         
-        file_path = downloads_dir / f"{safe_title}.docx"
+        file_path = downloads_dir / f"{safe_title}_{tok}.docx"
         doc = Document()
         doc.add_heading(title, 0)
         doc.add_paragraph(f"Author: {author} | Updated: {updated_at}")

@@ -58,7 +58,11 @@
   {% if google_client_id and not current_user %}
   let googleCredential;
   onSubmit('googleForm', '', async () => {
-    await post('/api/login/google', { credential: googleCredential });
+    const res = await post('/api/login/google', { credential: googleCredential });
+    if (res && res.require_2fa) {
+      location.href = '/login?require_2fa=1';
+      return true;
+    }
     location.reload();
     return true;
   });

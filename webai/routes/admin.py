@@ -1017,7 +1017,7 @@ def sync_line_group_names():
     org_id = get_current_org_id()
     if not org_id:
         return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 400
-    config = database.get_line_config()
+    config = database.get_line_config(org_id)
     token = config.get("channel_access_token", "")
     if not token:
         return jsonify({"ok": False, "error": "ยังไม่ได้ตั้งค่า LINE Channel Access Token ในแผงควบคุม"}), 400
@@ -1111,13 +1111,15 @@ def admin_line_groups_page():
 
 
 @admin_bp.route("/api/admin/line/broadcast-history")
-@org_admin_required
+@login_required
 def get_broadcast_history():
     """Retrieve filtered broadcast history for the current org."""
     try:
         org_id = get_current_org_id()
         if not org_id:
             return jsonify({"ok": False, "error": "ไม่พบข้อมูลองค์กร"}), 404
+        if not has_org_permission(org_id, session.get("user"), "can_broadcast_line"):
+            return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูประวัติการส่งประกาศ LINE"}), 403
             
         history = database.get_line_broadcast_history(org_id, limit=50)
         return jsonify({"ok": True, "history": history})
@@ -1392,6 +1394,13 @@ def billing_checkout_promptpay():
             return jsonify({"ok": False, "error": "ไม่สามารถสร้างบัญชีองค์กรอัตโนมัติได้ กรุณาลองใหม่"}), 500
 
     stripe_info = database.get_org_stripe_info(org_id)
+    if stripe_info.get("subscription_id"):
+        if billing.get_effective_plan(org_id) != "free":
+            return jsonify({
+                "ok": False,
+                "error": "คุณมีแพ็กเกจรายเดือน (บัตรเครดิต) ที่ใช้งานอยู่แล้ว กรุณาจัดการหรือยกเลิกผ่านหน้าใบเสร็จและบัตรก่อนชำระด้วย PromptPay",
+                "redirect": "/billing",
+            }), 409
     base = os.environ.get("BASE_URL", "").rstrip("/") or request.host_url.rstrip("/")
 
     try:
@@ -1472,7 +1481,6 @@ def billing_cancel_plan():
         except Exception as _se:
             logger.error(f"[Billing] Stripe cancel error: {_se}")
             return jsonify({"ok": False, "error": "ไม่สามารถติดต่อ Stripe เพื่อยกเลิกแผนได้ กรุณาลองใหม่อีกครั้ง"}), 502
-            return jsonify({"ok": True, "plan": "free", "message": "ยกเลิกแผนแล้ว (force)"})
     else:
         # ─── PromptPay / no subscription: ใช้ได้ถึง expires_at เดิม ──
         # ไม่ต้องเปลี่ยน plan → ระบบจะ downgrade อัตโนมัติเมื่อ expires_at ถึง

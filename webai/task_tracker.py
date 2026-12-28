@@ -111,27 +111,33 @@ def db_task_tracker(task_name):
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
-            # Resolve org_id dynamically based on typical target arguments
-            org_id = kwargs.get('org_id')
+            # Resolve org_id safely without guessing category_id as org_id
+            org_id = kwargs.get('org_id') or kwargs.get('_oid')
             if not org_id:
-                # If it's process_pending_uploads(b_key, did, folder_id, folder_name, reply_tok)
-                # We can extract did and query it from DB, or extract org_id if passed
                 if task_name == "process_pending_uploads" and len(args) > 1:
                     try:
                         import database
-                        did = args[1]
+                        did = str(args[1])
                         org_id = database.get_org_id_by_line_group(did) if (did.startswith("C") or did.startswith("R")) else database.get_org_id_by_line_user(did)
                     except Exception:
                         pass
-                elif len(args) > 4:
-                    org_id = args[4]
-                elif len(args) > 3:
-                    org_id = args[3]
-            
+                elif task_name != "run_ingest" and len(args) > 4:
+                    # run_ingest signature is (path, name, dept, category_id, _oid=...)
+                    if isinstance(args[4], int):
+                        org_id = args[4]
+
             task_id = str(uuid.uuid4())
+            # Redact sensitive tokens/secrets before persisting task args in DB
+            def _redact_val(k, v):
+                lk = str(k).lower()
+                if any(s in lk for s in ("token", "tok", "secret", "password", "key", "credential")):
+                    return "***"
+                s = str(v)
+                return s[:200]
+
             args_serialized = {
-                "args": [str(a) for a in args],
-                "kwargs": {k: str(v) for k, v in kwargs.items()}
+                "args": [str(a)[:200] for a in args],
+                "kwargs": {k: _redact_val(k, v) for k, v in kwargs.items()}
             }
             
             track_task_start(task_id, task_name, args_serialized, org_id)

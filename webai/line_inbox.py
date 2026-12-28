@@ -34,20 +34,23 @@ def _ensure(conn):
     global _ensured
     if _ensured:
         return
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS line_event_inbox (
-            event_id TEXT PRIMARY KEY,
-            payload TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending',
-            attempts INTEGER NOT NULL DEFAULT 0,
-            received_at REAL NOT NULL,
-            started_at REAL,
-            finished_at REAL,
-            error TEXT
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_line_inbox_status ON line_event_inbox(status, received_at)")
-    _ensured = True
+    with _lock:
+        if _ensured:
+            return
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS line_event_inbox (
+                event_id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                received_at REAL NOT NULL,
+                started_at REAL,
+                finished_at REAL,
+                error TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_line_inbox_status ON line_event_inbox(status, received_at)")
+        _ensured = True
 
 
 def event_key(event: dict) -> str:

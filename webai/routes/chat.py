@@ -799,7 +799,7 @@ def add_members_to_group(room_id):
         conn.close()
     if not r_room or int(r_room[0] or 0) != int(org_id):
         return jsonify({"ok": False, "error": "ไม่พบห้องแชทในองค์กรของคุณ"}), 404
-    if not (is_effective_org_admin(org_id, user) or database.is_room_member(room_id, user)):
+    if not (is_effective_org_admin(org_id, user) or database.is_room_member(room_id, user, org_id=org_id)):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เพิ่มสมาชิกในห้องนี้"}), 403
     data = request.get_json(force=True) or {}
     raw_members = data.get("members", [])

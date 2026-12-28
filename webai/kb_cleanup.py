@@ -40,7 +40,7 @@ def cleanup():
             removed_names.append(info.get('name'))
             # ลบออกจาก ChromaDB (Vector Store)
             try:
-                rag_engine._kb.delete_by_file_id(fid)
+                rag_engine._get_kb().delete_by_file_id(fid)
             except Exception as e:
                 print(f"  ⚠️ ไม่สามารถลบข้อมูลใน ChromaDB ได้: {e}")
             removed_count += 1
@@ -72,7 +72,7 @@ def cleanup():
 
     # ลบเศษซาก (Orphaned chunks) ที่อาจจะค้างอยู่
     print("🧹 กำลังตรวจสอบเศษซากข้อมูลใน ChromaDB...")
-    orphaned_deleted = rag_engine._kb.prune_orphaned_chunks(valid_fids)
+    orphaned_deleted = rag_engine._get_kb().prune_orphaned_chunks(valid_fids)
     
     print("\n" + "="*50)
     print(f"✨ ทำความสะอาดคลังข้อมูลเรียบร้อยแล้ว!")

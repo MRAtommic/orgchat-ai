@@ -66,7 +66,7 @@ const planLoad = () => _planLoading = fillBox($('planContent'), '/api/billing/st
         <div><small>แพ็กเกจที่ใช้อยู่</small><h2>${plan.name}</h2><small>${[planPrice(plan), until].filter(Boolean).join(' · ')}</small></div>
         ${d.plan !== 'free' && d.is_org_admin ? `
           <button type="button" class="ui-btn" onclick="planOpenPortal()">ใบเสร็จและบัตร</button>
-          ${d.cancel_at_period_end ? '' : `<button type="button" class="ui-btn danger" onclick="planCancel('${d.plan_expires_at ? planDate(d.plan_expires_at) : ''}')">ยกเลิกแพ็กเกจ</button>`}` : ''}
+          ${d.cancel_at_period_end || d.has_stripe_subscription === false ? '' : `<button type="button" class="ui-btn danger" onclick="planCancel('${d.plan_expires_at ? planDate(d.plan_expires_at) : ''}')">ยกเลิกแพ็กเกจ</button>`}` : ''}
       </header>
       <div class="plan-use">
         ${meter('receipt', 'รายจ่ายเดือนนี้', u.expenses)}${meter('sparkles', 'ถาม AI เดือนนี้', u.ai_queries)}${meter('file-text', 'ไฟล์ในคลังความรู้', u.kb_files)}${meter('users', 'สมาชิก', u.max_users)}
@@ -183,6 +183,13 @@ async function planPayGo(e, plan) {
   try {
     location.href = (await apiSend(`/api/b/${e.target.elements.by.value}`, 'POST', { plan })).url;
   } catch (x) {
+    // Active Stripe subscription upgrading Pro -> Ultra: seamlessly open Customer Portal instead of dead-ending on 409
+    if (/subscription|รายเดือน/.test(x.message || '')) {
+      try {
+        location.href = (await apiSend('/api/b/p', 'POST')).url;
+        return;
+      } catch (_) {}
+    }
     err.textContent = x.message || 'เปิดหน้าชำระเงินไม่ได้ ลองอีกครั้ง หรือติดต่อทีมงาน';
     err.hidden = false;
     btn.disabled = false;

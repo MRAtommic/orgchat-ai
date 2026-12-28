@@ -86,10 +86,12 @@ async function saveMyProfile(e) {
   btn.disabled = true;
   try {
     const { profile } = await apiSend('/api/profile/update', 'POST', { display_name });
-    if (notes !== (_mySettingsCache.notes || '')) await apiSend('/api/user/update-notes', 'POST', { notes });
-    Object.assign(_mySettingsCache, { display_name, notes });
+    if (notes !== ((_mySettingsCache && _mySettingsCache.notes) || '')) await apiSend('/api/user/update-notes', 'POST', { notes });
+    if (_mySettingsCache) {
+      Object.assign(_mySettingsCache, { display_name, notes });
+      _renderMySettings(_mySettingsCache);
+    }
     applyProfile(profile);
-    _renderMySettings(_mySettingsCache);
     toast('บันทึกแล้ว', 'success');
   } catch (err) { toast(err.message, 'error'); }
   btn.disabled = false;
@@ -104,8 +106,10 @@ async function uploadMyAvatar(input) {
     const data = await (await fetch('/api/profile/update', { method: 'POST', body })).json();
     if (!data.ok) throw new Error(data.error);
     applyProfile(data.profile);
-    _mySettingsCache.avatar_url = data.profile.avatar_url;
-    _renderMySettings(_mySettingsCache);
+    if (_mySettingsCache) {
+      _mySettingsCache.avatar_url = data.profile.avatar_url;
+      _renderMySettings(_mySettingsCache);
+    }
     toast('เปลี่ยนรูปแล้ว', 'success');
   } catch (e) { toast(e.message || 'เปลี่ยนรูปไม่สำเร็จ', 'error'); }
 }
@@ -126,8 +130,10 @@ async function unbindMyLine() {
   if (!await showConfirm('ยกเลิกการเชื่อมกับ LINE', 'คุณจะไม่ได้รับแจ้งเตือนทาง LINE และเข้าสู่ระบบด้วย LINE ไม่ได้', { type: 'danger', confirmText: 'ยกเลิกการเชื่อม', cancelText: 'ไม่ยกเลิก' })) return;
   try {
     await apiSend('/api/user/unbind-line', 'POST');
-    Object.assign(_mySettingsCache, { line_user_id: '', line_login_id: '' });
-    _renderMySettings(_mySettingsCache);
+    if (_mySettingsCache) {
+      Object.assign(_mySettingsCache, { line_user_id: '', line_login_id: '' });
+      _renderMySettings(_mySettingsCache);
+    }
     toast('ยกเลิกการเชื่อมกับ LINE แล้ว', 'success');
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -136,8 +142,10 @@ async function unbindMyGoogle() {
   if (!await showConfirm('ยกเลิกการเชื่อมกับ Google', 'คุณจะเข้าสู่ระบบด้วย Google ไม่ได้จนกว่าจะเชื่อมใหม่', { type: 'danger', confirmText: 'ยกเลิกการเชื่อม', cancelText: 'ไม่ยกเลิก' })) return;
   try {
     await apiSend('/api/user/unbind-google', 'POST');
-    _mySettingsCache.google_email = '';
-    _renderMySettings(_mySettingsCache);
+    if (_mySettingsCache) {
+      _mySettingsCache.google_email = '';
+      _renderMySettings(_mySettingsCache);
+    }
     toast('ยกเลิกการเชื่อมกับ Google แล้ว', 'success');
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -159,8 +167,10 @@ function bindMyGoogleAccount() {
       if (!res?.credential) return;
       try {
         const data = await apiSend('/api/user/bind-google', 'POST', { credential: res.credential });
-        _mySettingsCache.google_email = data.google_email;
-        _renderMySettings(_mySettingsCache);
+        if (_mySettingsCache) {
+          _mySettingsCache.google_email = data.google_email;
+          _renderMySettings(_mySettingsCache);
+        }
         toast('เชื่อมกับ Google แล้ว', 'success');
       } catch (e) { toast(e.message, 'error'); }
     },

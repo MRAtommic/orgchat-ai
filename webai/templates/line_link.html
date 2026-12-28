@@ -7,7 +7,8 @@
 <div class="px-card" id="formCard">
   <h1>เชื่อม LINE กับบัญชีของคุณ</h1>
   <p class="px-muted">เข้าสู่ระบบครั้งเดียว แล้วส่งเอกสารผ่าน LINE ได้เลย</p>
-  <form method="POST" action="/line/link_magic?token={{ token | urlencode }}">
+  <form method="POST" action="/line/link_magic?token={{ token | urlencode }}" id="linkMagicForm">
+    <input type="hidden" name="csrf_token" id="csrfTokenInput" value="">
     <div class="px-error" role="alert" id="linkError"{{ '' if error_text else ' hidden' }}>{{ icon('alert') }}<span>{{ error_text }}</span></div>
     <div class="px-field">
       <label for="username">ชื่อผู้ใช้</label>
@@ -19,7 +20,7 @@
   {% if google_client_id or line_login %}
   <p class="px-or">หรือ</p>
   {% if google_client_id %}<div class="px-google" id="gBtnWrap"></div>{% endif %}
-  {% if line_login %}<a class="px-btn px-line-login" href="/login/line?link_token={{ token | urlencode }}">เข้าสู่ระบบด้วย LINE</a>{% endif %}
+  {% if line_login %}<a class="px-btn px-line-login" href="/api/line/login-init?link_token={{ token | urlencode }}">เข้าสู่ระบบด้วย LINE</a>{% endif %}
   {% endif %}
 </div>
 <div class="px-card" id="doneCard" hidden>
@@ -31,14 +32,27 @@
 {% endblock %}
 
 {% block script %}
+<script>
+  async function _getLineLinkCsrf() {
+    try {
+      const d = await (await fetch('/api/csrf-token')).json();
+      const tok = d?.csrf_token || '';
+      const inp = document.getElementById('csrfTokenInput');
+      if (inp) inp.value = tok;
+      return tok;
+    } catch { return ''; }
+  }
+  _getLineLinkCsrf();
+</script>
 {% if google_client_id %}
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
   async function linkWithGoogle(credential, move = false) {
     const box = $('linkError'), text = box.lastElementChild;
     box.hidden = true;
+    const csrf = await _getLineLinkCsrf();
     const res = await fetch('/line/link_magic/google', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify({ token: {{ token | tojson }}, credential, confirm_move: move }),
     }).catch(() => null);
     const data = await res?.json().catch(() => null);

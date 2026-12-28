@@ -28,7 +28,10 @@ if REDIS_URL:
         result_backend=REDIS_URL,
         broker_connection_retry_on_startup=True,
     )
-    logger.info(f"✅ Celery broker: Redis ({REDIS_URL[:30]}...)")
+    from urllib.parse import urlparse as _up
+    _parsed_r = _up(REDIS_URL)
+    _safe_r = f"{_parsed_r.scheme}://{_parsed_r.hostname or 'redis'}:{_parsed_r.port or 6379}"
+    logger.info(f"✅ Celery broker: Redis ({_safe_r})")
 else:
     # Fallback: eager mode — ทำงานแบบ synchronous ใน process เดียว (สำหรับ local dev ที่ไม่มี Redis)
     celery_app.conf.update(

@@ -66,6 +66,14 @@ def salary_cert_create(org_id: int, data: dict) -> dict:
         if existing:
             doc_no = salary_cert_next_no(org_id)
 
+        # Ensure purpose_custom column exists for custom salary cert purposes
+        cols = [r[1] for r in cur.execute("PRAGMA table_info(salary_certificates)").fetchall()]
+        if "purpose_custom" not in cols:
+            try:
+                cur.execute("ALTER TABLE salary_certificates ADD COLUMN purpose_custom TEXT DEFAULT ''")
+            except Exception:
+                pass
+
         cur.execute(
             """
             INSERT INTO salary_certificates (
@@ -74,7 +82,7 @@ def salary_cert_create(org_id: int, data: dict) -> dict:
                 id_card_or_passport, nationality, position, department,
                 employment_type, start_date,
                 base_salary, allowance_position, allowance_other, allowance_other_label, total_income,
-                addressee, purpose, visa_leave_start, visa_leave_end, visa_return_date,
+                addressee, purpose, purpose_custom, visa_leave_start, visa_leave_end, visa_return_date,
                 signatory_name, signatory_position, hr_phone, sign_mode,
                 drive_file_link, issued_by, created_at
             ) VALUES (
@@ -83,7 +91,7 @@ def salary_cert_create(org_id: int, data: dict) -> dict:
                 ?, ?, ?, ?,
                 ?, ?,
                 ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
                 ?, ?, ?
             )
@@ -109,6 +117,7 @@ def salary_cert_create(org_id: int, data: dict) -> dict:
                 total_income,
                 (data.get("addressee") or "").strip(),
                 (data.get("purpose") or "bank_loan").strip(),
+                (data.get("purpose_custom") or "").strip(),
                 (data.get("visa_leave_start") or "").strip(),
                 (data.get("visa_leave_end") or "").strip(),
                 (data.get("visa_return_date") or "").strip(),

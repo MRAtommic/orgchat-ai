@@ -1586,6 +1586,7 @@ def init_db(conn=None):
             total_income            REAL NOT NULL DEFAULT 0,
             addressee               TEXT DEFAULT '',
             purpose                 TEXT DEFAULT 'bank_loan',
+            purpose_custom          TEXT DEFAULT '',
             visa_leave_start        TEXT DEFAULT '',
             visa_leave_end          TEXT DEFAULT '',
             visa_return_date        TEXT DEFAULT '',
