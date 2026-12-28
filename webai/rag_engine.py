@@ -50,10 +50,14 @@ except ImportError:
     embedding_functions = None
 # Load environment variables early and override any existing session variables
 BASE_DIR = Path(__file__).parent.absolute()
-_orig_db_rag = os.environ.get("DB_PATH")
+_preserved_env_rag = {
+    k: os.environ[k]
+    for k in ("DB_PATH", "DATA_DIR", "BASE_URL", "CORS_ALLOWED_ORIGINS")
+    if os.environ.get(k)
+}
 load_dotenv(BASE_DIR / ".env", override=True, encoding="utf-8")
-if _orig_db_rag:
-    os.environ["DB_PATH"] = _orig_db_rag
+for _k, _v in _preserved_env_rag.items():
+    os.environ[_k] = _v
 
 try:
     import docx

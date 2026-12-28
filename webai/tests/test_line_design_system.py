@@ -17,6 +17,7 @@ if str(WEBAI_DIR) not in sys.path:
 
 os.environ.setdefault("FLASK_SECRET_KEY", "x" * 24)
 
+from tests.test_helpers import BaseTestCase
 from routes import line_flex, line_design_system as ds
 import line_approvals
 
@@ -62,7 +63,7 @@ def _assert_no_forbidden_keys(testcase, node, name):
             _assert_no_forbidden_keys(testcase, x, name)
 
 
-class TestLineDesignSystem(unittest.TestCase):
+class TestLineDesignSystem(BaseTestCase):
     def _all_cards(self):
         return {
             "magic_link": line_flex.create_magic_link_flex_bubble("https://openchat.sbs/link", code="1234-5678"),

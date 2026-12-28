@@ -317,7 +317,9 @@ def crm_customers_update(cid):
     if not name:
         return jsonify({"ok": False, "error": "กรุณาระบุชื่อลูกค้า"}), 400
     ok = database.crm_customer_update(cid, org_id, data)
-    return jsonify({"ok": ok})
+    if not ok:
+        return jsonify({"ok": False, "error": "ไม่พบข้อมูลลูกค้าหรือไม่สามารถแก้ไขได้"}), 404
+    return jsonify({"ok": True})
 
 
 @features_bp.route("/api/crm/customers/<int:cid>", methods=["DELETE"])
@@ -370,7 +372,9 @@ def crm_deals_update(did):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไข Deal (CRM)"}), 403
     data = request.get_json(force=True) or {}
     ok = database.crm_deal_update(did, org_id, data)
-    return jsonify({"ok": ok})
+    if not ok:
+        return jsonify({"ok": False, "error": "ไม่พบงานขายหรือไม่สามารถแก้ไขได้"}), 404
+    return jsonify({"ok": True})
 
 
 @features_bp.route("/api/crm/deals/<int:did>", methods=["DELETE"])
@@ -382,7 +386,9 @@ def crm_deals_delete(did):
     if not _is_org_admin_or_creator(org_id, "__nobody__"):
         return jsonify({"ok": False, "error": "เฉพาะ Admin องค์กรเท่านั้นที่ลบ Deal ได้"}), 403
     ok = database.crm_deal_delete(did, org_id)
-    return jsonify({"ok": ok})
+    if not ok:
+        return jsonify({"ok": False, "error": "ไม่พบงานขายหรือไม่สามารถลบได้"}), 404
+    return jsonify({"ok": True})
 
 
 @features_bp.route("/api/crm/activities", methods=["POST"])

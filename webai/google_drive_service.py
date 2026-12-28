@@ -1017,7 +1017,10 @@ class GoogleWorkspaceManager:
             thread_creds = getattr(self._local, 'creds', None)
             is_service_acct = isinstance(thread_creds, service_account.Credentials)
             if not thread_creds or (not is_service_acct and not thread_creds.valid):
-                logger.error("No valid credentials found for the thread.")
+                if not thread_creds:
+                    logger.debug("No Google credentials configured for the thread.")
+                else:
+                    logger.info("Google credentials for the thread are invalid or expired.")
                 self._local.drive_service = None
                 self._local.sheets_service = None
                 return

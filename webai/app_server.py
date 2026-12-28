@@ -29,13 +29,17 @@ if sys.stderr.encoding != 'utf-8':
 from dotenv import load_dotenv
 from pathlib import Path
 BASE_DIR = Path(__file__).parent.absolute()
-_orig_db_path = os.environ.get("DB_PATH")
+_preserved_env = {
+    k: os.environ[k]
+    for k in ("DB_PATH", "DATA_DIR", "BASE_URL", "CORS_ALLOWED_ORIGINS")
+    if os.environ.get(k)
+}
 load_dotenv(BASE_DIR / ".env", override=True, encoding="utf-8")
 # TZ=Asia/Bangkok ใน .env ทำให้ Python บน Windows เห็นเวลาเป็น UTC (ช้า 7 ชม.) → แปลงเป็นรูปแบบที่ Windows เข้าใจ
 import tz_fix
 tz_fix.apply()
-if _orig_db_path:
-    os.environ["DB_PATH"] = _orig_db_path
+for _k, _v in _preserved_env.items():
+    os.environ[_k] = _v
 
 import uuid
 import time
@@ -364,7 +368,10 @@ def create_app():
     from routes.shared import _cors_origins
     if _cors_origins == "*":
         CORS(app, supports_credentials=True)
-        logger.warning("⚠️  CORS: BASE_URL ไม่ได้ตั้งค่า — ใช้ wildcard origin (ไม่ปลอดภัยสำหรับ production)")
+        if os.environ.get("CORS_ALLOWED_ORIGINS", "").strip() == "*":
+            logger.warning("⚠️  CORS: ตั้งค่า CORS_ALLOWED_ORIGINS='*' — ใช้ wildcard origin (ไม่แนะนำสำหรับ production)")
+        else:
+            logger.warning("⚠️  CORS: BASE_URL และ CORS_ALLOWED_ORIGINS ไม่ได้ตั้งค่า — ใช้ wildcard origin (ไม่ปลอดภัยสำหรับ production)")
     else:
         CORS(app, supports_credentials=True, origins=_cors_origins, vary_header=True)
         logger.info(f">>> CORS origins: {_cors_origins}")

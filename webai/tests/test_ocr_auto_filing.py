@@ -119,7 +119,7 @@ class TestClassificationGuardrails(unittest.TestCase):
         self.assertFalse(out2["needs_manual_folder"])
 
 
-class TestDefaultFoldersAndPicker(unittest.TestCase):
+class TestDefaultFoldersAndPicker(BaseTestCase):
     """Tests for _init_default_drive_folders idempotency and strict folder filtering in LINE Flex picker."""
 
     def test_init_default_drive_folders_skips_existing_and_aliases(self):
