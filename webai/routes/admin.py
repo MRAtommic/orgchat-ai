@@ -4457,22 +4457,35 @@ def superadmin_send_expiry_reminders():
 @admin_bp.route("/api/superadmin/system/health")
 @superadmin_required
 def superadmin_health():
-    """System health: CPU, memory, disk"""
-    import sys, shutil
-    result = {"ok": True}
+    """System health: CPU, memory, disk, Python/OS/DB fallback info"""
+    import os, platform, shutil, sys
+    result = {
+        "ok": True,
+        "python_version": sys.version.split()[0],
+        "platform": platform.system() + " " + platform.release(),
+    }
+    try:
+        disk = shutil.disk_usage("/")
+        result["disk_total_gb"] = round(disk.total / 1024 / 1024 / 1024, 1)
+        result["disk_used_gb"] = round(disk.used / 1024 / 1024 / 1024, 1)
+        result["disk_pct"] = round(disk.used / disk.total * 100, 1)
+    except Exception:
+        pass
+    try:
+        db_path = getattr(database, "DB_PATH", None)
+        if db_path and os.path.exists(db_path):
+            result["db_size_mb"] = round(os.path.getsize(db_path) / 1024 / 1024, 2)
+    except Exception:
+        pass
     try:
         import psutil
         result["cpu_pct"] = psutil.cpu_percent(interval=0.5)
         mem = psutil.virtual_memory()
         result["mem_total_mb"] = round(mem.total / 1024 / 1024)
-        result["mem_used_mb"]  = round(mem.used  / 1024 / 1024)
+        result["mem_used_mb"] = round(mem.used / 1024 / 1024)
         result["mem_pct"] = mem.percent
-        disk = shutil.disk_usage("/")
-        result["disk_total_gb"] = round(disk.total / 1024 / 1024 / 1024, 1)
-        result["disk_used_gb"]  = round(disk.used  / 1024 / 1024 / 1024, 1)
-        result["disk_pct"] = round(disk.used / disk.total * 100, 1)
     except ImportError:
-        result["psutil"] = "not installed — pip install psutil"
+        result["psutil_note"] = "ติดตั้ง psutil เพื่อดู CPU/RAM (pip install psutil)"
     except Exception as e:
         result["error"] = str(e)
     return jsonify(result)

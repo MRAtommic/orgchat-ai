@@ -225,6 +225,7 @@ button.ui-row:hover b { color: var(--link); }
   outline: none;
 }
 .ui textarea.ui-input { min-height: 96px; padding-block: 10px; line-height: 1.6; resize: vertical; }
+.ui label > textarea.ui-input + small { display: block; margin-top: 6px; line-height: 1.45; color: var(--muted); font-weight: 400; }
 /* ลูกศรของช่องเลือก: ของเบราว์เซอร์ชิดขอบเกินไป */
 .ui select.ui-input {
   padding-right: 36px !important;
@@ -452,7 +453,7 @@ button.kp:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; 
   .dark .view.ui { --page: #0b0d10; }
   .ui-wrap { --gl: 16px; --gr: 16px; --tab: var(--card); gap: 0; padding-bottom: 0; }
   .ui :is(h1, .ui-wrap > .ui-head h1) { --fs: 1.375rem; }
-  .ui.ui .ui-wrap > .ui-head { min-height: 64px; }
+  .ui.ui .ui-wrap > .ui-head { min-height: 64px; padding-top: calc(16px + env(safe-area-inset-top)); }
   .ui-wrap > .ui-head + .ui-tabs { margin-top: 0; }
   .view.ui :is(.ui-cols, .ui-cols > div, .ui-stack, .feed-side, #feedPosts, #notificationsContainer, .side-cols, .kb-cols, .home-grid, .home-side) { gap: 8px; }
   .ui-card { padding: 12px 16px; border: 0; border-radius: 0; }

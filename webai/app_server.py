@@ -834,7 +834,7 @@ try:
     if _skip_bg:
         raise ImportError("Background scheduler disabled in fuzz/test mode")
     _scheduler = BackgroundScheduler(daemon=True, timezone="Asia/Bangkok")
-    _scheduler.add_job(update_weather_background, 'interval', minutes=30)
+    _scheduler.add_job(update_weather_background, 'interval', minutes=30, id='weather_update', name='อัปเดตสภาพอากาศ')
     try:
         _scheduler.start()
         update_weather_background()

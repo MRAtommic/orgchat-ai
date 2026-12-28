@@ -1438,10 +1438,12 @@ async function loadAnalytics() {
     </div>`).join('') || '<p style="color:var(--muted);font-size:14px;">ไม่มีข้อมูล</p>';
 
   // User role dist
-  const admins = _users.filter(u => u.role==='admin').length;
-  const normalUsers = _users.length - admins;
+  const superAdmins = _users.filter(u => (u.role||'').toLowerCase()==='superadmin').length;
+  const admins = _users.filter(u => (u.role||'').toLowerCase()==='admin').length;
+  const normalUsers = _users.length - superAdmins - admins;
   const total = _users.length || 1;
   document.getElementById('user-role-dist').innerHTML = [
+    {label:'SuperAdmin', count:superAdmins, color:'#a855f7'},
     {label:'Admin', count:admins, color:'#818cf8'},
     {label:'User', count:normalUsers, color:'#64748b'},
   ].map(({label,count,color}) => `
@@ -2119,16 +2121,40 @@ async function loadHealth() {
   const r = await fetch('/api/superadmin/system/health');
   const d = await r.json();
   const el = document.getElementById('health-info');
-  if (!d.ok && !d.cpu_pct) {
-    el.innerHTML = `<div style="padding:10px;color:var(--text);font-size:14px;">${d.psutil||d.error||'Error'}</div>`;
+  if (!d.ok && !d.cpu_pct && !d.disk_pct) {
+    el.innerHTML = `<div style="padding:10px;color:var(--text);font-size:14px;">${escHtml(d.psutil_note||d.psutil||d.error||'Error')}</div>`;
     return;
   }
   const rows = [];
   if (d.cpu_pct != null) rows.push(statRow('CPU', d.cpu_pct+'%', d.cpu_pct>80?'var(--error)':''));
   if (d.mem_pct != null) rows.push(statRow('RAM', `${d.mem_used_mb} / ${d.mem_total_mb} MB (${d.mem_pct}%)`, d.mem_pct>85?'var(--error)':''));
   if (d.disk_pct != null) rows.push(statRow('Disk', `${d.disk_used_gb} / ${d.disk_total_gb} GB (${d.disk_pct}%)`, d.disk_pct>90?'var(--error)':''));
+  if (d.db_size_mb != null) rows.push(statRow('ขนาดฐานข้อมูล', `${d.db_size_mb} MB`, ''));
+  if (d.python_version) rows.push(statRow('Python', escHtml(d.python_version), ''));
+  if (d.platform) rows.push(statRow('ระบบปฏิบัติการ', escHtml(d.platform), ''));
+  if (d.psutil_note) rows.push(`<div style="color:var(--muted);font-size:13px;padding:6px 0 0;">${escHtml(d.psutil_note)}</div>`);
   el.innerHTML = rows.join('') || '<div style="color:var(--muted);font-size:14px;padding:8px 0;">ไม่มีข้อมูล</div>';
 }
+
+const _JOB_LABELS = {
+  weather_update: 'อัปเดตสภาพอากาศ',
+  periodic_recon: 'กระทบยอดอัตโนมัติ',
+  daily_summary: 'สรุปรายวัน',
+  morning_executive_brief: 'สรุปผู้บริหารยามเช้า',
+  wiki_harvest: 'รวบรวมความรู้ลงวิกิ',
+  expiry_reminder: 'แจ้งเตือนแพ็กเกจใกล้หมดอายุ',
+  monthly_summary: 'สรุปรายเดือน',
+  db_backup: 'สำรองฐานข้อมูล',
+  kb_cleanup: 'ล้างไฟล์ค้างในคลังความรู้',
+  memory_cleanup: 'ล้างหน่วยความจำชั่วคราว',
+  line_broadcasts: 'ส่งประกาศ LINE ตามกำหนด',
+  meeting_reminders: 'แจ้งเตือนการประชุม',
+  notifications_cleanup: 'ล้างการแจ้งเตือนเก่า',
+  line_inbox_recover: 'กู้คิวข้อความ LINE',
+  db_wal_checkpoint: 'บันทึก WAL checkpoint',
+  db_optimize: 'ปรับแต่งฐานข้อมูลรายสัปดาห์',
+  offline_queue_sync: 'ซิงก์คิวออฟไลน์',
+};
 
 async function loadScheduler() {
   const r = await fetch('/api/superadmin/system/scheduler');
@@ -2138,11 +2164,16 @@ async function loadScheduler() {
     el.innerHTML = '<div style="color:var(--muted);font-size:14px;padding:8px 0;">ไม่พบ jobs</div>';
     return;
   }
-  el.innerHTML = d.jobs.map(j => `
+  el.innerHTML = d.jobs.map(j => {
+    const label = _JOB_LABELS[j.id] || (j.name && j.name !== j.id ? j.name : j.id);
+    const sub = label !== j.id ? `<span style="color:var(--muted);font-size:12px;margin-left:6px;" class="mono">${escHtml(j.id)}</span>` : '';
+    const nextRun = j.next_run ? escHtml(j.next_run.substring(0,16).replace('T',' ')) : '—';
+    return `
     <div style="padding:7px 10px;background:var(--bg);border:1px solid var(--border);border-radius:8px;">
-      <div style="font-size:14px;font-weight:500;color:var(--text);">${j.id}</div>
-      <div style="font-size:14px;color:var(--muted);margin-top:2px;">Next: ${j.next_run?j.next_run.substring(0,16).replace('T',' '):'—'}</div>
-    </div>`).join('');
+      <div style="font-size:14px;font-weight:500;color:var(--text);">${escHtml(label)}${sub}</div>
+      <div style="font-size:14px;color:var(--muted);margin-top:2px;">Next: ${nextRun}</div>
+    </div>`;
+  }).join('');
 }
 
 async function runKbCleanup() {
@@ -2247,7 +2278,7 @@ async function loadDbTables() {
   el.innerHTML = d.tables.map(t => {
     const isSelected = dbState.currentTable === t.name;
     return `
-      <button class="nav-item ${isSelected?'active':''}" onclick="selectDbTable('${escHtml(t.name)}')" style="justify-content:space-between; width:100%; padding:6px 10px;">
+      <button class="nav-item ${isSelected?'active':''}" data-table="${escHtml(t.name)}" onclick="selectDbTable('${escHtml(t.name)}')" style="justify-content:space-between; width:100%; padding:6px 10px;">
         <span class="mono text-xs" style="color:${isSelected?'var(--link)':'var(--text)'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(t.name)}</span>
         <span class="nav-badge" style="font-size:14px; ">${t.count}</span>
       </button>
@@ -2261,8 +2292,18 @@ async function selectDbTable(tableName) {
   dbState.search = '';
   document.getElementById('db-table-q').value = '';
   
-  // Update sidebar active states
-  loadDbTables();
+  // Update sidebar active states without re-fetching all table counts
+  const buttons = document.querySelectorAll('#db-tables-list .nav-item');
+  if (buttons.length) {
+    buttons.forEach(btn => {
+      const isSelected = btn.dataset.table === tableName;
+      btn.classList.toggle('active', isSelected);
+      const label = btn.querySelector('span.mono');
+      if (label) label.style.color = isSelected ? 'var(--link)' : 'var(--text)';
+    });
+  } else {
+    loadDbTables();
+  }
   
   // Show table container
   document.getElementById('db-table-placeholder').style.display = 'none';

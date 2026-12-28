@@ -94,13 +94,29 @@ def set_category_departments(category_id: int, departments: list) -> list:
         conn.close()
 
 
-def get_user_department(username: str) -> str:
+def get_user_department(username: str, org_id=None) -> str:
     if not username:
         return ""
     conn = _get_conn()
     try:
+        oms_val = ""
+        if org_id is not None:
+            has_oms = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='org_member_settings'"
+            ).fetchone()
+            if has_oms:
+                oms_row = conn.execute(
+                    "SELECT department FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                    (int(org_id), username),
+                ).fetchone()
+                oms_val = (oms_row[0] or "").strip() if oms_row else ""
+                if oms_val and oms_val.lower() != "general":
+                    return oms_val
         row = conn.execute("SELECT department FROM user_profiles WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
-        return (row[0] or "").strip() if row else ""
+        prof_val = (row[0] or "").strip() if row else ""
+        if prof_val and prof_val.lower() != "general":
+            return prof_val
+        return oms_val or prof_val
     except Exception:
         return ""
     finally:
@@ -164,7 +180,26 @@ def list_org_categories(org_id: int) -> list:
         deps = defaultdict(list)
         for cid, d in conn.execute("SELECT category_id, department FROM kb_category_departments ORDER BY department").fetchall():
             deps[int(cid)].append(d)
-        return [{"id": r[0], "name": r[1], "visibility": r[2], "access_level": r[3], "departments": deps.get(int(r[0]), [])} for r in rows]
+        user_counts = {}
+        has_uca = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_category_access'"
+        ).fetchone()
+        if has_uca:
+            for cid, cnt in conn.execute(
+                "SELECT category_id, COUNT(DISTINCT LOWER(username)) FROM user_category_access GROUP BY category_id"
+            ).fetchall():
+                user_counts[int(cid)] = int(cnt or 0)
+        return [
+            {
+                "id": r[0],
+                "name": r[1],
+                "visibility": r[2],
+                "access_level": r[3],
+                "departments": deps.get(int(r[0]), []),
+                "authorized_count": user_counts.get(int(r[0]), 0),
+            }
+            for r in rows
+        ]
     finally:
         conn.close()
 
@@ -195,7 +230,7 @@ def filter_categories_by_department(username: str, org_id, categories: list) -> 
         allowed[int(cid)].add(_norm_dept(dept))
     if _is_privileged(username, org_id):
         return categories
-    my_dept = _norm_dept(get_user_department(username))
+    my_dept = _norm_dept(get_user_department(username, org_id=org_id))
     out = []
     for c in categories:
         cid = int(c["id"]) if c.get("id") is not None else None
@@ -281,7 +316,7 @@ def find_approvers(org_id: int, requester: str) -> list:
                          (org_id, requester)).fetchone()
         if r:
             add(r[0])
-        dept = get_user_department(requester)
+        dept = get_user_department(requester, org_id=org_id)
         if dept:
             try:
                 d = conn.execute("SELECT head_username FROM organization_departments WHERE organization_id = ? AND name = ? COLLATE NOCASE",
@@ -357,7 +392,7 @@ def can_decide(org_id: int, approver: str, req: dict) -> bool:
         ).fetchone()
         if r and r[0] and r[0].lower() == approver.lower():
             return True
-        dept = get_user_department(requester)
+        dept = get_user_department(requester, org_id=org_id)
         if dept:
             try:
                 d = conn.execute(
@@ -419,7 +454,7 @@ STATUS_LABEL = {"approved": "อนุมัติ", "rejected": "ปฏิเ�
 def approval_sheet_row(req: dict) -> list:
     return [sheet_safe(x) for x in [
         req["id"], KIND_LABEL.get(req.get("kind"), req.get("kind")), req.get("requester"),
-        get_user_department(req.get("requester")), req.get("title"), req.get("amount") or 0,
+        get_user_department(req.get("requester"), org_id=req.get("org_id")), req.get("title"), req.get("amount") or 0,
         STATUS_LABEL.get(req.get("status"), req.get("status")), req.get("approver") or "",
         req.get("note") or "", req.get("created_at") or "", req.get("decided_at") or "",
     ]]
@@ -558,13 +593,33 @@ def department_usage(org_id: int, days: int = 30, minutes_per_answer: int = 5) -
     cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     conn = _get_conn()
     try:
-        rows = conn.execute(
-            """SELECT m.username, m.role, m.text, m.sources, m.feedback, m.timestamp,
-                      COALESCE(NULLIF(TRIM(up.department), ''), ?) AS dept
-               FROM messages m
-               LEFT JOIN user_profiles up ON up.username = m.username COLLATE NOCASE
-               WHERE m.organization_id = ? AND m.timestamp >= ?""",
-            (NO_DEPT, int(org_id), cutoff)).fetchall()
+        has_oms = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='org_member_settings'"
+        ).fetchone() is not None
+        if has_oms:
+            rows = conn.execute(
+                """SELECT m.username, m.role, m.text, m.sources, m.feedback, m.timestamp,
+                          CASE
+                            WHEN TRIM(COALESCE(oms.department, '')) != '' AND LOWER(TRIM(oms.department)) != 'general'
+                              THEN TRIM(oms.department)
+                            WHEN TRIM(COALESCE(up.department, '')) != '' AND LOWER(TRIM(up.department)) != 'general'
+                              THEN TRIM(up.department)
+                            ELSE COALESCE(NULLIF(TRIM(oms.department), ''), NULLIF(TRIM(up.department), ''), ?)
+                          END AS dept
+                   FROM messages m
+                   LEFT JOIN org_member_settings oms
+                     ON oms.organization_id = m.organization_id AND oms.username = m.username COLLATE NOCASE
+                   LEFT JOIN user_profiles up ON up.username = m.username COLLATE NOCASE
+                   WHERE m.organization_id = ? AND m.timestamp >= ?""",
+                (NO_DEPT, int(org_id), cutoff)).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT m.username, m.role, m.text, m.sources, m.feedback, m.timestamp,
+                          COALESCE(NULLIF(TRIM(up.department), ''), ?) AS dept
+                   FROM messages m
+                   LEFT JOIN user_profiles up ON up.username = m.username COLLATE NOCASE
+                   WHERE m.organization_id = ? AND m.timestamp >= ?""",
+                (NO_DEPT, int(org_id), cutoff)).fetchall()
     finally:
         conn.close()
 

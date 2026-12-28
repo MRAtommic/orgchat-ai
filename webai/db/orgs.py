@@ -434,6 +434,13 @@ def create_organization(name: str, owner_username: str) -> tuple:
             can_broadcast_line, can_manage_peak, line_permissions
         ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
     """, (org_id, owner_username))
+    try:
+        cursor.execute(
+            "INSERT OR IGNORE INTO organization_departments (organization_id, name, color) VALUES (?, 'ผู้บริหาร', '#8b5cf6')",
+            (org_id,),
+        )
+    except Exception:
+        pass
     
     # Create default room for this organization and add the owner
     cursor.execute(
@@ -1233,13 +1240,36 @@ def get_org_departments(org_id: int) -> list:
         """, (org_id,))
         dept_rows = cur.fetchall()
 
+        # Prefer org_member_settings.department / position when available (single source of truth per org)
+        cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='org_member_settings'")
+        has_oms = cur.fetchone() is not None
+        oms_join = (
+            "LEFT JOIN org_member_settings oms ON oms.organization_id = om.organization_id AND oms.username = om.username COLLATE NOCASE"
+            if has_oms else ""
+        )
+        dept_expr = (
+            "CASE "
+            "WHEN TRIM(COALESCE(oms.department, '')) != '' AND LOWER(TRIM(oms.department)) != 'general' "
+            "THEN TRIM(oms.department) "
+            "WHEN TRIM(COALESCE(up.department, '')) != '' AND LOWER(TRIM(up.department)) != 'general' "
+            "THEN TRIM(up.department) "
+            "ELSE COALESCE(NULLIF(TRIM(oms.department), ''), NULLIF(TRIM(up.department), '')) "
+            "END"
+            if has_oms else "NULLIF(TRIM(up.department), '')"
+        )
+        pos_expr = (
+            "COALESCE(NULLIF(TRIM(oms.position), ''), NULLIF(TRIM(up.position), ''), '')"
+            if has_oms else "COALESCE(up.position, '')"
+        )
+
         # If no departments defined yet in table, discover from existing members
         if not dept_rows:
-            cur.execute("""
-                SELECT DISTINCT up.department
+            cur.execute(f"""
+                SELECT DISTINCT {dept_expr} AS dept
                 FROM organization_members om
-                JOIN user_profiles up ON om.username = up.username
-                WHERE om.organization_id = ? AND up.department IS NOT NULL AND TRIM(up.department) != ''
+                LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
+                {oms_join}
+                WHERE om.organization_id = ? AND {dept_expr} IS NOT NULL
             """, (org_id,))
             found_depts = [r[0].strip() for r in cur.fetchall() if r[0] and r[0].strip()]
             
@@ -1266,12 +1296,13 @@ def get_org_departments(org_id: int) -> list:
             """, (org_id,))
             dept_rows = cur.fetchall()
 
-        # Fetch all members of this org with profile info
-        cur.execute("""
+        # Fetch all members of this org with org-scoped department/position fallback to profile
+        cur.execute(f"""
             SELECT om.username, COALESCE(up.display_name, om.username) as display_name,
-                   up.avatar_url, up.department, up.position, om.role
+                   up.avatar_url, COALESCE({dept_expr}, '') as department, {pos_expr} as position, om.role
             FROM organization_members om
-            LEFT JOIN user_profiles up ON om.username = up.username
+            LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
+            {oms_join}
             WHERE om.organization_id = ?
         """, (org_id,))
         member_rows = cur.fetchall()

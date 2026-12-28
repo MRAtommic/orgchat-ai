@@ -26,21 +26,46 @@ async function decideApproval(id, decision) {
 }
 
 let _accessDepts = [], _accessCats = [];
+function _accessChipsHtml(c) {
+  const isRestricted = c.visibility === 'restricted';
+  const isPrivate = c.visibility === 'private';
+  const chips = [];
+  if (isPrivate) {
+    chips.push('<em class="lock">เฉพาะผู้สร้าง/ผู้ดูแล</em>');
+  } else if (isRestricted) {
+    chips.push(`<em class="lock">เฉพาะคนที่เลือก (${Number(c.authorized_count || 0)} คน)</em>`);
+  }
+  if (c.departments && c.departments.length) {
+    chips.push(...c.departments.map(d => `<em>${escHtml(d)}</em>`));
+  } else if (!isPrivate && !isRestricted) {
+    chips.push('<em class="all">ทุกแผนก</em>');
+  }
+  return chips.join('');
+}
 function loadOrgAccess() {
   return fillBox(orgPane('access'), '/api/org/access/categories', ({ departments = [], categories = [] }) => {
     [_accessDepts, _accessCats] = [departments, categories];
     return inCard(`
       <header><h2>สิทธิ์เอกสาร</h2></header>
       <p class="ui-muted">เลือกว่าแผนกไหนถาม AI จากเอกสารแต่ละหมวดได้ ผู้ดูแลเห็นทุกหมวด</p>
-      <div class="ui-list">${categories.map(c => `
-        <button type="button" class="ui-row om-folder" onclick="openAccessModal(${Number(c.id)})"><span class="om-ic${c.departments.length ? ' lock' : ''}"><i data-lucide="${c.departments.length ? 'folder-lock' : 'folder-open'}"></i></span><span class="grow"><b>${escHtml(c.name)}</b><span class="om-chips">${c.departments.length ? c.departments.map(d => `<em>${escHtml(d)}</em>`).join('') : '<em class="all">ทุกแผนก</em>'}</span></span><i data-lucide="chevron-right"></i></button>`).join('')
+      <div class="ui-list">${categories.map(c => {
+        const isLocked = c.departments.length > 0 || c.visibility === 'restricted' || c.visibility === 'private';
+        return `
+        <button type="button" class="ui-row om-folder" onclick="openAccessModal(${Number(c.id)})"><span class="om-ic${isLocked ? ' lock' : ''}"><i data-lucide="${isLocked ? 'folder-lock' : 'folder-open'}"></i></span><span class="grow"><b>${escHtml(c.name)}</b><span class="om-chips">${_accessChipsHtml(c)}</span></span><i data-lucide="chevron-right"></i></button>`;
+      }).join('')
         || '<p class="ui-empty">ยังไม่มีหมวดในคลังความรู้<small>สร้างหมวดในคลังความรู้ก่อน แล้วกลับมาเลือกว่าแผนกไหนใช้ได้</small></p>'}</div>`);
   });
 }
 function openAccessModal(id) {
   const c = _accessCats.find(x => x.id === id);
+  if (!c) return;
   if (!_accessDepts.length) { toast('เพิ่มแผนกก่อน', 'warning'); switchOrgTab('departments'); return; }
-  openFormModal(c.name, `<p>ไม่เลือกเลย คือทุกแผนกใช้ได้</p><div>${_accessDepts.map(d =>
+  const userLockNote = c.visibility === 'private'
+    ? `<p class="ui-muted" style="margin-bottom:8px">หมวดนี้จำกัดสิทธิ์รายบุคคลไว้ที่คลังความรู้ด้วย (เฉพาะผู้สร้าง/ผู้ดูแล) <button type="button" class="ui-link" onclick="this.closest('.ui-modal')?.remove(); showView('kb');">จัดการในคลังความรู้</button></p>`
+    : c.visibility === 'restricted'
+      ? `<p class="ui-muted" style="margin-bottom:8px">หมวดนี้จำกัดสิทธิ์รายบุคคลไว้ที่คลังความรู้ด้วย (${Number(c.authorized_count || 0)} คน) <button type="button" class="ui-link" onclick="this.closest('.ui-modal')?.remove(); showView('kb');">จัดการรายชื่อในคลังความรู้</button></p>`
+      : '';
+  openFormModal(c.name, `${userLockNote}<p>ไม่เลือกแผนกเลย คือไม่จำกัดตามแผนก</p><div>${_accessDepts.map(d =>
     `<label class="ui-check"><input type="checkbox" name="d" value="${escHtml(d)}"${c.departments.some(x => x.toLowerCase() === d.toLowerCase()) ? ' checked' : ''}>${escHtml(d)}</label>`).join('')}</div>`,
   async f => {
     await apiSend(`/api/org/access/categories/${id}/departments`, 'POST', { departments: new FormData(f).getAll('d') });

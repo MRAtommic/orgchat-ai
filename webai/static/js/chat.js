@@ -376,6 +376,7 @@ async function pollTypingStatus() {
 
 // ─── WebSocket Helper Functions ───────────────────────────────
 async function fetchUserStatusMap() {
+  if (!state.user && !window._userAuthed) return;
   try {
     const res = await apiFetch('/api/users/status');
     if (res.ok && res.users) {
@@ -455,7 +456,7 @@ function onPresenceEvent(data) {
 function updateOnlineUsersList() { fetchUserStatusMap(); }
 function _presencePing() {
   try {
-    if (typeof socket !== 'undefined' && socket && socket.connected && state.user) {
+    if (typeof socket !== 'undefined' && socket && socket.connected && (state.user || window._userAuthed)) {
       socket.emit('presence_ping', { room: state.currentChat ? state.currentChat.name : 'General' });
     }
   } catch (e) { }
@@ -464,10 +465,10 @@ function _presencePing() {
   if (window.__presenceLoop) return;
   window.__presenceLoop = true;
   setInterval(_presencePing, 30000);
-  setInterval(() => { if (state.user) fetchUserStatusMap(); }, 45000);   // ผู้อื่นปิดแท็บ/เน็ตหลุด → เห็นเป็นออฟไลน์ภายใน ~2 นาที
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { _presencePing(); fetchUserStatusMap(); } });
-  window.addEventListener('online', () => { _presencePing(); fetchUserStatusMap(); });
-  setTimeout(() => { _presencePing(); fetchUserStatusMap(); }, 3000);
+  setInterval(() => { if (state.user || window._userAuthed) fetchUserStatusMap(); }, 45000);   // ผู้อื่นปิดแท็บ/เน็ตหลุด → เห็นเป็นออฟไลน์ภายใน ~2 นาที
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && (state.user || window._userAuthed)) { _presencePing(); fetchUserStatusMap(); } });
+  window.addEventListener('online', () => { if (state.user || window._userAuthed) { _presencePing(); fetchUserStatusMap(); } });
+  setTimeout(() => { if (state.user || window._userAuthed) { _presencePing(); fetchUserStatusMap(); } }, 3000);
 })();
 
 state.typingUsers = state.typingUsers || {};
@@ -741,7 +742,7 @@ async function loadDashboard() {
       $('sky').classList.remove('morning', 'evening', 'night');
       if (time) $('sky').classList.add(time);
       $('sky').style.setProperty('--sun', `${Math.abs(hour - 12) * 14 - 40}px`);   // เที่ยงอยู่สูงสุด
-      setText('dashGreeting', `${hello} คุณ${state.displayName || state.username || state.user || ''}`);
+      setText('dashGreeting', `${hello} คุณ ${state.displayName || state.username || state.user || ''}`);
 
       setText('dashDate', new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' }));
       setText('lunchAsk', `${hour < 10 ? 'เช้า' : hour < 15 ? 'เที่ยง' : 'เย็น'}นี้กินอะไรดี`);
@@ -4306,9 +4307,17 @@ function renderOrgSwitcher(orgs, currentOrgId, currentOrgName) {
   const label = currentOrgName || (activeOrg ? activeOrg.name : 'OrgChat');
 
   const sbNameEl = document.getElementById('sidebarOrgName');
-  if (sbNameEl) sbNameEl.textContent = label;
+  if (sbNameEl) {
+    sbNameEl.textContent = label;
+    sbNameEl.title = label;
+  }
+  const sbBtnEl = document.getElementById('orgSwitcherBtn');
+  if (sbBtnEl) sbBtnEl.title = label ? `${label} — สลับหรือสร้างองค์กร` : 'สลับหรือสร้างองค์กร';
   const mobNameEl = document.getElementById('mobileOrgName');
-  if (mobNameEl) mobNameEl.textContent = label;
+  if (mobNameEl) {
+    mobNameEl.textContent = label;
+    mobNameEl.title = label;
+  }
   const mobMenuNameEl = document.getElementById('mobileMenuOrgName');
   if (mobMenuNameEl) mobMenuNameEl.textContent = label;
 
@@ -4716,12 +4725,13 @@ async function logout() {
   try {
     localStorage.removeItem('orgchat_was_logged_in');
     window._userAuthed = false;
+    state.user = null;
     if (typeof window.clearCustomUILocalStorage === 'function') {
       window.clearCustomUILocalStorage();
     }
     const res = await fetch('/api/logout', { method: 'POST' });
     if (res.ok) {
-      window.location.reload();
+      window.location.href = '/';
     }
   } catch (e) {
     if (typeof toast === 'function') {
@@ -5732,6 +5742,9 @@ window.resetChatToEmptyState = resetChatToEmptyState;
 function showTeamChat() {
   state.groupChat.isOpen = true;
   groupChatModal.classList.remove('hidden');
+  if (window.location.hash !== '#messages') {
+    history.replaceState(null, null, '#messages');
+  }
   document.querySelectorAll('.nav-item.active, .mobile-nav-btn.active').forEach(el => el.classList.remove('active'));
   ['nav-messages', 'mobileMessagesBtn'].forEach(id => $(id)?.classList.add('active'));
   document.querySelectorAll('.chat-notification-toast').forEach(el => el.remove());
@@ -5755,6 +5768,9 @@ function closeMobileChat() {
   state.groupChat.isOpen = false;
   groupChatModal.classList.add('hidden');
   ['nav-messages', 'mobileMessagesBtn'].forEach(id => $(id)?.classList.remove('active'));
+  if (window.location.hash === '#messages' || window.location.hash === '#team-chat') {
+    history.replaceState(null, null, '#' + (state.currentView || 'home'));
+  }
   resetChatToEmptyState();
 }
 window.closeMobileChat = closeMobileChat;
@@ -9705,7 +9721,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let _scrollToFlex = false;
     let _orgSubTab = null;
-    if (view === 'flex-card' || view === 'flex-designer' || view === 'flex' || view === 'line-card' || view === 'line-manager') {
+    let _openTeamChat = false;
+    if (view === 'messages' || view === 'team-chat') {
+      view = 'home';
+      _openTeamChat = true;
+    } else if (view === 'flex-card' || view === 'flex-designer' || view === 'flex' || view === 'line-card' || view === 'line-manager') {
       view = 'line-groups';
       _scrollToFlex = true;
     } else if (/^post-\d+$/.test(view)) {
@@ -9729,6 +9749,9 @@ document.addEventListener('DOMContentLoaded', () => {
       setTimeout(() => {
         if (typeof switchView === 'function') {
           switchView(view);
+        }
+        if (_openTeamChat && typeof openMobileChat === 'function') {
+          setTimeout(() => openMobileChat(), 120);
         }
         if (_orgSubTab && typeof switchOrgTab === 'function') {
           setTimeout(() => switchOrgTab(_orgSubTab), 300);

@@ -385,7 +385,7 @@ function showInviteMemberModal() {
   const bodyEl = form.querySelector('.body');
   const tabsEl = document.createElement('div');
   tabsEl.className = 'ui-tabs';
-  tabsEl.style.cssText = 'flex:none;flex-wrap:wrap;padding:0 24px 12px;border-bottom:1px solid var(--line,rgba(255,255,255,.08))';
+  tabsEl.style.cssText = 'flex:none;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:0 24px 12px;border-bottom:1px solid var(--line,rgba(255,255,255,.08))';
   tabsEl.innerHTML = `
     <button type="button" class="active" data-pane="invEmail">อีเมล</button>
     <button type="button" data-pane="invLink">ลิงก์และ QR</button>

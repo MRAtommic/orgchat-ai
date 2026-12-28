@@ -521,7 +521,13 @@ def superadmin_get_all_users() -> list:
                 p.username,
                 COALESCE(p.display_name, p.username) AS display_name,
                 p.avatar_url,
-                COALESCE(p.department, 'General') AS department,
+                COALESCE(
+                    MAX(CASE WHEN NULLIF(TRIM(oms.department), '') IS NOT NULL AND LOWER(TRIM(oms.department)) != 'general'
+                             THEN TRIM(oms.department) END),
+                    MAX(NULLIF(TRIM(oms.department), '')),
+                    NULLIF(TRIM(p.department), ''),
+                    'General'
+                ) AS department,
                 p.timestamp AS profile_created,
                 COALESCE(s.role, 'user') AS role,
                 COALESCE(s.is_active, 1) AS is_active,
@@ -534,6 +540,7 @@ def superadmin_get_all_users() -> list:
             FROM user_profiles p
             LEFT JOIN user_settings s ON p.username = s.username COLLATE NOCASE
             LEFT JOIN organization_members om ON p.username = om.username COLLATE NOCASE
+            LEFT JOIN org_member_settings oms ON oms.organization_id = om.organization_id AND oms.username = om.username COLLATE NOCASE
             LEFT JOIN organizations o ON om.organization_id = o.id
             GROUP BY p.username
             ORDER BY p.timestamp DESC
@@ -545,11 +552,15 @@ def superadmin_get_all_users() -> list:
     for r in rows:
         d = dict(r)
         orgs = []
+        seen_org_ids = set()
         if d.get("org_memberships"):
             for part in d["org_memberships"].split("|"):
                 bits = part.split(":", 3)
                 if len(bits) == 4:
-                    orgs.append({"id": int(bits[0]), "name": bits[1], "role": bits[2], "plan": bits[3]})
+                    oid = int(bits[0])
+                    if oid not in seen_org_ids:
+                        seen_org_ids.add(oid)
+                        orgs.append({"id": oid, "name": bits[1], "role": bits[2], "plan": bits[3]})
         d["orgs"] = orgs
         del d["org_memberships"]
         result.append(d)
