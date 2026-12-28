@@ -82,7 +82,7 @@ try:
     check("1c. billing poll upgrades org plan via stripe_try_claim_event",
           r_poll.status_code == 200 and billing.get_effective_plan(oid1) == "pro",
           f"status={r_poll.status_code} plan={billing.get_effective_plan(oid1)} body={r_poll.get_data(as_text=True)[:300]}")
-    check("1d. billing poll claim recorded", database.stripe_is_event_processed("poll_sid:cs_live_poll_001"))
+    check("1d. billing poll claim recorded", database.stripe_is_event_processed("cs_fulfilled:cs_live_poll_001"))
 finally:
     _pay_mod.is_configured = orig_is_cfg
     if orig_secret is None:
@@ -104,7 +104,7 @@ try:
     c3, h3 = login("rf_owner3")
     c3.get("/api/billing/status?sid=cs_live_poll_fail_001", headers=h3)
     check("1e. billing poll releases claim when set_org_plan fails",
-          not database.stripe_is_event_processed("poll_sid:cs_live_poll_fail_001"))
+          not database.stripe_is_event_processed("cs_fulfilled:cs_live_poll_fail_001"))
 finally:
     billing.set_org_plan = orig_set_plan
     _pay_mod.is_configured = orig_is_cfg

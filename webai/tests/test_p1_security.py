@@ -242,8 +242,8 @@ class TestP1Security(unittest.TestCase):
         """P1-10: Regular staff cannot query all categories; admin gets full org scope."""
         from routes.shared import get_rag_filter
         
-        # Test org admin/owner gets org-scoped filter (global role='admin' alone no longer bypasses org scoping)
-        with patch("database.get_user_setting", return_value={"role": "user"}), \
+        # Test org admin with KB view permission gets org-scoped filter (global role='admin' alone no longer bypasses org scoping)
+        with patch("database.get_user_setting", return_value={"role": "user", "can_view_kb": True}), \
              patch("database.is_org_owner", return_value=False), \
              patch("database.is_org_admin", return_value=True):
             f_admin = get_rag_filter("admin_user", org_id=2)

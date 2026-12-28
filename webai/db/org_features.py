@@ -529,6 +529,12 @@ def role_for_menu(username: str, org_id) -> str:
     conn = _get_conn()
     try:
         if org_id is not None:
+            r_adm = conn.execute(
+                "SELECT role FROM organization_members WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                (int(org_id), username),
+            ).fetchone()
+            if r_adm and (r_adm[0] or "").lower() in ("admin", "owner"):
+                return "admin"
             r = conn.execute("SELECT 1 FROM organization_members WHERE organization_id = ? AND manager_username = ? COLLATE NOCASE LIMIT 1",
                              (org_id, username)).fetchone()
             if r:
@@ -608,7 +614,7 @@ def department_usage(org_id: int, days: int = 30, minutes_per_answer: int = 5) -
                               THEN TRIM(oms.department)
                             WHEN TRIM(COALESCE(up.department, '')) != '' AND LOWER(TRIM(up.department)) != 'general'
                               THEN TRIM(up.department)
-                            ELSE COALESCE(NULLIF(TRIM(oms.department), ''), NULLIF(TRIM(up.department), ''), ?)
+                            ELSE ?
                           END AS dept
                    FROM messages m
                    LEFT JOIN org_member_settings oms
