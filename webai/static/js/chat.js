@@ -1391,6 +1391,8 @@ async function sendMessage(text) {
     let sources = [];
     let userMsgEl = $('typingRow')?.previousElementSibling || chatArea.lastElementChild;
     let botId = null;
+    let streamTruncated = false;
+    let truncatedMsg = '';
 
     // ค่อยๆ เผยคำตอบทีละนิดให้ลื่น แม้ข้อมูลจะมาเป็นก้อน ยิ่งค้างเยอะยิ่งเร่งให้ทัน
     let shown = 0;
@@ -1428,6 +1430,10 @@ async function sendMessage(text) {
         try {
           const data = JSON.parse(jsonStr);
           if (data.error) throw new Error(data.error);
+          if (data.truncated) {
+            streamTruncated = true;
+            truncatedMsg = data.message || 'การเชื่อมต่อ AI ขัดข้องชั่วคราว คำตอบอาจไม่ครบ กรุณากดลองใหม่อีกครั้งค่ะ';
+          }
           if (data.sources) {
             sources = data.sources;
             if (!botMsgEl && sources.length) setThinking(`เจอข้อมูล ${sources.length} ชิ้น กำลังเรียบเรียงคำตอบ`);
@@ -1507,11 +1513,29 @@ async function sendMessage(text) {
       }
       saveHistory();
 
+      if (streamTruncated && botMsgEl) {
+        const warnRow = document.createElement('div');
+        warnRow.className = 'ai-truncated-notice';
+        warnRow.style.cssText = 'margin-top:8px;font-size:13px;color:var(--warn,#d97706);display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+        const warnTxt = document.createElement('span');
+        warnTxt.textContent = truncatedMsg || 'การเชื่อมต่อ AI ขัดข้องชั่วคราว คำตอบอาจไม่ครบ กรุณากดลองใหม่อีกครั้งค่ะ';
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'ui-btn';
+        retryBtn.style.cssText = 'padding:3px 10px;font-size:12px;';
+        retryBtn.textContent = 'ถามใหม่';
+        retryBtn.onclick = () => sendMessage(text);
+        warnRow.append(warnTxt, retryBtn);
+        (botMsgEl.querySelector('.prose') || botMsgEl).appendChild(warnRow);
+      }
+
       // 🌟 Update Dynamic Suggestion Chips based on latest interaction
-      updateDynamicSuggestions(botText, text);
+      if (!streamTruncated) {
+        updateDynamicSuggestions(botText, text);
+      }
 
       // 🔊 Auto-Speak TTS if enabled
-      if (_isAutoSpeakEnabled) {
+      if (_isAutoSpeakEnabled && !streamTruncated) {
         speakTextThai(botText);
       }
     }

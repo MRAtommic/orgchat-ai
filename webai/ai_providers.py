@@ -6,9 +6,47 @@ AI Providers — รองรับ Gemini (google-genai ใหม่), Groq, Ol
 import sys
 import os
 import json
+import hashlib
 import logging
+import threading
 import requests
 import time
+
+
+class StreamTruncatedError(RuntimeError):
+    """Raised when an AI provider fails AFTER yielding partial streamed output."""
+
+
+_GROQ_KEY_COOLDOWN_LOCK = threading.Lock()
+_GROQ_KEY_COOLDOWN_UNTIL: dict[str, float] = {}
+_GROQ_KEY_401_TTL = 3600
+_GROQ_KEY_429_DEFAULT_TTL = 30
+
+
+def _groq_key_fingerprint(api_key: str) -> str:
+    return hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:12]
+
+
+def _groq_is_key_cooling(api_key: str, now: float = None) -> bool:
+    fp = _groq_key_fingerprint(api_key)
+    ts = now if now is not None else time.time()
+    with _GROQ_KEY_COOLDOWN_LOCK:
+        until = _GROQ_KEY_COOLDOWN_UNTIL.get(fp, 0.0)
+        if until and ts < until:
+            return True
+        if until:
+            _GROQ_KEY_COOLDOWN_UNTIL.pop(fp, None)
+        return False
+
+
+def _groq_cooldown_key(api_key: str, seconds: float, reason: str) -> None:
+    fp = _groq_key_fingerprint(api_key)
+    until = time.time() + max(1.0, float(seconds))
+    with _GROQ_KEY_COOLDOWN_LOCK:
+        already = _GROQ_KEY_COOLDOWN_UNTIL.get(fp, 0.0) > time.time()
+        _GROQ_KEY_COOLDOWN_UNTIL[fp] = max(already and _GROQ_KEY_COOLDOWN_UNTIL[fp] or 0.0, until)
+    if not already:
+        logger.warning(f"⏸️ Groq key [fp={fp}] cooling down for {int(seconds)}s ({reason})")
 
 # Force UTF-8 encoding for stdout/stderr to support emojis on Windows terminals
 try:
@@ -346,7 +384,7 @@ class GeminiProvider(AIProvider):
                                 print(f"⚠️ Gemini ({client_name}) ({model}) Error: {e}", flush=True)
                                 if has_yielded:
                                     print("⚠️ Mid-stream error after yielding partial content. Aborting retries to prevent corrupted duplicate output.", flush=True)
-                                    return
+                                    raise StreamTruncatedError(str(e)) from e
                                 e_str = str(e).lower()
 
                                 # 1. Model Overload / High Demand (503 / 500 / 502 / 504)
@@ -378,6 +416,8 @@ class GeminiProvider(AIProvider):
                         if key_quota_exhausted:
                             continue
                     logger.warning("⚠️ All Gemini keys attempted without success, proceeding to fallback...")
+                except StreamTruncatedError:
+                    raise
                 except Exception as e:
                     logger.error(f"⚠️ New SDK Setup Error: {e}")
 
@@ -483,6 +523,9 @@ class GroqProvider(AIProvider):
                 return
 
             for active_key in keys_to_try:
+                if _groq_is_key_cooling(active_key):
+                    logger.debug(f"⏭️ Skipping cooled-down Groq key [fp={_groq_key_fingerprint(active_key)}]")
+                    continue
                 # Try to get active models dynamically from the Groq API for this key
                 active_ids = self._get_active_models(active_key)
                 
@@ -529,7 +572,7 @@ class GroqProvider(AIProvider):
                 
                 for model in models_to_try:
                     try:
-                        print(f"🌀 Attempting Groq ({model}) with key {active_key[:10]}...", flush=True)
+                        print(f"🌀 Attempting Groq ({model}) with key [fp={_groq_key_fingerprint(active_key)}]...", flush=True)
                         payload = {"model": model, "messages": messages, "stream": True, "temperature": 0.6, "max_tokens": 2048, "reasoning_format": "hidden"}
                         response = requests.post(self.url, headers=headers, json=payload, stream=True, timeout=10)
 
@@ -554,21 +597,32 @@ class GroqProvider(AIProvider):
                                                 yield content
                                         except (json.JSONDecodeError, KeyError, IndexError):
                                             continue
+                            except StreamTruncatedError:
+                                raise
                             except Exception as _ge:
                                 if groq_yielded:
                                     logger.warning(f"⚠️ Groq mid-stream error after partial output: {_ge}")
-                                    return
+                                    raise StreamTruncatedError(str(_ge)) from _ge
                                 raise
                             return # Success
                         elif response.status_code == 429:
+                            _ra_raw = (response.headers.get("Retry-After") or "").strip() if getattr(response, "headers", None) else ""
+                            try:
+                                _cd = max(15, min(120, int(float(_ra_raw)))) if _ra_raw else _GROQ_KEY_429_DEFAULT_TTL
+                            except (ValueError, TypeError):
+                                _cd = _GROQ_KEY_429_DEFAULT_TTL
+                            _groq_cooldown_key(active_key, _cd, "429 rate-limit")
                             logger.warning(f"⚠️ Groq ({model}) hit 429 rate-limit, trying next key...")
                             break
                         elif response.status_code == 401:
-                            print(f"❌ Groq key {active_key[:10]} is invalid (401). Trying next key...", flush=True)
+                            _groq_cooldown_key(active_key, _GROQ_KEY_401_TTL, "401 invalid")
+                            print(f"❌ Groq key [fp={_groq_key_fingerprint(active_key)}] is invalid (401). Cooling down 1h and trying next key...", flush=True)
                             break # Break inner model loop to try the next key immediately!
                         else:
                             print(f"❌ Groq {model} Error: {response.status_code} {response.text}", flush=True)
                             continue
+                    except StreamTruncatedError:
+                        raise
                     except Exception as e:
                         print(f"⚠️ Groq {model} Exception: {e}", flush=True)
                         continue
@@ -585,6 +639,8 @@ class GroqProvider(AIProvider):
                         gemini = GeminiProvider(gemini_key)
                         yield from gemini.chat_stream(question, history, system_prompt, image_data=image_data, mime_type=mime_type, is_fallback=True)
                         return
+                    except StreamTruncatedError:
+                        raise
                     except Exception as e_fb:
                         print(f"⚠️ Gemini fallback after Groq error: {e_fb}", flush=True)
 

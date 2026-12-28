@@ -2014,16 +2014,23 @@ def chat():
             bot_full_text = ""
             
             got_first_chunk = False
-            for chunk in response_stream:
-                if chunk:
-                    chunk = re.sub(r'ครับ\s*/\s*ค่ะ', 'ค่ะ', chunk).replace("ครับ", "ค่ะ")
-                    
-                    if not got_first_chunk:
-                        got_first_chunk = True
-                    bot_full_text += chunk
-                    yield f"data: {json.dumps({'content': chunk})}\n\n"
+            stream_truncated = False
+            truncated_notice = "การเชื่อมต่อ AI ขัดข้องชั่วคราว คำตอบอาจไม่ครบ กรุณากดลองใหม่อีกครั้งค่ะ"
+            from ai_providers import StreamTruncatedError
+            try:
+                for chunk in response_stream:
+                    if chunk:
+                        chunk = re.sub(r'ครับ\s*/\s*ค่ะ', 'ค่ะ', chunk).replace("ครับ", "ค่ะ")
+                        
+                        if not got_first_chunk:
+                            got_first_chunk = True
+                        bot_full_text += chunk
+                        yield f"data: {json.dumps({'content': chunk})}\n\n"
+            except StreamTruncatedError as _ste:
+                stream_truncated = True
+                logger.warning(f"Stream truncated mid-response after {len(bot_full_text)} chars: {_ste}")
             
-            logger.info(f"Stream finished. Total length: {len(bot_full_text)}")
+            logger.info(f"Stream finished. Total length: {len(bot_full_text)} (truncated={stream_truncated})")
             
             bot_full_text = re.sub(r'ครับ\s*/\s*ค่ะ', 'ค่ะ', bot_full_text).replace("ครับ", "ค่ะ")
             
@@ -2048,18 +2055,23 @@ def chat():
                     database.log_audit_event(
                         username=current_user,
                         event_type="ai_chat" if not cited_sources else "ai_rag_query",
-                        action_detail=f"AI Response ({len(bot_full_text)} chars)",
+                        action_detail=f"AI Response ({len(bot_full_text)} chars)" + (" [status=partial, truncated]" if stream_truncated else ""),
                         ip_address=req_ip,
                         user_agent=req_ua,
                         ai_model=os.environ.get("GEMINI_MODEL", "Gemini-3.6-Flash"),
                         tokens_used=max(15, approx_tokens),
-                        status="success",
+                        status="partial" if stream_truncated else "success",
                         org_id=_chat_org_id
                     )
                 except Exception as _ae:
                     logger.error(f"Audit log AI chat failed: {_ae}")
                 yield f"data: {json.dumps({'sources': cited_sources, 'sources_final': True})}\n\n"
-                yield f"data: {json.dumps({'done': True, 'bot_id': b_sid})}\n\n"
+                if stream_truncated:
+                    yield f"data: {json.dumps({'truncated': True, 'message': truncated_notice, 'done': True, 'bot_id': b_sid})}\n\n"
+                else:
+                    yield f"data: {json.dumps({'done': True, 'bot_id': b_sid})}\n\n"
+            elif stream_truncated:
+                yield f"data: {json.dumps({'error': truncated_notice})}\n\n"
             
         except Exception as e:
             error_msg = str(e)
