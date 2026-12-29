@@ -73,10 +73,116 @@ async function loadDashboardData() {
 function switchTab(tab) {
   expTab = tab;
   document.querySelectorAll('#expTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  $('expFilters').classList.toggle('hidden', ['cat', 'pnd', 'trend'].includes(tab));
+  $('expFilters').classList.toggle('hidden', ['cat', 'pnd', 'trend', 'approvals', 'expense_cats'].includes(tab));
   $('pndBar').classList.toggle('hidden', tab !== 'pnd');
-  if (tab === 'pnd') loadPndReport(); else if (tab === 'trend') loadExpTrend(); else applyAllFilters();
+  if (tab === 'pnd') loadPndReport();
+  else if (tab === 'trend') loadExpTrend();
+  else if (tab === 'approvals') loadExpApprovalsTab();
+  else if (tab === 'expense_cats') loadExpCategoriesTab();
+  else applyAllFilters();
 }
+
+async function loadExpApprovalsTab() {
+  const box = $('expList');
+  if (!box) return;
+  box.innerHTML = '<p class="ui-empty">กำลังโหลดคำขอเบิกเงิน...</p>';
+  try {
+    const { requests = [] } = await apiSend('/api/org/approvals', 'GET');
+    const stMap = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
+    const wait = requests.filter(r => r.status === 'pending');
+    const fmt = n => `฿${Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 })}`;
+    const summary = requests.length
+      ? `<div class="ui-nums" style="margin-bottom:12px"><div>รออนุมัติ<b>${wait.length}</b><small>คำขอ</small></div><div>ยอดที่รออนุมัติ<b>${fmt(wait.reduce((t, r) => t + Number(r.amount || 0), 0))}</b><small>บาท</small></div><div>อนุมัติแล้ว<b>${requests.filter(r => r.status === 'approved').length}</b><small>คำขอ</small></div></div>`
+      : '';
+    box.innerHTML = summary + (requests.map(r => `
+      <div class="ui-row wrap">
+        <span class="grow">
+          <b>${escHtml(r.title)}</b>
+          <small>${escHtml([r.requester, r.approver && `พิจารณาโดย ${r.approver}`, r.sheet_logged && 'ลงชีตแล้ว'].filter(Boolean).join(' · '))}</small>
+        </span>
+        <b>${fmt(r.amount)}</b>
+        ${r.status === 'pending'
+          ? `<button type="button" class="ui-btn danger" onclick="decideExpApproval(${Number(r.id)}, 'reject')">ไม่อนุมัติ</button><button type="button" class="ui-btn main" onclick="decideExpApproval(${Number(r.id)}, 'approve')">อนุมัติ</button>`
+          : `<span class="ui-tag ${(stMap[r.status] || [''])[0]}">${escHtml((stMap[r.status] || ['', r.status])[1])}</span>`}
+      </div>`).join('') || '<p class="ui-empty">ยังไม่มีคำขอเบิกเงิน</p>');
+  } catch (e) {
+    box.innerHTML = `<p class="ui-empty">เปิดคำขอเบิกเงินไม่ได้: ${escHtml(e.message)}</p>`;
+  }
+}
+
+async function decideExpApproval(id, decision) {
+  try {
+    await apiSend(`/api/org/approvals/${id}/decide`, 'POST', { decision });
+    toast('บันทึกผลพิจารณาแล้ว', 'success');
+    loadExpApprovalsTab();
+  } catch (e) {
+    toast(e.message || 'บันทึกไม่สำเร็จ', 'error');
+  }
+}
+window.decideExpApproval = decideExpApproval;
+
+async function loadExpCategoriesTab() {
+  const box = $('expList');
+  if (!box) return;
+  box.innerHTML = '<p class="ui-empty">กำลังโหลดหมวดรายจ่าย...</p>';
+  try {
+    const [{ categories = [] }, { rules = [] }] = await Promise.all([
+      apiSend('/api/categories', 'GET'),
+      apiSend('/api/category-rules', 'GET'),
+    ]);
+    box.innerHTML = `
+      <div class="ui-stack two" style="gap:16px">
+        <div class="ui-card">
+          <header><h3>หมวดรายจ่าย</h3><button type="button" class="ui-btn" onclick="openExpCatModal()"><i data-lucide="plus"></i>เพิ่มหมวด</button></header>
+          <div class="ui-list">${categories.map(c => `
+            <div class="ui-row">
+              <span class="grow"><b>${escHtml(c.category_name)}</b><small>${c.account_code ? `รหัสบัญชี ${escHtml(c.account_code)}` : 'ไม่มีรหัสบัญชี'}</small></span>
+              <button type="button" class="ui-icon" onclick="deleteExpCatItem('/api/categories/${Number(c.id)}')" title="ลบ"><i data-lucide="trash-2"></i></button>
+            </div>`).join('') || '<p class="ui-empty">ยังไม่มีหมวดรายจ่าย</p>'}</div>
+        </div>
+        <div class="ui-card">
+          <header><h3>กฎจัดหมวดอัตโนมัติ (AI)</h3><button type="button" class="ui-btn" onclick="openExpRuleModal()"><i data-lucide="plus"></i>เพิ่มกฎ</button></header>
+          <div class="ui-list">${rules.map(r => `
+            <div class="ui-row">
+              <span class="ui-tag">${escHtml(r.keyword)}</span>
+              <span class="grow">→ <b>${escHtml(r.category_name)}</b></span>
+              <button type="button" class="ui-icon" onclick="deleteExpCatItem('/api/category-rules/${Number(r.id)}')" title="ลบ"><i data-lucide="trash-2"></i></button>
+            </div>`).join('') || '<p class="ui-empty">ยังไม่มีกฎจัดหมวดอัตโนมัติ</p>'}</div>
+        </div>
+      </div>`;
+    initIcons();
+  } catch (e) {
+    box.innerHTML = `<p class="ui-empty">เปิดหมวดรายจ่ายไม่ได้: ${escHtml(e.message)}</p>`;
+  }
+}
+
+function openExpCatModal() {
+  openFormModal('เพิ่มหมวดรายจ่าย', `
+    <label>ชื่อหมวด<input name="category_name" class="ui-input" required placeholder="เช่น ค่าเดินทาง"></label>
+    <label>รหัสบัญชี (ถ้ามี)<input name="account_code" class="ui-input"></label>`,
+  async f => { await apiSend('/api/categories', 'POST', Object.fromEntries(new FormData(f))); loadExpCategoriesTab(); });
+}
+window.openExpCatModal = openExpCatModal;
+
+function openExpRuleModal() {
+  openFormModal('เพิ่มกฎจัดหมวด', `
+    <label>ถ้าพบคำว่า<input name="keyword" class="ui-input" required placeholder="เช่น PTT"></label>
+    <label>ให้ลงหมวด<input name="category_name" class="ui-input" required placeholder="เช่น ค่าน้ำมัน"></label>`,
+  async f => { await apiSend('/api/category-rules', 'POST', Object.fromEntries(new FormData(f))); loadExpCategoriesTab(); });
+}
+window.openExpRuleModal = openExpRuleModal;
+
+async function deleteExpCatItem(url) {
+  if (!await showConfirm('ลบรายการนี้', '', { type: 'danger', confirmText: 'ลบ' })) return;
+  try {
+    await apiSend(url, 'DELETE');
+    toast('ลบแล้ว', 'success');
+    loadExpCategoriesTab();
+  } catch (e) {
+    toast(e.message || 'ลบไม่สำเร็จ', 'error');
+  }
+}
+window.deleteExpCatItem = deleteExpCatItem;
 
 function applyAllFilters() {
   const box = $('expList');

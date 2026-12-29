@@ -253,37 +253,55 @@ async function setupRichMenus() {
 const LOGIN_METHODS = { password: 'รหัสผ่าน', google: 'Google', line: 'LINE', qr: 'QR' };
 const TFA_RULE = { off: 'ไม่บังคับ', admins: 'บังคับผู้ดูแล', all: 'บังคับทุกคน' };
 
-function loadOrgOverview() {
-  return fillBox(orgPane('overview'), '/api/org/overview', ({ members: m, two_fa: f, invites, policy: p, alerts = [] }) => `
-    ${inCard(numbers([['ใช้งานอยู่', `${m.active} / ${m.total}`], ['ผู้ดูแล', m.admins], ['เปิดยืนยันสองชั้น', `<span class="${f.percent < 50 ? 'warn' : 'ok'}">${f.percent}%</span>`], ['ลิงก์เชิญที่ใช้ได้', invites.active]]))}
-    ${inCard(`<header><h2>เข้าสู่ระบบผิดปกติใน 24 ชั่วโมง</h2></header><div class="ui-list">${alerts.map(a => `
-      <div class="ui-row">${personAvatar(orgPerson(a.username))}<span class="grow"><b>${escHtml(orgName(a.username))}</b><small>${escHtml(a.last_at)}</small></span><span class="ui-tag bad">ผิด ${a.failed} ครั้ง${a.distinct_ips > 1 ? ` จาก ${a.distinct_ips} IP` : ''}</span></div>`).join('') || '<p class="ui-empty">ไม่พบความผิดปกติ</p>'}</div>`)}
-    ${inCard(`<header><h2>นโยบายที่ใช้อยู่</h2><button type="button" class="ui-link" onclick="switchOrgTab('security')">แก้ไข</button></header>
-      <div class="ui-kv">ยืนยันตัวตนสองชั้น<b>${TFA_RULE[f.required] || escHtml(f.required)}</b></div>
-      <div class="ui-kv">ออกจากระบบเมื่อไม่ใช้งาน<b>${p.session_timeout_min} นาที</b></div>
-      <div class="ui-kv">รหัสผ่านอย่างน้อย<b>${p.min_password_length} ตัว</b></div>
-      <div class="ui-kv">เข้าสู่ระบบด้วย<b>${p.allowed_login_methods.map(x => LOGIN_METHODS[x] || escHtml(x)).join(', ')}</b></div>
-      ${m.without_email ? `<p class="warn">${m.without_email} คนยังไม่มีอีเมล จึงกู้รหัสผ่านเองไม่ได้</p>` : ''}`)}`);
-}
-
-let _usageDays = 30, _usageMinutes = 5;
-function loadOrgUsage() {
-  return fillBox(orgPane('usage'), `/api/org/usage-dashboard?days=${_usageDays}&minutes=${_usageMinutes}`, ({ totals: t, departments: ds, minutes_per_answer }) => {
-    const max = Math.max(1, ...ds.map(d => d.questions));
-    const top = (title, rows, key) => rows.length ? `<span class="om-top"><small>${title}</small><span class="om-chips">${rows.map(r => `<em>${escHtml(r[key])}<b>${r.count}</b></em>`).join('')}</span></span>` : '';
-    return inCard(`
-      <header><h2>การใช้ AI</h2><select class="ui-input auto" aria-label="ช่วงเวลา" onchange="_usageDays = +this.value; loadOrgUsage()">${[7, 30, 90, 365].map(d => `<option value="${d}"${d === _usageDays ? ' selected' : ''}>${d} วันล่าสุด</option>`).join('')}</select></header>
-      ${numbers([['คำถาม', t.questions], ['คนใช้งาน', t.active_users], ['ตอบพร้อมที่มา', t.questions ? `${Math.round(100 * t.answered_with_sources / t.questions)}%` : '0%'], ['ประหยัดเวลา', `${t.hours_saved} ชม.`]])}
-      <label class="ui-check">คิดว่าแต่ละคำตอบประหยัดได้<input type="number" min="1" max="120" class="ui-input mini" value="${minutes_per_answer}" onchange="_usageMinutes = Math.max(1, Math.min(120, +this.value || 5)); loadOrgUsage()">นาที</label>
-      <h3 class="om-h3">แยกตามแผนก</h3>
-      <div class="ui-list">${ds.map(d => `
-        <div class="ui-row om-use"><span class="grow">
-          <span class="om-use-top"><b>${escHtml(d.department)}</b><span><b>${d.questions}</b> คำถาม จาก ${d.active_users} คน</span></span>
-          <span class="ui-meter"><i style="width:${Math.round(100 * d.questions / max)}%"></i></span>
-          ${top('ถามบ่อย', d.top_questions, 'text')}${top('เอกสารที่ใช้ตอบ', d.top_sources, 'name')}
-          <small class="om-thumbs"><i data-lucide="thumbs-up"></i>${d.thumbs_up}<i data-lucide="thumbs-down"></i>${d.thumbs_down}${d.no_source_answers ? ` · ตอบโดยไม่มีที่มา ${d.no_source_answers}` : ''}</small>
-        </span></div>`).join('') || '<p class="ui-empty">ยังไม่มีการใช้งานในช่วงนี้<small>เมื่อทีมถาม AI ตัวเลขจะขึ้นแยกตามแผนก</small></p>'}</div>`);
-  });
+let _usageDays = 30;
+async function loadOrgOverview() {
+  const pane = orgPane('overview');
+  if (!pane) return;
+  try {
+    const [ov, usage] = await Promise.all([
+      apiSend('/api/org/overview', 'GET'),
+      apiSend(`/api/org/usage-dashboard?days=${_usageDays}`, 'GET').catch(() => null),
+    ]);
+    const { members: m, two_fa: f, invites, policy: p, alerts = [] } = ov;
+    let usageHtml = '';
+    if (usage && usage.totals) {
+      const t = usage.totals;
+      const ds = usage.departments || [];
+      const max = Math.max(1, ...ds.map(d => d.questions || 0));
+      const noSrcTotal = ds.reduce((acc, d) => acc + Number(d.no_source_answers || 0), 0);
+      const top = (title, rows, key) => rows && rows.length ? `<span class="om-top"><small>${title}</small><span class="om-chips">${rows.map(r => `<em>${escHtml(r[key])}<b>${r.count}</b></em>`).join('')}</span></span>` : '';
+      usageHtml = inCard(`
+        <header><h2>การใช้งาน AI จริง</h2><select class="ui-input auto" aria-label="ช่วงเวลา" onchange="_usageDays = +this.value; loadOrgOverview()">${[7, 30, 90, 365].map(d => `<option value="${d}"${d === _usageDays ? ' selected' : ''}>${d} วันล่าสุด</option>`).join('')}</select></header>
+        ${numbers([
+          ['คำถามทั้งหมด', t.questions],
+          ['คนใช้งาน', t.active_users],
+          ['ตอบจากเอกสารจริง', t.questions ? `${Math.round(100 * t.answered_with_sources / t.questions)}%` : '0%'],
+          ['ยังไม่มีเอกสารอ้างอิง', noSrcTotal],
+        ])}
+        <h3 class="om-h3">แยกตามแผนก</h3>
+        <div class="ui-list">${ds.map(d => `
+          <div class="ui-row om-use"><span class="grow">
+            <span class="om-use-top"><b>${escHtml(d.department)}</b><span><b>${d.questions}</b> คำถาม จาก ${d.active_users} คน</span></span>
+            <span class="ui-meter"><i style="width:${Math.round(100 * d.questions / max)}%"></i></span>
+            ${top('ถามบ่อย', d.top_questions, 'text')}${top('เอกสารที่ใช้ตอบ', d.top_sources, 'name')}
+            <small class="om-thumbs"><i data-lucide="thumbs-up"></i>${d.thumbs_up}<i data-lucide="thumbs-down"></i>${d.thumbs_down}${d.no_source_answers ? ` · ตอบโดยไม่มีเอกสาร ${d.no_source_answers}` : ''}</small>
+          </span></div>`).join('') || '<p class="ui-empty">ยังไม่มีการใช้งาน AI ในช่วงนี้</p>'}</div>`);
+    }
+    pane.innerHTML = `
+      ${inCard(numbers([['ใช้งานอยู่', `${m.active} / ${m.total}`], ['ผู้ดูแล', m.admins], ['เปิดยืนยันสองชั้น', `<span class="${f.percent < 50 ? 'warn' : 'ok'}">${f.percent}%</span>`], ['ลิงก์เชิญที่ใช้ได้', invites.active]]))}
+      ${usageHtml}
+      ${inCard(`<header><h2>เข้าสู่ระบบผิดปกติใน 24 ชั่วโมง</h2></header><div class="ui-list">${alerts.map(a => `
+        <div class="ui-row">${personAvatar(orgPerson(a.username))}<span class="grow"><b>${escHtml(orgName(a.username))}</b><small>${escHtml(a.last_at)}</small></span><span class="ui-tag bad">ผิด ${a.failed} ครั้ง${a.distinct_ips > 1 ? ` จาก ${a.distinct_ips} IP` : ''}</span></div>`).join('') || '<p class="ui-empty">ไม่พบความผิดปกติ</p>'}</div>`)}
+      ${inCard(`<header><h2>นโยบายที่ใช้อยู่</h2><button type="button" class="ui-link" onclick="switchOrgTab('security')">แก้ไข</button></header>
+        <div class="ui-kv">ยืนยันตัวตนสองชั้น<b>${TFA_RULE[f.required] || escHtml(f.required)}</b></div>
+        <div class="ui-kv">ออกจากระบบเมื่อไม่ใช้งาน<b>${p.session_timeout_min} นาที</b></div>
+        <div class="ui-kv">รหัสผ่านอย่างน้อย<b>${p.min_password_length} ตัว</b></div>
+        <div class="ui-kv">เข้าสู่ระบบด้วย<b>${p.allowed_login_methods.map(x => LOGIN_METHODS[x] || escHtml(x)).join(', ')}</b></div>
+        ${m.without_email ? `<p class="warn">${m.without_email} คนยังไม่มีอีเมล จึงกู้รหัสผ่านเองไม่ได้</p>` : ''}`)}`;
+    initIcons();
+  } catch (e) {
+    pane.innerHTML = inCard(`<p class="ui-empty">เปิดไม่ได้: ${escHtml(e.message)}</p>`);
+  }
 }
 
 let _orgPolicy = null;
@@ -305,21 +323,25 @@ async function loadOrgSecurity() {
   });
   if (!$('orgSecMembers')) return;
   const yes = v => v ? '<span class="om-yes" title="ได้"><i data-lucide="check"></i><span class="sr-only">ได้</span></span>' : '<span class="om-no" title="ไม่ได้">–<span class="sr-only">ไม่ได้</span></span>';
+  const kbBadge = m => {
+    if (m.is_owner || m.can_delete_kb) return '<span class="ui-tag ok">จัดการเต็มที่</span>';
+    if (m.can_edit_kb) return '<span class="ui-tag now">ดู/แก้ไข</span>';
+    if (m.can_view_kb) return '<span class="ui-tag">ดูอย่างเดียว</span>';
+    return '<span class="om-no">–</span>';
+  };
   const perms = [
-    ['can_view_kb', 'ดูคลัง'],
-    ['can_edit_kb', 'แก้คลัง'],
-    ['can_delete_kb', 'ลบคลัง'],
     ['can_view_financial', 'การเงิน/Drive'],
     ['can_manage_sales', 'ขาย/CRM'],
     ['can_manage_leave', 'อนุมัติลา'],
     ['can_view_leave_calendar', 'ปฏิทินวันลา'],
+    ['can_manage_attendance', 'เวลาเข้างาน'],
     ['can_issue_salary_cert', 'หนังสือเงินเดือน'],
     ['can_broadcast_line', 'ประกาศ LINE'],
     ['can_manage_peak', 'PEAK'],
   ];
   fillBox($('orgSecMembers'), '/api/org/security/members', ({ members = [] }) => `<table class="ui-table">
-    <tr><th>ชื่อ</th><th>ยืนยันสองชั้น</th><th>LINE</th>${perms.map(([, label]) => `<th>${label}</th>`).join('')}<th></th></tr>
-    ${members.map(m => `<tr><td class="om-who-td">${personAvatar(m)}<span>${escHtml(m.display_name)}<small>${memberRole(m)}${m.is_active ? '' : ' · ระงับอยู่'}</small></span></td><td class="nw">${m.totp_enabled ? `<span class="ui-tag ok">${m.totp_type === 'email' ? 'อีเมล' : 'แอป'}</span>` : '<span class="ui-tag warn">ยังไม่เปิด</span>'}</td><td class="nw">${m.line_linked ? '<span class="ui-tag ok">เชื่อมแล้ว</span>' : '<span class="om-no">–</span>'}</td>${perms.map(([k]) => `<td class="nw">${yes(m.is_owner || m[k])}</td>`).join('')}<td class="nw"><button type="button" class="ui-btn ghost sm" data-username="${escHtml(m.username)}" onclick="openOrgMemberEditModal(this.dataset.username)">แก้ไข</button></td></tr>`).join('')}</table>`);
+    <tr><th>ชื่อ</th><th>ยืนยันสองชั้น</th><th>LINE</th><th>คลัง/วิกิ</th>${perms.map(([, label]) => `<th>${label}</th>`).join('')}<th></th></tr>
+    ${members.map(m => `<tr><td class="om-who-td">${personAvatar(m)}<span>${escHtml(m.display_name)}<small>${memberRole(m)}${m.is_active ? '' : ' · ระงับอยู่'}</small></span></td><td class="nw">${m.totp_enabled ? `<span class="ui-tag ok">${m.totp_type === 'email' ? 'อีเมล' : 'แอป'}</span>` : '<span class="ui-tag warn">ยังไม่เปิด</span>'}</td><td class="nw">${m.line_linked ? '<span class="ui-tag ok">เชื่อมแล้ว</span>' : '<span class="om-no">–</span>'}</td><td class="nw">${kbBadge(m)}</td>${perms.map(([k]) => `<td class="nw">${yes(m.is_owner || m[k])}</td>`).join('')}<td class="nw"><button type="button" class="ui-btn ghost sm" data-username="${escHtml(m.username)}" onclick="openOrgMemberEditModal(this.dataset.username)">แก้ไข</button></td></tr>`).join('')}</table>`);
 }
 async function saveOrgSecurityPolicy(e) {
   e.preventDefault();
@@ -368,5 +390,5 @@ Object.entries({
   attendance: () => { loadOrgAttendance(); loadAttendanceSummary(); loadAttendanceSettings(); },
   approvals: loadOrgApprovals, business: loadOrgBusinessProfile, announcements: loadOrgAnnouncements,
   categories: loadCustomCategoriesAndRules, access: loadOrgAccess, connect: loadOrgConnections,
-  overview: loadOrgOverview, usage: loadOrgUsage, security: loadOrgSecurity, logs: loadOrgAudit,
+  overview: loadOrgOverview, security: loadOrgSecurity, logs: loadOrgAudit,
 }).forEach(([name, load]) => { paneLoaders[`orgTabContent-${name}`] = load; });

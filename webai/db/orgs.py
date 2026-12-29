@@ -332,10 +332,10 @@ def signup_create_user_and_org(username: str, password: str, display_name: str, 
             INSERT OR REPLACE INTO org_member_settings (
                 organization_id, username, department, position, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_manage_attendance, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak, line_permissions
-            ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
+            ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
         """, (org_id, username))
         try:
             cursor.execute(
@@ -395,11 +395,11 @@ def signup_create_user_and_join_org(
             INSERT OR IGNORE INTO org_member_settings (
                 organization_id, username, department, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_manage_attendance, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak
-            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
         
         # Get default room for this organization or create one if missing
         cursor.execute(
@@ -456,10 +456,10 @@ def create_organization(name: str, owner_username: str) -> tuple:
         INSERT OR REPLACE INTO org_member_settings (
             organization_id, username, department, position, is_active,
             can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-            can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
+            can_manage_sales, can_manage_leave, can_view_leave_calendar, can_manage_attendance, can_issue_salary_cert,
             can_use_ai, can_claim_expense,
             can_broadcast_line, can_manage_peak, line_permissions
-        ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
+        ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
     """, (org_id, owner_username))
     try:
         cursor.execute(
@@ -495,6 +495,7 @@ ORG_FEATURE_PERMISSIONS = (
     "can_manage_sales",
     "can_manage_leave",
     "can_view_leave_calendar",
+    "can_manage_attendance",
     "can_issue_salary_cert",
     "can_broadcast_line",
     "can_manage_peak",
@@ -550,11 +551,11 @@ def add_org_member(org_id: int, username: str, role: str = 'member', invited_by:
         INSERT OR IGNORE INTO org_member_settings (
             organization_id, username, department, is_active,
             can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-            can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
+            can_manage_sales, can_manage_leave, can_view_leave_calendar, can_manage_attendance, can_issue_salary_cert,
             can_use_ai, can_claim_expense,
             can_broadcast_line, can_manage_peak
-        ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-    """, (org_id, username, department or 'General', is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+        ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+    """, (org_id, username, department or 'General', is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
     conn.commit()
     conn.close()
 
@@ -591,11 +592,11 @@ def add_org_member_with_quota(org_id: int, username: str, role: str,
             INSERT OR IGNORE INTO org_member_settings (
                 organization_id, username, department, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_manage_attendance, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak
-            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
         # Auto-add to the org's default chat room (matches signup_create_user_and_join_org behavior)
         default_room = cur.execute(
             "SELECT id FROM chat_rooms WHERE organization_id = ? ORDER BY id ASC LIMIT 1",
@@ -644,7 +645,10 @@ def get_org_members(org_id: int) -> list:
                COALESCE(oms.can_manage_peak, s.can_manage_peak, 0) as can_manage_peak,
                COALESCE(oms.can_issue_salary_cert, 0) as can_issue_salary_cert,
                COALESCE(oms.can_manage_sales, 0) as can_manage_sales,
-               COALESCE(oms.can_view_leave_calendar, 0) as can_view_leave_calendar
+               COALESCE(oms.can_view_leave_calendar, 0) as can_view_leave_calendar,
+               COALESCE(oms.can_manage_attendance, 0) as can_manage_attendance,
+               COALESCE(oms.can_use_ai, s.can_use_ai, 1) as can_use_ai,
+               COALESCE(oms.can_claim_expense, s.can_claim_expense, 1) as can_claim_expense
         FROM organization_members om
         LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
         LEFT JOIN user_settings s ON om.username = s.username COLLATE NOCASE
@@ -689,6 +693,9 @@ def get_org_members(org_id: int) -> list:
             "can_issue_salary_cert": True if is_own else bool(r[21]),
             "can_manage_sales": True if is_own else bool(r[22]),
             "can_view_leave_calendar": True if is_own else bool(r[23]),
+            "can_manage_attendance": True if is_own else bool(r[24]),
+            "can_use_ai": True if is_own else bool(r[25]),
+            "can_claim_expense": True if is_own else bool(r[26]),
             "is_owner": is_own,
         })
     return result
@@ -1122,10 +1129,10 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
             INSERT INTO org_member_settings (
                 organization_id, username, department, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_manage_attendance, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak
-            ) VALUES (?, ?, 'General', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+            ) VALUES (?, ?, 'General', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
             ON CONFLICT(organization_id, username) DO UPDATE SET
                 can_view_kb = 1,
                 can_edit_kb = 1,
@@ -1134,6 +1141,7 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
                 can_manage_sales = 1,
                 can_manage_leave = 1,
                 can_view_leave_calendar = 1,
+                can_manage_attendance = 1,
                 can_issue_salary_cert = 1,
                 can_broadcast_line = 1,
                 can_manage_peak = 1,
@@ -1150,6 +1158,7 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
                 can_manage_sales = 0,
                 can_manage_leave = 0,
                 can_view_leave_calendar = 0,
+                can_manage_attendance = 0,
                 can_issue_salary_cert = 0,
                 can_broadcast_line = 0,
                 can_manage_peak = 0,

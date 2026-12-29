@@ -449,6 +449,26 @@ def org_admin_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
+def can_manage_attendance(org_id, username=None) -> bool:
+    """True สำหรับ Platform Super Admin, Org Owner, หรือสมาชิก/Admin ที่มีสิทธิ์ can_manage_attendance จริงในองค์กรนี้"""
+    return has_org_permission(org_id, username, "can_manage_attendance")
+
+
+def attendance_manager_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if "user" not in session:
+            return jsonify({"ok": False, "error": "กรุณาเข้าสู่ระบบก่อนใช้งาน"}), 401
+        me = session.get("user")
+        org_id = get_current_org_id()
+        if not org_id:
+            return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
+        if can_manage_attendance(org_id, me):
+            return f(*args, **kwargs)
+        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานหรือเจ้าขององค์กรเท่านั้น"}), 403
+    return decorated_function
+
+
 def leave_manager_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):

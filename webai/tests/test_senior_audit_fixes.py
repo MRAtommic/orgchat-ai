@@ -168,11 +168,11 @@ check("S-5c email-invited user gets exact preset permissions (sales=1, kb=0)",
       bool(st_new.get("can_manage_sales")) and not bool(st_new.get("can_view_kb")) and not bool(st_new.get("can_edit_kb")) and not bool(st_new.get("can_delete_kb")),
       str(st_new))
 
-# ── S-6: Revoking can_manage_leave / can_view_kb from non-owner Admin is strictly enforced ──
-database.admin_update_user("sub_admin", org_id=oid_a, can_manage_leave=False, can_view_kb=False)
+# ── S-6: Revoking can_view_financial / can_view_kb from non-owner Admin is strictly enforced ──
+database.admin_update_user("sub_admin", org_id=oid_a, can_manage_leave=False, can_view_financial=False, can_view_kb=False)
 req_id = org_features.create_request(oid_a, "sales_no_ai", "ค่าเดินทาง", amount=300)
 r_dec = c_sub.post(f"/api/org/approvals/{req_id}/decide", json={"decision": "approve"}, headers=h_sub)
-check("S-6a non-owner admin with can_manage_leave=0 cannot decide approval", r_dec.status_code == 403, f"{r_dec.status_code} {r_dec.get_json()}")
+check("S-6a non-owner admin with can_view_financial=0 cannot decide expense approval", r_dec.status_code == 403, f"{r_dec.status_code} {r_dec.get_json()}")
 
 cat_sec = database.add_category("ลับมาก", "secret", "owner_a", "restricted", org_id=oid_a)
 database.update_category_settings(cat_sec, "restricted", ["owner_a"])

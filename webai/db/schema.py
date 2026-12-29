@@ -1520,6 +1520,7 @@ def init_db(conn=None):
             can_view_financial INTEGER DEFAULT 0,
             can_manage_leave INTEGER DEFAULT 0,
             can_view_leave_calendar INTEGER DEFAULT 0,
+            can_manage_attendance INTEGER DEFAULT 0,
             can_use_ai INTEGER DEFAULT 1,
             can_claim_expense INTEGER DEFAULT 1,
             can_broadcast_line INTEGER DEFAULT 0,
@@ -1554,6 +1555,9 @@ def init_db(conn=None):
         ("user_settings", "can_manage_sales", "INTEGER DEFAULT 0"),
         ("org_member_settings", "can_view_leave_calendar", "INTEGER DEFAULT 0"),
         ("user_settings", "can_view_leave_calendar", "INTEGER DEFAULT 0"),
+        ("org_member_settings", "can_manage_attendance", "INTEGER DEFAULT 0"),
+        ("user_settings", "can_manage_attendance", "INTEGER DEFAULT 0"),
+        ("meeting_notes", "visibility", "TEXT DEFAULT 'org'"),
     ):
         try:
             _have = {r[1] for r in cursor.execute(f"PRAGMA table_info({_tbl})").fetchall()}
@@ -1564,6 +1568,17 @@ def init_db(conn=None):
                     cursor.execute(
                         "UPDATE org_member_settings SET can_view_leave_calendar = 1 "
                         "WHERE can_manage_leave = 1 AND COALESCE(can_view_leave_calendar, 0) = 0"
+                    )
+                elif _tbl == "org_member_settings" and _col == "can_manage_attendance":
+                    # Backfill once for existing org admins so upgrades don't break their workflow
+                    cursor.execute(
+                        "UPDATE org_member_settings SET can_manage_attendance = 1 "
+                        "WHERE COALESCE(can_manage_attendance, 0) = 0 AND EXISTS ("
+                        "  SELECT 1 FROM organization_members om "
+                        "  WHERE om.organization_id = org_member_settings.organization_id "
+                        "    AND om.username = org_member_settings.username COLLATE NOCASE "
+                        "    AND om.role = 'admin'"
+                        ")"
                     )
         except sqlite3.OperationalError:
             pass

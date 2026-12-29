@@ -150,9 +150,58 @@ function openOrgMemberMenu(btn, username) {
 }
 
 const MEMBER_PERMISSIONS = [
-  ['can_view_kb', 'ดูคลังความรู้'], ['can_edit_kb', 'เพิ่มและแก้ไฟล์ในคลังความรู้'], ['can_delete_kb', 'ลบไฟล์ในคลังความรู้'],
-  ['can_view_financial', 'การเงิน บัญชี และ Google Drive'], ['can_manage_sales', 'ใบเสนอราคาและลูกค้า (CRM)'], ['can_manage_leave', 'อนุมัติการลา'], ['can_view_leave_calendar', 'ดูปฏิทินวันลาของทีม'], ['can_issue_salary_cert', 'ออกหนังสือรับรองเงินเดือน'], ['can_broadcast_line', 'ส่งประกาศทาง LINE'], ['can_manage_peak', 'เชื่อมต่อบัญชี PEAK'],
+  ['can_view_kb', 'ดูคลังความรู้และวิกิ'], ['can_edit_kb', 'เพิ่มและแก้ไฟล์ในคลังความรู้/วิกิ'], ['can_delete_kb', 'ลบไฟล์ในคลังความรู้/วิกิ'],
+  ['can_view_financial', 'การเงิน บัญชี และ Drive เอกสารการเงิน'], ['can_manage_sales', 'ใบเสนอราคาและลูกค้า (CRM)'], ['can_manage_leave', 'อนุมัติการลา'], ['can_view_leave_calendar', 'ดูปฏิทินวันลาของทีม'], ['can_manage_attendance', 'ดูและจัดการเวลาเข้างาน'], ['can_issue_salary_cert', 'ออกหนังสือรับรองเงินเดือน'], ['can_broadcast_line', 'ส่งประกาศทาง LINE'], ['can_manage_peak', 'เชื่อมต่อบัญชี PEAK'],
 ];
+
+const PERM_GROUPS = [
+  {
+    title: 'งานบุคคล (HR)',
+    items: [
+      ['can_manage_leave', 'อนุมัติการลา'],
+      ['can_view_leave_calendar', 'ดูปฏิทินวันลาทั้งองค์กร'],
+      ['can_manage_attendance', 'ดูและจัดการเวลาเข้างานทีม'],
+      ['can_issue_salary_cert', 'ออกหนังสือรับรองเงินเดือน'],
+    ],
+  },
+  {
+    title: 'การเงินและงานขาย',
+    items: [
+      ['can_view_financial', 'การเงิน บัญชี และ Drive เอกสารการเงิน'],
+      ['can_manage_sales', 'ใบเสนอราคาและลูกค้า (CRM)'],
+      ['can_manage_peak', 'เชื่อมต่อบัญชี PEAK'],
+    ],
+  },
+  {
+    title: 'การสื่อสาร',
+    items: [
+      ['can_broadcast_line', 'ส่งประกาศทาง LINE'],
+    ],
+  },
+];
+
+const KB_LEVELS = [
+  ['none', 'ไม่มีสิทธิ์เข้าหน้าคลัง/วิกิ (ยังถาม AI เอกสารสาธารณะได้)'],
+  ['view', 'ดูอย่างเดียว (คลังความรู้ + วิกิ + วิเคราะห์ข้อมูล)'],
+  ['edit', 'ดู + อัปโหลดและแก้ไขเอกสาร/วิกิ'],
+  ['manage', 'จัดการทั้งหมด (รวมลบเอกสาร/วิกิ)'],
+];
+
+function _kbLevelFromObj(obj) {
+  if (!obj) return 'none';
+  if (obj.is_owner || obj.can_delete_kb) return 'manage';
+  if (obj.can_edit_kb) return 'edit';
+  if (obj.can_view_kb) return 'view';
+  return 'none';
+}
+
+function _kbPermsFromLevel(level) {
+  return {
+    can_view_kb: level === 'view' || level === 'edit' || level === 'manage',
+    can_edit_kb: level === 'edit' || level === 'manage',
+    can_delete_kb: level === 'manage',
+  };
+}
 
 // คนที่เป็นหัวหน้าของ username ได้ (ไม่ใช่ตัวเองและไม่ใช่ลูกทีมของตัวเอง)
 function possibleManagers(username) {
@@ -177,6 +226,27 @@ async function openOrgMemberEditModal(username) {
   if (!_orgDepartmentsCache.length) _orgDepartmentsCache = (await apiFetch('/api/org/departments').catch(() => ({}))).departments || [];
   const depts = [...new Set([..._orgDepartmentsCache.map(d => d.department_name), ...distinct(_orgMembersCache, 'department')])];
   const url = `/api/org/members/${encodeURIComponent(username)}`;
+  const kbLevel = _kbLevelFromObj(m);
+  const groupedPermsHtml = `
+    <label>คลังความรู้และวิกิองค์กร
+      <select name="kb_level" class="ui-input"${m.is_owner ? ' disabled' : ''}>
+        ${KB_LEVELS.map(([val, lbl]) => `<option value="${val}"${kbLevel === val ? ' selected' : ''}>${lbl}</option>`).join('')}
+      </select>
+    </label>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:8px">
+      ${PERM_GROUPS.map(g => `
+        <div style="padding:10px 12px;border:1px solid var(--line,rgba(255,255,255,.08));border-radius:10px">
+          <b style="display:block;margin-bottom:6px;font-size:.875rem">${g.title}</b>
+          ${g.items.map(([k, label]) => `<label class="ui-check"><input type="checkbox" name="${k}"${(m.is_owner || m[k]) ? ' checked' : ''}${m.is_owner ? ' disabled' : ''}>${label}</label>`).join('')}
+        </div>`).join('')}
+    </div>
+    <details style="margin-top:8px">
+      <summary style="cursor:pointer;font-size:.875rem;color:var(--muted,#94a3b8)">สิทธิ์พื้นฐาน (เปิดอยู่เป็นค่าเริ่มต้น)</summary>
+      <div style="padding-top:6px;display:flex;flex-wrap:wrap;gap:6px 16px">
+        <label class="ui-check"><input type="checkbox" name="can_use_ai"${(m.is_owner || m.can_use_ai !== false) ? ' checked' : ''}${m.is_owner ? ' disabled' : ''}>คุยกับ AI และช่วยตอบลูกค้า</label>
+        <label class="ui-check"><input type="checkbox" name="can_claim_expense"${(m.is_owner || m.can_claim_expense !== false) ? ' checked' : ''}${m.is_owner ? ' disabled' : ''}>ขอเบิกเงินและออกใบแทนใบเสร็จ</label>
+      </div>
+    </details>`;
   const form = openFormModal(m.display_name || username, `
     <div class="ui-form two">
       <label>ชื่อที่แสดง<input name="display_name" class="ui-input" value="${escHtml(m.display_name || '')}"></label>
@@ -187,17 +257,24 @@ async function openOrgMemberEditModal(username) {
       <label>หมายเหตุ<input name="notes" class="ui-input" value="${escHtml(m.notes || '')}"></label>
     </div>
     <div>
-      <b>สิทธิ์</b>
-      ${m.is_owner ? '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">เจ้าขององค์กรมีสิทธิ์ครบทุกฟังก์ชันโดยอัตโนมัติ</small>' : '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ระบบบังคับสิทธิ์จริงตามช่องที่ติ๊ก (แม้เป็นผู้ดูแลองค์กรก็สามารถเอาติ๊กบางช่องออกได้)</small>'}
-      ${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"><input type="checkbox" name="${k}"${(m.is_owner || m[k]) ? ' checked' : ''}${m.is_owner ? ' disabled' : ''}>${label}</label>`).join('')}
+      <b>สิทธิ์การใช้งาน</b>
+      ${m.is_owner ? '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">เจ้าขององค์กรมีสิทธิ์ครบทุกฟังก์ชันโดยอัตโนมัติ</small>' : '<small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ระบบบังคับสิทธิ์จริงตามที่ตั้งไว้ และมีผลทันทีโดยไม่ต้องรีเฟรชหน้าเว็บ</small>'}
+      ${groupedPermsHtml}
     </div>
     ${(state.isAdmin || state.isOrgAdmin) ? `<div><b>บัญชี</b><label class="ui-check"><input type="checkbox" name="is_active"${m.is_active === false ? '' : ' checked'}>เข้าสู่ระบบได้</label></div>` : ''}`,
   async f => {
     const v = f.elements;
     if (!m.is_owner && v.role.value !== m.role) await apiSend(`${url}/role`, 'POST', { role: v.role.value });
+    const kbPerms = m.is_owner ? _kbPermsFromLevel('manage') : _kbPermsFromLevel(v.kb_level?.value || 'none');
+    const nonKbPerms = Object.fromEntries(
+      PERM_GROUPS.flatMap(g => g.items).map(([k]) => [k, m.is_owner ? true : !!(v[k]?.checked)])
+    );
     await apiSend(`${url}/permissions`, 'PUT', {
       ...Object.fromEntries(['display_name', 'position', 'department', 'notes'].map(k => [k, v[k].value.trim()])),
-      ...Object.fromEntries(MEMBER_PERMISSIONS.map(([k]) => [k, m.is_owner ? true : v[k].checked])),
+      ...kbPerms,
+      ...nonKbPerms,
+      can_use_ai: m.is_owner ? true : !!(v.can_use_ai?.checked),
+      can_claim_expense: m.is_owner ? true : !!(v.can_claim_expense?.checked),
       ...(v.is_active && { is_active: v.is_active.checked }),
     });
     if (v.manager.value !== (m.manager_username || '')) await apiSend(`${url}/manager`, 'POST', { manager_username: v.manager.value });
@@ -208,30 +285,11 @@ async function openOrgMemberEditModal(username) {
 
   if (form && !m.is_owner) {
     const v = form.elements;
-    // บังคับลำดับขั้นสิทธิ์คลังความรู้แบบเรียลไทม์ (ดู >= แก้ >= ลบ)
-    v.can_delete_kb?.addEventListener('change', () => {
-      if (v.can_delete_kb.checked) {
-        if (v.can_edit_kb) v.can_edit_kb.checked = true;
-        if (v.can_view_kb) v.can_view_kb.checked = true;
-      }
-    });
-    v.can_edit_kb?.addEventListener('change', () => {
-      if (v.can_edit_kb.checked) {
-        if (v.can_view_kb) v.can_view_kb.checked = true;
-      } else if (v.can_delete_kb) {
-        v.can_delete_kb.checked = false;
-      }
-    });
-    v.can_view_kb?.addEventListener('change', () => {
-      if (!v.can_view_kb.checked) {
-        if (v.can_edit_kb) v.can_edit_kb.checked = false;
-        if (v.can_delete_kb) v.can_delete_kb.checked = false;
-      }
-    });
-    // เมื่อเปลี่ยนบทบาทเป็น ผู้ดูแลองค์กร → ติ๊กสิทธิ์พื้นฐาน Admin ให้ครบอัตโนมัติ (สามารถเอาบางช่องออกก่อนบันทึกได้)
+    // เมื่อเปลี่ยนบทบาทเป็น ผู้ดูแลองค์กร → เลือกสิทธิ์พื้นฐาน Admin ให้ครบอัตโนมัติ (สามารถเอาบางช่องออกก่อนบันทึกได้)
     v.role?.addEventListener('change', () => {
       if (v.role.value === 'admin') {
-        MEMBER_PERMISSIONS.forEach(([k]) => { if (v[k]) v[k].checked = true; });
+        if (v.kb_level) v.kb_level.value = 'manage';
+        PERM_GROUPS.flatMap(g => g.items).forEach(([k]) => { if (v[k]) v[k].checked = true; });
         toast('เลือกสิทธิ์พื้นฐานของผู้ดูแลองค์กรให้แล้ว สามารถเอาติ๊กบางช่องออกได้', 'info');
       }
     });
@@ -292,6 +350,7 @@ function showInviteMemberModal() {
     can_manage_sales: state.canManageSales,
     can_manage_leave: state.canManageLeave,
     can_view_leave_calendar: state.canViewLeaveCalendar,
+    can_manage_attendance: state.canManageAttendance,
     can_issue_salary_cert: state.canIssueSalaryCert,
     can_broadcast_line: state.canBroadcastLine,
     can_manage_peak: state.canManagePeak,
@@ -329,16 +388,31 @@ function showInviteMemberModal() {
     <label>บทบาท<select name="role" class="ui-input"><option value="member">สมาชิก</option>${iOwn ? '<option value="admin">ผู้ดูแลองค์กร</option>' : ''}</select></label>
     <div>
       <b>สิทธิ์ที่จะได้รับทันทีเมื่อเข้าร่วม</b>
-      <small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ตั้งค่าสิทธิ์รอไว้ได้เลย (เลือก "ผู้ดูแลองค์กร" จะติ๊กสิทธิ์พื้นฐานครบให้ และสามารถเอาบางช่องออกได้)</small>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:4px 12px">
-        ${MEMBER_PERMISSIONS.map(([k, label]) => `<label class="ui-check"${canGrant(k) ? '' : ' style="opacity:.45" title="คุณไม่มีสิทธิ์นี้จึงไม่สามารถแจกให้ผู้อื่นได้"'}><input type="checkbox" name="perm_${k}"${canGrant(k) ? '' : ' disabled'}>${label}</label>`).join('')}
+      <small style="display:block;color:var(--muted,#94a3b8);margin-bottom:6px">ตั้งค่าสิทธิ์รอไว้ได้เลย (เลือก "ผู้ดูแลองค์กร" จะเลือกสิทธิ์พื้นฐานครบให้ และสามารถเอาบางช่องออกได้)</small>
+      <label style="margin-bottom:8px;display:block">คลังความรู้และวิกิองค์กร
+        <select name="perm_kb_level" class="ui-input">
+          <option value="none">ไม่มีสิทธิ์เข้าหน้าคลัง/วิกิ</option>
+          ${canGrant('can_view_kb') ? '<option value="view">ดูอย่างเดียว (คลัง + วิกิ + วิเคราะห์ข้อมูล)</option>' : ''}
+          ${canGrant('can_edit_kb') ? '<option value="edit">ดู + อัปโหลดและแก้ไขเอกสาร/วิกิ</option>' : ''}
+          ${canGrant('can_delete_kb') ? '<option value="manage">จัดการทั้งหมด (รวมลบเอกสาร/วิกิ)</option>' : ''}
+        </select>
+      </label>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 12px">
+        ${PERM_GROUPS.map(g => `
+          <div>
+            <small style="display:block;font-weight:600;margin-bottom:4px;color:var(--muted,#94a3b8)">${g.title}</small>
+            ${g.items.map(([k, label]) => `<label class="ui-check"${canGrant(k) ? '' : ' style="opacity:.45" title="คุณไม่มีสิทธิ์นี้จึงไม่สามารถแจกให้ผู้อื่นได้"'}><input type="checkbox" name="perm_${k}"${canGrant(k) ? '' : ' disabled'}>${label}</label>`).join('')}
+          </div>`).join('')}
       </div>
     </div>`,
   async f => {
     const el = f.elements;
     const v = Object.fromEntries(new FormData(f)), pane = f.querySelector('.ui-tabs .active').dataset.pane;
     const need = (value, message) => { if (!value.trim()) throw new Error(message); return value.trim(); };
-    const permissions = Object.fromEntries(MEMBER_PERMISSIONS.map(([k]) => [k, !!(el[`perm_${k}`]?.checked)]));
+    const permissions = {
+      ..._kbPermsFromLevel(el.perm_kb_level?.value || 'none'),
+      ...Object.fromEntries(PERM_GROUPS.flatMap(g => g.items).map(([k]) => [k, !!(el[`perm_${k}`]?.checked)])),
+    };
     const role = el.role.value;
 
     if (pane === 'invLink') {
@@ -407,30 +481,14 @@ function showInviteMemberModal() {
   el.max_uses_preset?.addEventListener('change', () => {
     $('invMaxUsesCustomWrap')?.classList.toggle('hidden', el.max_uses_preset.value !== 'custom');
   });
-  // บังคับลำดับขั้นสิทธิ์คลังความรู้แบบเรียลไทม์ (ดู >= แก้ >= ลบ)
-  el.perm_can_delete_kb?.addEventListener('change', () => {
-    if (el.perm_can_delete_kb.checked) {
-      if (el.perm_can_edit_kb && !el.perm_can_edit_kb.disabled) el.perm_can_edit_kb.checked = true;
-      if (el.perm_can_view_kb && !el.perm_can_view_kb.disabled) el.perm_can_view_kb.checked = true;
-    }
-  });
-  el.perm_can_edit_kb?.addEventListener('change', () => {
-    if (el.perm_can_edit_kb.checked) {
-      if (el.perm_can_view_kb && !el.perm_can_view_kb.disabled) el.perm_can_view_kb.checked = true;
-    } else if (el.perm_can_delete_kb) {
-      el.perm_can_delete_kb.checked = false;
-    }
-  });
-  el.perm_can_view_kb?.addEventListener('change', () => {
-    if (!el.perm_can_view_kb.checked) {
-      if (el.perm_can_edit_kb) el.perm_can_edit_kb.checked = false;
-      if (el.perm_can_delete_kb) el.perm_can_delete_kb.checked = false;
-    }
-  });
   // Auto-preset สิทธิ์พื้นฐานเมื่อสลับบทบาท
   el.role?.addEventListener('change', () => {
     const isAdm = el.role.value === 'admin';
-    MEMBER_PERMISSIONS.forEach(([k]) => {
+    if (el.perm_kb_level) {
+      const opts = [...el.perm_kb_level.options].map(o => o.value);
+      el.perm_kb_level.value = isAdm ? (opts.includes('manage') ? 'manage' : opts[opts.length - 1]) : 'none';
+    }
+    PERM_GROUPS.flatMap(g => g.items).forEach(([k]) => {
       const box = el[`perm_${k}`];
       if (box && !box.disabled) box.checked = isAdm;
     });

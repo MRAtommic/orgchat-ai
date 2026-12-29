@@ -449,6 +449,7 @@ def status():
         "can_view_financial": _full_perm or bool(user_settings.get("can_view_financial")),
         "can_manage_leave": _full_perm or bool(user_settings.get("can_manage_leave")),
         "can_view_leave_calendar": _full_perm or bool(user_settings.get("can_view_leave_calendar")),
+        "can_manage_attendance": _full_perm or bool(user_settings.get("can_manage_attendance")),
         "can_broadcast_line": _full_perm or bool(user_settings.get("can_broadcast_line")),
         "can_manage_peak": _full_perm or bool(user_settings.get("can_manage_peak")),
         "can_issue_salary_cert": _full_perm or bool(user_settings.get("can_issue_salary_cert")),

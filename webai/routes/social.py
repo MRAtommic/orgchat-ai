@@ -1418,6 +1418,8 @@ def feed_daily_summary():
 @social_bp.route("/api/wiki", methods=["GET"])
 @login_required
 def list_wiki_pages():
+    if not can_view_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูวิกิองค์กร"}), 403
     org_id = get_current_org_id()
     pages = database.get_wiki_pages(org_id=org_id)
     return jsonify({"pages": pages})
@@ -1857,6 +1859,8 @@ def kanban_move_card(card_id):
 @social_bp.route("/api/wiki/pages", methods=["GET"])
 @login_required
 def wiki_list_pages():
+    if not can_view_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูวิกิองค์กร"}), 403
     q = request.args.get("q", "").strip()
     org_id = get_current_org_id()
     if q:
@@ -1869,6 +1873,8 @@ def wiki_list_pages():
 @social_bp.route("/api/wiki/pages", methods=["POST"])
 @login_required
 def wiki_create_page():
+    if not can_edit_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างบทความวิกิ"}), 403
     data = request.json or {}
     title = data.get("title", "").strip()
     content = data.get("content", "")
@@ -1882,12 +1888,19 @@ def wiki_create_page():
         category_id=data.get("category_id"),
         org_id=org_id
     )
+    try:
+        if content.strip():
+            rag_engine.ingest_text(content, source_name=f"Wiki: {title}", category_id=data.get("category_id"), org_id=org_id)
+    except Exception:
+        pass
     return jsonify({"ok": True, "id": page_id, "slug": slug})
 
 
 @social_bp.route("/api/wiki/pages/<int:page_id>", methods=["GET"])
 @login_required
 def wiki_get_page(page_id):
+    if not can_view_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูวิกิองค์กร"}), 403
     org_id = get_current_org_id()
     page = database.wiki_get_page(page_id=page_id, org_id=org_id)
     if not page:
@@ -1898,9 +1911,16 @@ def wiki_get_page(page_id):
 @social_bp.route("/api/wiki/pages/<int:page_id>", methods=["PUT"])
 @login_required
 def wiki_update_page(page_id):
+    if not can_edit_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขบทความวิกิ"}), 403
     data = request.json or {}
     org_id = get_current_org_id()
     database.wiki_update_page(page_id, title=data.get("title"), content=data.get("content"), category_id=data.get("category_id"), org_id=org_id)
+    try:
+        if (data.get("title") or "").strip() and (data.get("content") or "").strip():
+            rag_engine.ingest_text(data["content"], source_name=f"Wiki: {data['title'].strip()}", category_id=data.get("category_id"), org_id=org_id)
+    except Exception:
+        pass
     return jsonify({"ok": True})
 
 

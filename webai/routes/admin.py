@@ -43,6 +43,7 @@ from routes.shared import qint
 from routes.shared import (
     platform_admin_required,
     is_platform_superadmin, is_effective_org_admin, has_org_permission, can_access_financial,
+    can_manage_attendance, attendance_manager_required,
     VERSION, socketio, _limiter, login_required, admin_required, superadmin_required, org_admin_required, is_superadmin_user, leave_manager_required,
     PENDING_LINE_LINKS, _OAUTH_STATES, _store_oauth_state, _pop_oauth_state,
     send_push_notification, batch_send_push_notification,
@@ -218,7 +219,7 @@ def get_admin_attendance():
 
 
 @admin_bp.route("/api/admin/attendance/daily", methods=["GET"])
-@org_admin_required
+@attendance_manager_required
 def get_admin_attendance_daily():
     """
     Returns organization-wide daily attendance, member breakdown, and summary counts.
@@ -239,7 +240,7 @@ def get_admin_attendance_daily():
 
 
 @admin_bp.route("/api/admin/attendance/record", methods=["POST"])
-@org_admin_required
+@attendance_manager_required
 def save_admin_attendance_record():
     """
     Allows Org Admin to manually record or update an employee's attendance.
@@ -285,7 +286,7 @@ def save_admin_attendance_record():
 
 
 @admin_bp.route("/api/admin/attendance/delete", methods=["POST"])
-@org_admin_required
+@attendance_manager_required
 def delete_admin_attendance_record():
     """
     Allows Org Admin to delete attendance records for a user on a given date.
@@ -317,7 +318,7 @@ def delete_admin_attendance_record():
 
 
 @admin_bp.route("/api/admin/attendance/export-csv", methods=["GET"])
-@org_admin_required
+@attendance_manager_required
 def export_admin_attendance_csv():
     """
     Exports daily organization attendance records to CSV format.
@@ -661,10 +662,23 @@ def get_my_attendance_history():
 
 @admin_bp.route("/api/attendance/org-summary", methods=["GET"])
 @login_required
-@org_admin_required
 def get_attendance_org_summary():
-    """Returns today's organization-wide attendance summary (Org Admin / Owner / Super Admin only)."""
-    org_id = get_current_org_id() or 1
+    """Returns today's attendance summary:
+    - Full org: SuperAdmin / Org Owner / member with can_manage_attendance=1 (scope='org')
+    - Team Read-Only: Team Lead (manager_username or dept head_username) sees only subordinates + self (scope='team')
+    - Others: HTTP 403 Forbidden
+    """
+    org_id = get_current_org_id()
+    me = session.get("user") or ""
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบข้อมูลองค์กร"}), 403
+
+    full_access = bool(can_manage_attendance(org_id, me))
+    tl_scope = database.get_team_lead_scope(org_id, me)
+    is_team_lead = bool(tl_scope.get("is_team_lead"))
+    if not full_access and not is_team_lead:
+        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานหรือหัวหน้าทีมเท่านั้น"}), 403
+
     today = datetime.now().strftime("%Y-%m-%d")
 
     records = database.get_org_attendance(
@@ -675,6 +689,11 @@ def get_attendance_org_summary():
     ) or []
 
     members = database.get_org_members(org_id) or []
+    if not full_access:
+        allowed_users = (tl_scope.get("subordinates") or set()) | {me.lower()}
+        members = [m for m in members if (m.get("username") or "").lower() in allowed_users]
+        records = [r for r in records if (r.get("username") or "").lower() in allowed_users]
+
     names = {m["username"]: m.get("display_name") for m in members}
     for r in records:
         r["display_name"] = names.get(r["username"]) or r["username"]
@@ -684,6 +703,7 @@ def get_attendance_org_summary():
 
     return jsonify({
         "ok": True,
+        "scope": "org" if full_access else "team",
         "today": today,
         "total_members": len(members),
         "clocked_in_count": len(clocked_in_users),
@@ -695,8 +715,7 @@ def get_attendance_org_summary():
 
 
 @admin_bp.route("/api/attendance/org-members-status", methods=["GET"])
-@login_required
-@org_admin_required
+@attendance_manager_required
 def get_attendance_org_members_status():
     """
     Returns organization-wide attendance status for all members on a given date (Org Admin / Owner / Super Admin only).
@@ -748,7 +767,7 @@ def get_attendance_org_members_status():
 
 
 @admin_bp.route("/api/attendance/admin/manual-record", methods=["POST"])
-@org_admin_required
+@attendance_manager_required
 def post_attendance_admin_manual_record():
     """
     Allows Org Admin to manually record or update an employee's attendance.
@@ -805,7 +824,7 @@ def post_attendance_admin_manual_record():
 
 
 @admin_bp.route("/api/attendance/admin/record/<int:record_id>", methods=["DELETE"])
-@org_admin_required
+@attendance_manager_required
 def delete_attendance_admin_record(record_id: int):
     """
     Deletes an attendance record by ID.
@@ -5917,6 +5936,8 @@ def api_dashboard_create_payment_voucher():
 @login_required
 def api_custom_categories():
     org_id = session.get("org_id") or get_current_org_id()
+    if not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์จัดการหมวดหมู่รายจ่าย"}), 403
     if request.method == "GET":
         cats = database.get_custom_categories(org_id)
         return jsonify({"ok": True, "categories": cats})
@@ -5934,6 +5955,8 @@ def api_custom_categories():
 @login_required
 def api_delete_custom_category(cat_id):
     org_id = session.get("org_id") or get_current_org_id()
+    if not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ลบหมวดหมู่รายจ่าย"}), 403
     ok = database.delete_custom_category(org_id, cat_id)
     return jsonify({"ok": ok})
 
@@ -5942,6 +5965,8 @@ def api_delete_custom_category(cat_id):
 @login_required
 def api_ai_category_rules():
     org_id = session.get("org_id") or get_current_org_id()
+    if not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์จัดการกฎจัดหมวดรายจ่าย"}), 403
     if request.method == "GET":
         rules = database.get_ai_category_rules(org_id)
         return jsonify({"ok": True, "rules": rules})
@@ -5959,6 +5984,8 @@ def api_ai_category_rules():
 @login_required
 def api_delete_ai_category_rule(rule_id):
     org_id = session.get("org_id") or get_current_org_id()
+    if not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ลบกฎจัดหมวดรายจ่าย"}), 403
     ok = database.delete_ai_category_rule(org_id, rule_id)
     return jsonify({"ok": ok})
 

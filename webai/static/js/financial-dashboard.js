@@ -827,43 +827,64 @@ function meetingDateTile(d) {
   return `<span class="mt-date"><b>${t.getDate()}</b><small>${t.toLocaleDateString('th-TH', { month: 'short' })}</small></span>`;
 }
 
+const _MEETING_VIS_LABELS = { org: 'ทุกคนในองค์กร', admins: 'เฉพาะผู้บริหาร/แอดมิน', private: 'ส่วนตัว' };
+
 async function loadMeetings() {
   const { meetings = [] } = await _json('/api/meetings');
-  $('meetings-list').innerHTML = meetings.map(m => `
+  $('meetings-list').innerHTML = meetings.map(m => {
+    const visTag = m.visibility && m.visibility !== 'org'
+      ? `<span class="ui-tag ${m.visibility === 'admins' ? 'warn' : ''}" style="margin-left:6px">${escHtml(_MEETING_VIS_LABELS[m.visibility] || m.visibility)}</span>`
+      : '';
+    return `
     <button type="button" class="ui-row" onclick="openMeetingDetail(${m.id})">
       ${meetingDateTile(m.meeting_date)}
-      <span class="grow"><b>${escHtml(m.title)}</b>${m.participants ? `<small><i data-lucide="users"></i>${escHtml(m.participants)}</small>` : ''}${m.summary ? `<small class="two-lines">${escHtml(m.summary)}</small>` : ''}</span>
+      <span class="grow"><b>${escHtml(m.title)}${visTag}</b>${m.participants ? `<small><i data-lucide="users"></i>${escHtml(m.participants)}</small>` : ''}${m.summary ? `<small class="two-lines">${escHtml(m.summary)}</small>` : ''}</span>
       ${m.action_items?.length ? `<span class="mt-todo"><i data-lucide="list-checks"></i>งานต่อ ${m.action_items.length} เรื่อง</span>` : ''}
-    </button>`).join('') || '<p class="ui-empty">ยังไม่มีบันทึกประชุม เพิ่มไฟล์เสียงแล้ว AI จะถอดคำพูดและสรุปให้</p>';
+    </button>`;
+  }).join('') || '<p class="ui-empty">ยังไม่มีบันทึกประชุม เพิ่มไฟล์เสียงแล้ว AI จะถอดคำพูดและสรุปให้</p>';
   initIcons();
 }
 
 async function openMeetingDetail(mid) {
   const { meeting: m } = await _json(`/api/meetings/${mid}`);
   const part = (title, body) => body ? `<div><h3>${title}</h3>${body}</div>` : '';
+  const canWiki = !!(state.isSuperAdmin || state.isOrgOwner || state.canEditKB);
+  const canEdit = !!m.can_edit;
+  const visLabel = _MEETING_VIS_LABELS[m.visibility || 'org'] || 'ทุกคนในองค์กร';
+  const opts = { wide: true };
+  if (m.wiki_page_id && (state.isSuperAdmin || state.isOrgOwner || state.canViewKB)) {
+    opts.ok = 'เปิดวิกิ';
+  } else if (!m.wiki_page_id && canWiki) {
+    opts.ok = 'บันทึกลงวิกิ';
+  } else {
+    opts.ok = 'ปิด';
+  }
+  if (canEdit) {
+    opts.removeText = 'ลบบันทึก';
+    opts.remove = async () => {
+      if (!await askFirst(`ลบบันทึกประชุม "${m.title}"?`)) return false;
+      await apiSend(`/api/meetings/${mid}`, 'DELETE');
+      loadMeetings();
+    };
+  }
   const form = openFormModal(m.title, `
-    <small>${escHtml([m.meeting_date && shortDate(m.meeting_date), m.participants].filter(Boolean).join(' · '))}</small>
+    <small>${escHtml([m.meeting_date && shortDate(m.meeting_date), m.participants, `การมองเห็น: ${visLabel}`].filter(Boolean).join(' · '))}</small>
     ${part('สรุป', m.summary && `<div class="doc-text">${escHtml(m.summary)}</div>`)}
     ${part('งานที่ต้องทำต่อ', (m.action_items || []).map(a => `<div class="ui-row"><span class="grow"><b>${escHtml(a.task)}</b><small>${escHtml([a.assignee, a.due && `กำหนด ${a.due}`].filter(Boolean).join(' · '))}</small></span></div>`).join(''))}
     ${m.transcript ? `<details><summary><b>คำพูดทั้งหมด</b></summary><div class="doc-text">${escHtml(m.transcript)}</div></details>` : ''}`,
   async () => {
-    if (m.wiki_page_id) showView('wiki');
-    else {
+    if (m.wiki_page_id && (state.isSuperAdmin || state.isOrgOwner || state.canViewKB)) {
+      showView('wiki');
+    } else if (!m.wiki_page_id && canWiki) {
       await apiSend(`/api/meetings/${mid}/save-to-wiki`, 'POST', {});
       toast('บันทึกลงวิกิแล้ว', 'success');
     }
-  }, {
-    ok: m.wiki_page_id ? 'เปิดวิกิ' : 'บันทึกลงวิกิ', wide: true, removeText: 'ลบบันทึก',
-    remove: async () => {
-      if (!await askFirst(`ลบบันทึกประชุม "${m.title}"?`)) return false;
-      await apiSend(`/api/meetings/${mid}`, 'DELETE');
-      loadMeetings();
-    },
-  });
+  }, opts);
   return form;
 }
 
 function openMeetingUploadModal() {
+  const isAdm = !!(state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
   openFormModal('เพิ่มไฟล์เสียงประชุม', `
     <label>หัวข้อ<input class="ui-input" name="title" required></label>
     <label>ไฟล์เสียง<input class="ui-input file" type="file" name="audio" required accept=".mp3,.mp4,.wav,.ogg,.m4a,.webm,.aac"></label>
@@ -871,6 +892,13 @@ function openMeetingUploadModal() {
       <label>วันที่ประชุม<input class="ui-input" type="date" name="meeting_date" value="${localDateStr()}"></label>
       <label>ผู้เข้าร่วม<input class="ui-input" name="participants"></label>
     </div>
+    <label>ใครเห็นบันทึกนี้ได้บ้าง
+      <select class="ui-input" name="visibility">
+        <option value="org">ทุกคนในองค์กร</option>
+        ${isAdm ? '<option value="admins">เฉพาะผู้ดูแล / ผู้บริหาร</option>' : ''}
+        <option value="private">เฉพาะฉัน (ส่วนตัว)</option>
+      </select>
+    </label>
     <p class="ui-muted">AI ใช้เวลาถอดคำพูดและสรุปประมาณ 1 ถึง 2 นาที</p>`, async f => {
     const btn = f.querySelector('footer .main');
     btn.textContent = 'AI กำลังฟังและสรุป';

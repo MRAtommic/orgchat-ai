@@ -217,7 +217,7 @@ def get_user_setting(username, default=True, org_id=None):
     if not username:
         if not default:
             return None
-        return {"username_original": "", "role": "user", "is_active": 1, "custom_password": None, "notes": "", "can_view_kb": False, "can_edit_kb": False, "can_delete_kb": False, "can_view_financial": False, "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": False, "can_view_leave_calendar": False, "can_broadcast_line": False, "can_manage_peak": False, "can_issue_salary_cert": False, "can_manage_sales": False, "can_use_ai": True, "can_claim_expense": True}
+        return {"username_original": "", "role": "user", "is_active": 1, "custom_password": None, "notes": "", "can_view_kb": False, "can_edit_kb": False, "can_delete_kb": False, "can_view_financial": False, "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": False, "can_view_leave_calendar": False, "can_manage_attendance": False, "can_broadcast_line": False, "can_manage_peak": False, "can_issue_salary_cert": False, "can_manage_sales": False, "can_use_ai": True, "can_claim_expense": True}
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("""
@@ -240,7 +240,8 @@ def get_user_setting(username, default=True, org_id=None):
                        department, position, line_permissions, clearance_level,
                        COALESCE(can_issue_salary_cert, 0),
                        COALESCE(can_manage_sales, 0),
-                       COALESCE(can_view_leave_calendar, 0)
+                       COALESCE(can_view_leave_calendar, 0),
+                       COALESCE(can_manage_attendance, 0)
                 FROM org_member_settings
                 WHERE organization_id = ? AND username = ? COLLATE NOCASE
             """, (org_id, username))
@@ -272,6 +273,7 @@ def get_user_setting(username, default=True, org_id=None):
             "totp_backup_codes": row[12] or "",
             "can_manage_leave": bool(row[13]) if row[13] is not None else False,
             "can_view_leave_calendar": False,
+            "can_manage_attendance": False,
             "can_broadcast_line": bool(row[14]) if row[14] is not None else False,
             "can_manage_peak": bool(row[15]) if row[15] is not None else False,
             "can_issue_salary_cert": False,
@@ -295,6 +297,7 @@ def get_user_setting(username, default=True, org_id=None):
             res["can_issue_salary_cert"] = bool(oms_row[15]) if len(oms_row) > 15 else False
             res["can_manage_sales"] = bool(oms_row[16]) if len(oms_row) > 16 else False
             res["can_view_leave_calendar"] = bool(oms_row[17]) if len(oms_row) > 17 else False
+            res["can_manage_attendance"] = bool(oms_row[18]) if len(oms_row) > 18 else False
             res["department"] = oms_row[11] or "General"
             res["position"] = oms_row[12] or ""
             res["line_permissions"] = oms_row[13] or "report,links,reconcile,search,folder,leave"
@@ -312,13 +315,13 @@ def get_user_setting(username, default=True, org_id=None):
             "username_original": "Admin", "role": "admin", "is_active": 1, "custom_password": None, "notes": "Default Admin",
             "can_view_kb": True, "can_edit_kb": True, "can_delete_kb": True, "can_view_financial": True,
             "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": True,
-            "can_broadcast_line": True, "can_manage_peak": True, "can_issue_salary_cert": True, "can_manage_sales": True, "can_view_leave_calendar": True, "can_use_ai": True, "can_claim_expense": True
+            "can_broadcast_line": True, "can_manage_peak": True, "can_issue_salary_cert": True, "can_manage_sales": True, "can_view_leave_calendar": True, "can_manage_attendance": True, "can_use_ai": True, "can_claim_expense": True
         }
     return {
         "username_original": username, "role": "user", "is_active": 1, "custom_password": None, "notes": "",
         "can_view_kb": False, "can_edit_kb": False, "can_delete_kb": False, "can_view_financial": False,
         "totp_enabled": False, "totp_secret": "", "totp_backup_codes": "", "can_manage_leave": False,
-        "can_broadcast_line": False, "can_manage_peak": False, "can_issue_salary_cert": False, "can_manage_sales": False, "can_view_leave_calendar": False, "can_use_ai": True, "can_claim_expense": True
+        "can_broadcast_line": False, "can_manage_peak": False, "can_issue_salary_cert": False, "can_manage_sales": False, "can_view_leave_calendar": False, "can_manage_attendance": False, "can_use_ai": True, "can_claim_expense": True
     }
 
 

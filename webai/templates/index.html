@@ -524,11 +524,11 @@
           {{ nav('crm', 'contact', 'ลูกค้า (CRM)') }}
           {{ nav('reconciliation', 'scale', 'กระทบยอด', 'hidden') }}
         </details>
-        <details name="nav" class="g-know">
+        <details name="nav" class="g-know" id="nav-group-know">
           <summary title="ความรู้และ AI"><i data-lucide="library"></i><span>ความรู้และ AI</span></summary>
           {{ nav('kb', 'database', 'คลังความรู้') }}
           {{ nav('wiki', 'book-open', 'วิกิองค์กร') }}
-          {{ nav_pro('drive', 'cloud', 'Google Drive') }}
+          {{ nav_pro('drive', 'cloud', 'Drive เอกสารการเงิน') }}
           {{ nav('reply-assistant', 'message-square-quote', 'ช่วยตอบแชทลูกค้า') }}
           {{ nav_pro('viz', 'chart-line', 'วิเคราะห์ข้อมูล') }}
         </details>
@@ -1141,11 +1141,12 @@
           <div class="ui-wrap fit">
             <header class="ui-head">
               <h1>ลางาน</h1>
-              {% if is_org_admin or is_admin or is_superadmin %}<button type="button" class="ui-btn" onclick="showView('org'); loadOrgMembers(); switchOrgTab('leave')"><i data-lucide="clipboard-check"></i>อนุมัติคำขอลา (แอดมิน)</button>{% endif %}
+              <button type="button" class="ui-btn hidden" id="leaveApproveQuickBtn" onclick="showPane('leaveApproveCard'); loadLeaveApprovePane()"><i data-lucide="clipboard-check"></i>อนุมัติคำขอลา</button>
             </header>
             <div class="ui-tabs">
               <button type="button" class="active" data-pane="leaveMine">ขอลา</button>
               <button type="button" class="hidden" data-pane="leaveCalendarCard" id="leaveCalendarTitle">ปฏิทินวันลา</button>
+              <button type="button" class="hidden" data-pane="leaveApproveCard" id="leaveApproveTab" onclick="loadLeaveApprovePane()">อนุมัติคำขอลา <span id="leaveApproveBadge"></span></button>
             </div>
 
             <div class="ui-cols half" id="leaveMine">
@@ -1197,6 +1198,23 @@
               </header>
               <div class="cal" id="teamLeaveCalendarGrid"></div>
             </section>
+
+            <section class="ui-card hidden" id="leaveApproveCard">
+              <header>
+                <h2>อนุมัติคำขอลา</h2>
+                <button type="button" class="ui-icon" onclick="loadLeaveApprovePane()" title="อัปเดต" aria-label="อัปเดต"><i data-lucide="refresh-cw"></i></button>
+              </header>
+              <div class="ui-bar">
+                <select id="leaveApproveStatusFilter" class="ui-input auto" aria-label="สถานะ" onchange="renderLeaveApprovePane()">
+                  <option value="pending">รออนุมัติ</option>
+                  <option value="">ทุกสถานะ</option>
+                  <option value="approved">อนุมัติแล้ว</option>
+                  <option value="rejected">ไม่อนุมัติ</option>
+                </select>
+                <input type="search" id="leaveApproveSearch" class="ui-input" placeholder="ค้นหาชื่อหรือเหตุผล" oninput="renderLeaveApprovePane()">
+              </div>
+              <div id="leaveApproveList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+            </section>
           </div>
         </section>
 
@@ -1205,9 +1223,13 @@
           <div class="ui-wrap fit">
             <header class="ui-head">
               <h1>ลงเวลาเข้างาน</h1>
-              {% if is_org_admin or is_admin or is_superadmin %}<button type="button" class="ui-btn" onclick="showView('org'); loadOrgMembers(); switchOrgTab('attendance')"><i data-lucide="users"></i>สรุปเวลาทีม (แอดมิน)</button>{% endif %}
               <button type="button" class="ui-icon" onclick="initAttendanceSystem()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
             </header>
+            <div class="ui-tabs hidden" id="attViewTabs">
+              <button type="button" class="active" data-pane="attMinePane">ลงเวลาของฉัน</button>
+              <button type="button" class="hidden" data-pane="attHrManageCard" id="attHrTab" onclick="loadHrAttendancePane()">สรุปและจัดการเวลาทีม (HR)</button>
+            </div>
+            <div id="attMinePane">
 
             <div class="at-grid">
             <div class="at-clock-box">
@@ -1245,12 +1267,32 @@
             </section>
 
             <section id="attOrgSummaryCard" class="ui-card hidden">
-              <header><h2>ทีมวันนี้</h2>
+              <header><h2 id="attOrgSummaryTitle">ทีมวันนี้</h2>
                 <p class="at-sum">ลงเวลาแล้ว <b id="attOrgClockedIn">0</b> จาก <b id="attOrgTotalMembers">0</b> คน<span id="attOrgRest"> · ยังไม่ลงเวลา <b id="attOrgNotClockedIn">0</b></span><span id="attOrgLateBox"> · เข้าสาย <b id="attOrgLate">0</b></span></p>
               </header>
               <div id="attOrgMembersList" class="ui-list"></div>
             </section>
             </div>
+            </div>
+
+            <section id="attHrManageCard" class="ui-card hidden">
+              <header>
+                <h2>สรุปและจัดการเวลาเข้างานทีม</h2>
+                <input type="date" id="attHrDateInput" class="ui-input auto" data-no-th-hint="1" onchange="loadHrAttendancePane(this.value)">
+                <button type="button" class="ui-btn" onclick="exportHrAttendanceCsv()"><i data-lucide="download"></i>CSV</button>
+              </header>
+              <div id="attHrNums"></div>
+              <div class="ui-bar">
+                <input type="search" id="attHrSearchInput" class="ui-input" placeholder="ค้นหาชื่อหรือแผนก" oninput="renderHrAttendancePane()">
+                <select id="attHrStatusFilter" class="ui-input auto" onchange="renderHrAttendancePane()">
+                  <option value="">ทุกสถานะ</option>
+                  <option value="in">ลงเวลาแล้ว</option>
+                  <option value="late">มาสาย</option>
+                  <option value="absent">ยังไม่ลงเวลา</option>
+                </select>
+              </div>
+              <div id="attHrList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+            </section>
           </div>
         </section>
 
@@ -1336,9 +1378,9 @@
                   ('คน', [('members', 'สมาชิก', 'users'), ('departments', 'แผนก', 'layers'), ('tree', 'ผังองค์กร', 'network')]),
                   ('งานบุคคล', [('leave', 'การลา', 'calendar-off'), ('attendance', 'เวลาเข้างาน', 'clock'), ('approvals', 'คำขอเบิกเงิน', 'receipt')]),
                   ('บริษัท', [('business', 'ข้อมูลบริษัท', 'building-2'), ('announcements', 'ประกาศ', 'megaphone'), ('categories', 'หมวดรายจ่าย', 'tags'), ('access', 'สิทธิ์เอกสาร', 'folder-lock'), ('connect', 'การเชื่อมต่อ', 'plug')]),
-                  ('ความปลอดภัย', [('overview', 'ภาพรวม', 'shield-check'), ('usage', 'การใช้ AI', 'sparkles'), ('security', 'นโยบาย', 'lock'), ('logs', 'บันทึกกิจกรรม', 'history')])] %}
+                  ('ความปลอดภัย', [('overview', 'ภาพรวมและ AI', 'shield-check'), ('security', 'นโยบาย', 'lock'), ('logs', 'บันทึกกิจกรรม', 'history')])] %}
                 <small>{{ group }}</small>
-                {% for id, label, icon in items %}<button type="button" data-pane="orgTabContent-{{ id }}"{{ ' class=active' if id == 'members' }}><i data-lucide="{{ icon }}"></i>{{ label }}</button>{% endfor %}
+                {% for id, label, icon in items %}<button type="button" id="orgNavTab-{{ id }}" data-pane="orgTabContent-{{ id }}"{{ ' class=active' if id == 'members' }}><i data-lucide="{{ icon }}"></i>{{ label }}</button>{% endfor %}
                 {% endfor %}
               </nav>
               <div>
@@ -1517,7 +1559,6 @@
                   </div>
                 </div>
                 <div id="orgTabContent-overview" class="ui-stack hidden"></div>
-                <div id="orgTabContent-usage" class="ui-stack hidden"></div>
                 <div id="orgTabContent-security" class="ui-stack hidden"></div>
                 <div id="orgTabContent-logs" class="ui-stack hidden">
                   <div class="ui-card">
@@ -1621,7 +1662,7 @@
             <div id="wikiHome" class="ui-wrap fit">
               <header class="ui-head">
                 <h1>วิกิองค์กร</h1>
-                <button type="button" class="ui-btn main" onclick="editWikiPage(true)"><i data-lucide="plus"></i>เขียนบทความ</button>
+                <button type="button" class="ui-btn main" id="wikiWriteBtn" onclick="editWikiPage(true)"><i data-lucide="plus"></i>เขียนบทความ</button>
               </header>
               <div class="ui-card">
                 <header>
@@ -1633,7 +1674,7 @@
             <div id="wikiArticle" class="ui-wrap hidden">
               <header class="ui-head">
                 <div><button type="button" class="ui-link" onclick="loadWikiPages()"><i data-lucide="arrow-left"></i>บทความทั้งหมด</button></div>
-                <button type="button" class="ui-btn" onclick="editWikiPage()"><i data-lucide="pencil"></i>แก้ไข</button>
+                <button type="button" class="ui-btn" id="wikiEditBtn" onclick="editWikiPage()"><i data-lucide="pencil"></i>แก้ไข</button>
                 <button type="button" class="ui-icon" onclick="wikiMenu(this)" title="ดาวน์โหลดหรือลบ" aria-label="ดาวน์โหลดหรือลบ"><i data-lucide="ellipsis"></i></button>
               </header>
               <article class="ui-card">
@@ -1900,10 +1941,10 @@
               <div id="lineStats" class="ln-stats"></div>
             </div>
             <div class="ui-tabs">
-              <button type="button" class="active" data-pane="lineGroups">กลุ่ม<span id="lineGroupCount"></span></button>
-              <button type="button" data-pane="lineSend">ประกาศ</button>
-              <button type="button" data-pane="lineCard">การ์ดในกลุ่ม</button>
-              <button type="button" data-pane="lineBot">บอทและ AI</button>
+              <button type="button" class="active" id="lineTabGroups" data-pane="lineGroups">กลุ่ม<span id="lineGroupCount"></span></button>
+              <button type="button" id="lineTabSend" data-pane="lineSend">ประกาศ</button>
+              <button type="button" id="lineTabCard" data-pane="lineCard">การ์ดในกลุ่ม</button>
+              <button type="button" id="lineTabBot" data-pane="lineBot">บอทและ AI</button>
             </div>
 
             {#- กลุ่ม: กลุ่ม LINE ที่บอทอยู่ AI ตอบได้ และเก็บไฟล์เข้า Drive -#}
@@ -2227,6 +2268,8 @@
           <button type="button" data-tab="unclear" onclick="switchTab('unclear')">ต้องตรวจสอบ <span id="expUnclearCount"></span></button>
           <button type="button" data-tab="pnd" onclick="switchTab('pnd')">สรุปยื่น ภ.ง.ด.3/53</button>
           <button type="button" data-tab="trend" onclick="switchTab('trend')">แนวโน้ม</button>
+          <button type="button" data-tab="approvals" onclick="switchTab('approvals')">คำขอเบิกเงิน</button>
+          <button type="button" data-tab="expense_cats" onclick="switchTab('expense_cats')">หมวดรายจ่าย & กฎ AI</button>
         </div>
 
         <div id="expNotice" class="ui-card ui-notice hidden"></div>
@@ -2276,6 +2319,8 @@
             <button type="button" id="pndExportBtn" class="ui-btn" onclick="exportPndExcel()" style="margin-left:auto">ดาวน์โหลดสำหรับยื่นสรรพากร</button>
           </div>
           <div id="expList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+          <div id="expApprovalsPane" class="hidden"></div>
+          <div id="expCatsPane" class="hidden"></div>
         </section>
 
         <p class="ui-muted exp-ready">ข้อมูลมาจาก <a id="dashboardSheetsLink" class="ui-link" href="https://docs.google.com/spreadsheets" target="_blank" rel="noopener">Google Sheets</a> และ <a id="dashboardDriveLink" class="ui-link" href="https://drive.google.com" target="_blank" rel="noopener">Google Drive</a> ขององค์กร</p>
@@ -2764,7 +2809,7 @@
         ('main', 'ทั่วไป', [('attendance', 'clock', 'ลงเวลา'), ('feed', 'newspaper', 'ฟีดทีม'), ('notifications', 'bell', 'แจ้งเตือน')]),
         ('work', 'งานและทีม', [('leave', 'umbrella', 'ลางาน'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด')]),
         ('money', 'เงินและลูกค้า', [('dashboard', 'chart-pie', 'รายจ่าย'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('wht', 'stamp', 'ออกหนังสือ 50 ทวิ'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ'), ('crm', 'contact', 'ลูกค้า')]),
-        ('know', 'ความรู้และ AI', [('kb', 'database', 'คลังความรู้'), ('search', 'search', 'ค้นหาทุกที่'), ('summary', 'file-text', 'สรุปเอกสาร'), ('wiki', 'book-open', 'วิกิองค์กร'), ('drive', 'cloud', 'Google Drive'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')])] %}
+        ('know', 'ความรู้และ AI', [('kb', 'database', 'คลังความรู้'), ('search', 'search', 'ค้นหาทุกที่'), ('summary', 'file-text', 'สรุปเอกสาร'), ('wiki', 'book-open', 'วิกิองค์กร'), ('drive', 'cloud', 'Drive การเงิน'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')])] %}
       <p{% if group == 'money' %} id="mobile-group-money-title"{% endif %}>{{ title }}</p>
       <div class="mm-grid g-{{ group }}"{% if group == 'money' %} id="mobile-group-money"{% endif %}>{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>
       {% endfor %}
@@ -2772,8 +2817,8 @@
       <div class="mm-grid g-admin">
         {% if is_org_admin or is_admin %}
         {{ tile('org', 'users-round', 'จัดการองค์กร', 'id="nav-org-mobile"') }}
-        {{ tile('line-groups', 'message-circle', 'LINE', 'id="nav-line-groups-mobile"') }}
         {% endif %}
+        <button type="button" id="nav-line-groups-mobile" onclick="showView('line-groups')" class="mobile-menu-row{{ '' if (is_org_admin or is_admin or is_superadmin) else ' hidden' }}"><i data-lucide="message-circle"></i><span>LINE</span></button>
         <button type="button" id="nav-salary-cert-mobile" onclick="showView('salary-cert')" class="mobile-menu-row{{ '' if (is_org_admin or is_admin or is_superadmin) else ' hidden' }}"><i data-lucide="badge-check"></i><span>หนังสือรับรองเงินเดือน</span></button>
         <button type="button" id="nav-admin-mobile" onclick="showView('admin')" class="mobile-menu-row hidden"><i data-lucide="gauge"></i><span>แผงควบคุม</span></button>
         <button type="button" id="nav-superadmin-mobile" onclick="showView('super-admin')" class="mobile-menu-row {{ '' if is_superadmin else 'hidden' }}"><i data-lucide="crown"></i><span>Super Admin</span></button>
@@ -2848,21 +2893,21 @@
   <script src="/static/js/core.js?v=20261228fix1"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20261229u2"></script>
-  <script src="/static/js/teamwork.js?v=20261226d"></script>
+  <script src="/static/js/chat.js?v=20261229u3"></script>
+  <script src="/static/js/teamwork.js?v=20261229u3"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
-  <script src="/static/js/settings.js?v=20261229u2"></script>
-  <script src="/static/js/org.js?v=20261229u1"></script>
-  <script src="/static/js/org_company.js?v=20261229u1"></script>
-  <script src="/static/js/line-oa.js?v=20261228fix1"></script>
+  <script src="/static/js/settings.js?v=20261229u3"></script>
+  <script src="/static/js/org.js?v=20261229u3"></script>
+  <script src="/static/js/org_company.js?v=20261229u3"></script>
+  <script src="/static/js/line-oa.js?v=20261229u3"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>
-  <script src="/static/js/kb.js?v=20261226a"></script>
+  <script src="/static/js/kb.js?v=20261229u3"></script>
   <script src="/static/js/admin.js?v=6a559398"></script>
-  <script src="/static/js/attendance.js?v=20261229u1"></script>
+  <script src="/static/js/attendance.js?v=20261229u3"></script>
   <script src="/static/js/plans-modal.js?v=20261228fix1"></script>
-  <script src="/static/js/sheets-reconcile.js?v=7c47a609"></script>
-  <script src="/static/js/financial-dashboard.js?v=guide2026i"></script>
+  <script src="/static/js/sheets-reconcile.js?v=20261229u3"></script>
+  <script src="/static/js/financial-dashboard.js?v=20261229u3"></script>
   <script src="/static/js/salary-cert.js?v=sc2026b"></script>
   <!-- 🌩️ Weather Detail Modal -->
   <div id="weatherDetailModal" class="ui ui-modal hidden">

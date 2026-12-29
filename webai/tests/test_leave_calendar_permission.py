@@ -178,18 +178,26 @@ def test_department_head_sees_only_department_members_and_self(setup_org_and_use
 
 def test_attendance_org_summary_and_members_status_admin_only(setup_org_and_users):
     org_id = setup_org_and_users
-    # Regular member & team lead (non-admin) MUST be blocked with 403
-    for uname in ("member_plain", "team_lead_mgr", "member_with_cal"):
+    # Regular members (not team lead, not attendance manager) MUST be blocked with 403
+    for uname in ("member_plain", "member_with_cal"):
         c = _login_client(uname, org_id, org_role="member")
         assert c.get("/api/attendance/org-summary").status_code == 403
         assert c.get("/api/attendance/org-members-status").status_code == 403
 
-    # Org Admin and Org Owner MUST get 200
+    # Team Lead gets read-only 'team' scope on org-summary, but 403 on full management route
+    c_lead = _login_client("team_lead_mgr", org_id, org_role="member")
+    r_tl = c_lead.get("/api/attendance/org-summary")
+    assert r_tl.status_code == 200
+    assert r_tl.get_json()["scope"] == "team"
+    assert c_lead.get("/api/attendance/org-members-status").status_code == 403
+
+    # Org Admin and Org Owner MUST get 200 with full 'org' scope
     for uname in ("owner_u", "admin_cal_off"):
         c = _login_client(uname, org_id, org_role="admin")
         r1 = c.get("/api/attendance/org-summary")
         assert r1.status_code == 200
         assert r1.get_json()["ok"] is True
+        assert r1.get_json()["scope"] == "org"
         r2 = c.get("/api/attendance/org-members-status")
         assert r2.status_code == 200
         assert r2.get_json()["ok"] is True

@@ -859,18 +859,43 @@ def add_lunch_place(name, type_str="", location="", added_by="Admin"):
 # MEETING NOTES CRUD
 # ══════════════════════════════════════════════════════════════
 
+_VALID_MEETING_VISIBILITY = ("org", "admins", "private")
+
+
+def _clean_meeting_visibility(val: str) -> str:
+    v = str(val or "org").strip().lower()
+    return v if v in _VALID_MEETING_VISIBILITY else "org"
+
+
+def meeting_note_can_view(record: dict, viewer: str = "", is_admin: bool = False, is_owner: bool = False) -> bool:
+    if not record:
+        return False
+    if is_owner:
+        return True
+    vis = _clean_meeting_visibility(record.get("visibility") or "org")
+    creator = str(record.get("created_by") or "").strip().lower()
+    me = str(viewer or "").strip().lower()
+    if vis == "org":
+        return True
+    if vis == "admins":
+        return bool(is_admin) or (bool(me) and creator == me)
+    # private: creator or owner only
+    return bool(me) and creator == me
+
+
 def meeting_note_create(org_id: int, data: dict) -> int:
     import json as _j
+    vis = _clean_meeting_visibility(data.get("visibility"))
     conn = _get_conn(); cur = conn.cursor()
-    cur.execute("""INSERT INTO meeting_notes (org_id, title, audio_filename, transcript, summary, action_items, participants, meeting_date, created_by)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
+    cur.execute("""INSERT INTO meeting_notes (org_id, title, audio_filename, transcript, summary, action_items, participants, meeting_date, created_by, visibility)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (org_id, data.get('title',''), data.get('audio_filename',''),
                  data.get('transcript',''), data.get('summary',''),
                  _j.dumps(data.get('action_items',[])),
-                 data.get('participants',''), data.get('meeting_date',''), data.get('created_by','')))
+                 data.get('participants',''), data.get('meeting_date',''), data.get('created_by',''), vis))
     mid = cur.lastrowid; conn.commit(); conn.close(); return mid
 
-def meeting_note_list(org_id: int) -> list:
+def meeting_note_list(org_id: int, viewer: str = None, is_admin: bool = False, is_owner: bool = False) -> list:
     import json as _j
     conn = _get_conn(); conn.row_factory = sqlite3.Row
     rows = conn.execute("SELECT * FROM meeting_notes WHERE org_id=? ORDER BY created_at DESC", (org_id,)).fetchall()
@@ -878,6 +903,9 @@ def meeting_note_list(org_id: int) -> list:
     result = []
     for r in rows:
         d = dict(r)
+        d['visibility'] = _clean_meeting_visibility(d.get('visibility'))
+        if viewer is not None and not meeting_note_can_view(d, viewer=viewer, is_admin=is_admin, is_owner=is_owner):
+            continue
         try: d['action_items'] = _j.loads(d.get('action_items') or '[]')
         except (ValueError, TypeError): d['action_items'] = []
         result.append(d)
@@ -889,17 +917,28 @@ def meeting_note_get(mid: int, org_id: int) -> dict | None:
     conn.close()
     if not row: return None
     d = dict(row)
+    d['visibility'] = _clean_meeting_visibility(d.get('visibility'))
     try: d['action_items'] = _j.loads(d.get('action_items') or '[]')
     except (ValueError, TypeError): d['action_items'] = []
     return d
 
 def meeting_note_update(mid: int, org_id: int, data: dict) -> bool:
     conn = _get_conn(); cur = conn.cursor()
-    cur.execute("""UPDATE meeting_notes SET title=?, transcript=?, summary=?, action_items=?, participants=?, meeting_date=?, wiki_page_id=?
+    existing = cur.execute("SELECT title, transcript, summary, action_items, participants, meeting_date, wiki_page_id, visibility FROM meeting_notes WHERE id=? AND org_id=?", (mid, org_id)).fetchone()
+    if not existing:
+        conn.close()
+        return False
+    title = data.get('title', existing[0])
+    transcript = data.get('transcript', existing[1])
+    summary = data.get('summary', existing[2])
+    action_items_raw = _j.dumps(data['action_items']) if 'action_items' in data else (existing[3] or '[]')
+    participants = data.get('participants', existing[4])
+    meeting_date = data.get('meeting_date', existing[5])
+    wiki_page_id = data.get('wiki_page_id', existing[6])
+    visibility = _clean_meeting_visibility(data.get('visibility', existing[7]))
+    cur.execute("""UPDATE meeting_notes SET title=?, transcript=?, summary=?, action_items=?, participants=?, meeting_date=?, wiki_page_id=?, visibility=?
                    WHERE id=? AND org_id=?""",
-                (data.get('title',''), data.get('transcript',''), data.get('summary',''),
-                 _j.dumps(data.get('action_items',[])), data.get('participants',''),
-                 data.get('meeting_date',''), data.get('wiki_page_id'), mid, org_id))
+                (title, transcript, summary, action_items_raw, participants, meeting_date, wiki_page_id, visibility, mid, org_id))
     ok = cur.rowcount > 0; conn.commit(); conn.close(); return ok
 
 def meeting_note_delete(mid: int, org_id: int) -> bool:

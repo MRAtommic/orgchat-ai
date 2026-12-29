@@ -370,18 +370,25 @@ def usage_dashboard():
 
 # ───────────────────────── คำขออนุมัติ (เว็บ) ─────────────────────────
 @org_admin_bp.route("/api/org/approvals", methods=["GET"])
-@org_admin_required
+@login_required
 def list_approvals():
+    from routes.shared import can_access_financial
+    org_id = get_current_org_id()
+    if not org_id or not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงคำขอเบิกเงิน (ต้องมีสิทธิ์การเงินและบัญชี)"}), 403
     status = request.args.get("status") or None
     if status and status not in ("pending", "approved", "rejected"):
         return jsonify({"ok": False, "error": "สถานะไม่ถูกต้อง"}), 400
-    return jsonify({"ok": True, "requests": org_features.list_requests(get_current_org_id(), status)})
+    return jsonify({"ok": True, "requests": org_features.list_requests(org_id, status)})
 
 
 @org_admin_bp.route("/api/org/approvals/<int:req_id>/decide", methods=["POST"])
-@org_admin_required
+@login_required
 def decide_approval(req_id):
+    from routes.shared import can_access_financial
     org_id = get_current_org_id()
+    if not org_id or not can_access_financial(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์อนุมัติคำขอเบิกเงิน (ต้องมีสิทธิ์การเงินและบัญชี)"}), 403
     req = org_features.get_request(req_id)
     if not req or int(req["org_id"]) != int(org_id):
         return jsonify({"ok": False, "error": "ไม่พบคำขอ"}), 404
@@ -421,14 +428,18 @@ def attendance_settings_save():
 
 
 @org_admin_bp.route("/api/org/attendance/summary", methods=["GET"])
-@org_admin_required
+@login_required
 def attendance_month_summary():
+    from routes.shared import can_manage_attendance
+    org_id = get_current_org_id()
+    if not org_id or not can_manage_attendance(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานหรือเจ้าขององค์กรเท่านั้น"}), 403
     from datetime import datetime
     from db import attendance_settings
     ym = request.args.get("month") or datetime.now().strftime("%Y-%m")
     if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", ym):
         return jsonify({"ok": False, "error": "รูปแบบเดือนต้องเป็น YYYY-MM"}), 400
-    return jsonify({"ok": True, **attendance_settings.month_summary(get_current_org_id(), ym)})
+    return jsonify({"ok": True, **attendance_settings.month_summary(org_id, ym)})
 
 
 # ───────────────────────── Rich Menu ตามบทบาท ─────────────────────────

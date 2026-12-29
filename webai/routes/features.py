@@ -605,11 +605,22 @@ def wht_pdf():
 # MEETING NOTES
 # ══════════════════════════════════════════════════════════════
 
+def _meeting_viewer_flags(org_id: int) -> tuple[str, bool, bool]:
+    from routes.shared import is_platform_superadmin, is_effective_org_admin
+    me = _user()
+    is_owner = bool(is_platform_superadmin(me) or (org_id and database.is_org_owner(org_id, me)))
+    is_adm = bool(is_owner or (org_id and is_effective_org_admin(org_id, me)))
+    return me, is_adm, is_owner
+
+
 @features_bp.route("/api/meetings", methods=["GET"])
 @login_required
 def meeting_list():
     org_id = _org()
-    rows = database.meeting_note_list(org_id)
+    me, is_adm, is_owner = _meeting_viewer_flags(org_id)
+    rows = database.meeting_note_list(org_id, viewer=me, is_admin=is_adm, is_owner=is_owner)
+    for r in rows:
+        r["can_edit"] = bool(is_adm or (r.get("created_by") or "").lower() == me.lower())
     return jsonify({"ok": True, "meetings": rows})
 
 
@@ -617,9 +628,13 @@ def meeting_list():
 @login_required
 def meeting_get(mid):
     org_id = _org()
+    me, is_adm, is_owner = _meeting_viewer_flags(org_id)
     m = database.meeting_note_get(mid, org_id)
     if not m:
         return jsonify({"ok": False, "error": "ไม่พบรายการประชุม"}), 404
+    if not database.meeting_note_can_view(m, viewer=me, is_admin=is_adm, is_owner=is_owner):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูบันทึกการประชุมนี้"}), 403
+    m["can_edit"] = bool(is_adm or (m.get("created_by") or "").lower() == me.lower())
     return jsonify({"ok": True, "meeting": m})
 
 
@@ -627,6 +642,11 @@ def meeting_get(mid):
 @login_required
 def meeting_update(mid):
     org_id = _org()
+    record = database.meeting_note_get(mid, org_id)
+    if not record:
+        return jsonify({"ok": False, "error": "ไม่พบบันทึกการประชุม"}), 404
+    if not _is_org_admin_or_creator(org_id, record.get("created_by", "")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้สร้างหรือ Admin องค์กรเท่านั้นที่แก้ไขได้"}), 403
     data = request.get_json(force=True) or {}
     ok = database.meeting_note_update(mid, org_id, data)
     return jsonify({"ok": ok})
@@ -659,6 +679,12 @@ def meeting_upload():
     title        = request.form.get("title", "ประชุม " + date.today().strftime("%d/%m/%Y"))
     participants = request.form.get("participants", "")
     meeting_date = request.form.get("meeting_date", date.today().isoformat())
+    visibility   = (request.form.get("visibility") or "org").strip().lower()
+    if visibility not in ("org", "admins", "private"):
+        visibility = "org"
+    _, _is_adm, _ = _meeting_viewer_flags(org_id)
+    if visibility == "admins" and not _is_adm:
+        visibility = "private"
 
     audio_file = request.files.get("audio")
     if not audio_file:
@@ -750,6 +776,7 @@ ACTION_ITEMS:
         "participants": participants,
         "meeting_date": meeting_date,
         "created_by": _user(),
+        "visibility": visibility,
     })
 
     # สร้าง action items เป็น Kanban cards (ถ้ามี)
@@ -771,10 +798,16 @@ ACTION_ITEMS:
 @login_required
 def meeting_save_wiki(mid):
     """บันทึก meeting notes เข้า Wiki อัตโนมัติ"""
+    from routes.shared import can_edit_knowledge_base
     org_id = _org()
+    me, is_adm, is_owner = _meeting_viewer_flags(org_id)
     m = database.meeting_note_get(mid, org_id)
     if not m:
         return jsonify({"ok": False, "error": "ไม่พบรายการประชุม"}), 404
+    if not database.meeting_note_can_view(m, viewer=me, is_admin=is_adm, is_owner=is_owner):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงบันทึกการประชุมนี้"}), 403
+    if not can_edit_knowledge_base():
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างบทความในวิกิองค์กร"}), 403
 
     action_md = "\n".join(
         f"- [ ] {a.get('task','')} (ผู้รับผิดชอบ: {a.get('assignee','—')}, กำหนด: {a.get('due','—')})"

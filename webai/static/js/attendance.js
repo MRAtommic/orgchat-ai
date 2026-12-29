@@ -400,8 +400,8 @@ function drawMyMonth(days) {
 async function loadAttendanceOrgSummary() {
   const card = document.getElementById('attOrgSummaryCard');
   if (!card) return;
-  const isAdminUser = !!(typeof state !== 'undefined' && (state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || state.isAdmin));
-  if (!isAdminUser) {
+  const canSee = !!(typeof state !== 'undefined' && (state.isSuperAdmin || state.isOrgOwner || state.canManageAttendance || state.isTeamLead));
+  if (!canSee) {
     card.classList.add('hidden');
     return;
   }
@@ -416,6 +416,8 @@ async function loadAttendanceOrgSummary() {
       card.classList.add('hidden');
       return;
     }
+    const titleEl = document.getElementById('attOrgSummaryTitle');
+    if (titleEl) titleEl.textContent = data.scope === 'team' ? 'ทีมของฉันวันนี้' : 'ทีมวันนี้';
     card.classList.remove('hidden');
     document.getElementById('attOrgTotalMembers').textContent = data.total_members;
     document.getElementById('attOrgClockedIn').textContent = data.clocked_in_count;
@@ -452,8 +454,72 @@ async function loadAttendanceOrgSummary() {
 }
 
 // ============================================================================
-// Organization Attendance Management (Admin Tab & Manual Overrides)
+// Organization Attendance Management (HR / Attendance Manager Pane)
 // ============================================================================
+
+let _hrAttDate = '';
+let _hrAttMembers = [];
+
+async function loadHrAttendancePane(dateStr) {
+  const listEl = document.getElementById('attHrList');
+  if (!listEl) return;
+  if (!(typeof state !== 'undefined' && (state.isSuperAdmin || state.isOrgOwner || state.canManageAttendance))) {
+    listEl.innerHTML = '<p class="ui-empty">คุณไม่มีสิทธิ์จัดการเวลาเข้างานของทีม</p>';
+    return;
+  }
+  _hrAttDate = dateStr || _hrAttDate || (typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0, 10));
+  const inp = document.getElementById('attHrDateInput');
+  if (inp) inp.value = _hrAttDate;
+  try {
+    const res = await fetch(`/api/admin/attendance/daily?date=${encodeURIComponent(_hrAttDate)}`);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'โหลดข้อมูลไม่สำเร็จ');
+    _hrAttMembers = data.members || [];
+    const c = data.counts || {}, s = data.summary || {};
+    const numsEl = document.getElementById('attHrNums');
+    if (numsEl) {
+      numsEl.innerHTML = `<div class="ui-nums">
+        <div>มาแล้ว<b>${c.present ?? s.present_count ?? 0} / ${c.total ?? s.total_members ?? 0}</b><small>คน</small></div>
+        <div>มาสาย<b>${c.late ?? s.late_count ?? 0}</b><small>คน</small></div>
+        <div>ยังไม่ลงเวลา<b>${c.absent ?? s.absent_count ?? 0}</b><small>คน</small></div>
+      </div>`;
+    }
+    renderHrAttendancePane();
+  } catch (err) {
+    listEl.innerHTML = `<p class="ui-empty">เปิดข้อมูลเวลาเข้างานไม่ได้: ${escapeHtml(err.message)}</p>`;
+  }
+}
+window.loadHrAttendancePane = loadHrAttendancePane;
+
+function renderHrAttendancePane() {
+  const listEl = document.getElementById('attHrList');
+  if (!listEl) return;
+  const q = (document.getElementById('attHrSearchInput')?.value || '').trim().toLowerCase();
+  const st = (document.getElementById('attHrStatusFilter')?.value || '').trim();
+  const statusOf = m => m.check_in ? (m.status || 'present') : 'absent';
+  const labels = { on_time: ['ok', 'ตรงเวลา'], present: ['ok', 'มาแล้ว'], late: ['warn', 'มาสาย'], outside_geofence: ['warn', 'นอกพื้นที่'], manual_admin: ['', 'ลงเวลาโดยผู้ดูแล'], absent: ['', 'ยังไม่ลงเวลา'] };
+  const rows = _hrAttMembers.filter(m =>
+    (!q || [m.full_name, m.display_name, m.username, m.department, m.position].join(' ').toLowerCase().includes(q)) &&
+    (!st || (st === 'in' ? !!m.check_in : statusOf(m) === st))
+  );
+  listEl.innerHTML = rows.map(m => {
+    const [css, lbl] = labels[statusOf(m)] || ['', statusOf(m)];
+    const cin = (m.check_in?.check_time || '').slice(0, 5);
+    const cout = (m.check_out?.check_time || '').slice(0, 5);
+    const meta = [cin && `เข้า ${cin}`, cout && `ออก ${cout}`, m.department].filter(Boolean).join(' · ');
+    return `<div class="ui-row">
+      <span class="grow"><b>${escapeHtml(m.full_name || m.display_name || m.username)}</b><small>${escapeHtml(meta || 'ยังไม่ลงเวลา')}</small></span>
+      <span class="ui-tag ${css}">${escapeHtml(lbl)}</span>
+    </div>`;
+  }).join('') || '<p class="ui-empty">ไม่พบรายการ</p>';
+}
+window.renderHrAttendancePane = renderHrAttendancePane;
+
+function exportHrAttendanceCsv() {
+  const d = _hrAttDate || (typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0, 10));
+  location.href = `/api/admin/attendance/export-csv?date=${encodeURIComponent(d)}`;
+}
+window.exportHrAttendanceCsv = exportHrAttendanceCsv;
 
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';

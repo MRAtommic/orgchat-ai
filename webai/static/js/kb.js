@@ -400,7 +400,22 @@ async function openKBCategorySettings(id) {
   const cat = kbCategory(id);
   if (!cat) return;
   const now = cat.visibility || 'public';
-  const [{ users = [] }, access] = await Promise.all([apiFetch('/api/chat/users').catch(() => ({})), apiFetch(`/api/kb/categories/access/${id}`).catch(() => ({}))]);
+  const isOrgAdm = !!(state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
+  const [{ users = [] }, access, deptAccess] = await Promise.all([
+    apiFetch('/api/chat/users').catch(() => ({})),
+    apiFetch(`/api/kb/categories/access/${id}`).catch(() => ({})),
+    isOrgAdm ? apiFetch('/api/org/access/categories').catch(() => ({})) : Promise.resolve({}),
+  ]);
+  const allDepts = deptAccess.departments || [];
+  const curDeptCat = (deptAccess.categories || []).find(c => Number(c.id) === Number(id));
+  const curDepts = (curDeptCat && curDeptCat.departments) || [];
+  const deptHtml = isOrgAdm && allDepts.length ? `
+    <div style="margin-top:8px">
+      <b>จำกัดตามแผนก (ไม่เลือกเลย = ทุกแผนก)</b>
+      <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px">${allDepts.map(d => `
+        <label class="ui-check"><input type="checkbox" name="dept" value="${escHtml(d)}"${curDepts.some(x => x.toLowerCase() === d.toLowerCase()) ? ' checked' : ''}>${escHtml(d)}</label>`).join('')}
+      </div>
+    </div>` : '';
   openFormModal(`แก้ไขหมวดหมู่: ${cat.name}`, `
     <label>ชื่อหมวดหมู่<input class="ui-input" name="name" required maxlength="80" value="${escHtml(cat.name)}"></label>
     <div role="radiogroup" aria-label="ใครเห็นหมวดหมู่นี้">
@@ -413,12 +428,16 @@ async function openKBCategorySettings(id) {
       <div class="ui-checks">${users.map(u => `
         <label class="ui-check"><input type="checkbox" name="user" value="${escHtml(u.username)}" ${(access.users || []).includes(u.username) ? 'checked' : ''}>${escHtml(u.display_name || u.username)}</label>`).join('')}
       </div>
-    </div>`,
+    </div>
+    ${deptHtml}`,
   async f => {
     const data = new FormData(f);
     const newName = (data.get('name') || '').trim();
     if (!newName) { toast('กรุณาระบุชื่อหมวดหมู่', 'error'); return false; }
     await apiSend('/api/kb/categories/settings', 'POST', { id: cat.id, name: newName, visibility: data.get('visibility'), authorized_users: data.getAll('user') });
+    if (isOrgAdm && allDepts.length) {
+      await apiSend(`/api/org/access/categories/${cat.id}/departments`, 'POST', { departments: data.getAll('dept') });
+    }
     toast('บันทึกแล้ว', 'success');
     loadFiles();
   }, {

@@ -463,11 +463,13 @@ async function wikiPdf() {
 }
 
 function wikiMenu(btn) {
-  openMenu(btn, [
+  const canDel = !!(state.isSuperAdmin || state.isOrgOwner || state.canDeleteKB);
+  const items = [
     ['file-down', 'ดาวน์โหลด PDF', () => wikiPdf().catch(() => toast('สร้าง PDF ไม่สำเร็จ ลองใหม่อีกครั้ง', 'error'))],
     ['file-text', 'ดาวน์โหลดข้อความ', () => window.open(`/api/wiki/pages/${_wikiPage.id}/export?format=txt`, '_blank')],
-    ['trash-2', 'ลบบทความ', deleteWikiPage],
-  ]);
+  ];
+  if (canDel) items.push(['trash-2', 'ลบบทความ', deleteWikiPage]);
+  openMenu(btn, items);
 }
 
 /* ── Google Drive ─────────────────────────────────────────── */

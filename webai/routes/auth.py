@@ -2724,6 +2724,12 @@ def update_org_member_permissions(username):
         update_kwargs["can_manage_leave"] = bool(data["can_manage_leave"])
     if "can_view_leave_calendar" in data:
         update_kwargs["can_view_leave_calendar"] = bool(data["can_view_leave_calendar"])
+    if "can_manage_attendance" in data:
+        update_kwargs["can_manage_attendance"] = bool(data["can_manage_attendance"])
+    if "can_use_ai" in data:
+        update_kwargs["can_use_ai"] = bool(data["can_use_ai"])
+    if "can_claim_expense" in data:
+        update_kwargs["can_claim_expense"] = bool(data["can_claim_expense"])
     if "can_broadcast_line" in data:
         update_kwargs["can_broadcast_line"] = bool(data["can_broadcast_line"])
     if "can_manage_peak" in data:
@@ -3397,6 +3403,7 @@ def get_my_settings():
         "can_view_financial": bool(settings.get("can_view_financial")),
         "can_manage_leave": bool(settings.get("can_manage_leave")),
         "can_view_leave_calendar": bool(settings.get("can_view_leave_calendar")),
+        "can_manage_attendance": bool(settings.get("can_manage_attendance")),
         "can_broadcast_line": bool(settings.get("can_broadcast_line")),
         "can_manage_peak": bool(settings.get("can_manage_peak")),
         "can_issue_salary_cert": bool(settings.get("can_issue_salary_cert")),

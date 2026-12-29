@@ -378,9 +378,22 @@ def can_decide(org_id: int, approver: str, req: dict) -> bool:
     requester = req.get("requester") or ""
     if requester.lower() == approver.lower():
         return False  # อนุมัติของตัวเองไม่ได้
-    # 1. สิทธิ์ตามบทบาท/สิทธิ์ละเอียด (Owner, Superadmin, หรือผู้ที่มี can_manage_leave=1)
+    # 1. สิทธิ์ตามบทบาท/สิทธิ์ละเอียด (Owner, Superadmin, หรือผู้ที่มี can_manage_leave=1 หรือ can_view_financial=1)
     if _has_leave_perm(org_id, approver):
         return True
+    try:
+        conn_fin = _get_conn()
+        try:
+            r_fin = conn_fin.execute(
+                "SELECT can_view_financial FROM org_member_settings WHERE organization_id = ? AND username = ? COLLATE NOCASE",
+                (int(org_id), approver),
+            ).fetchone()
+            if r_fin and r_fin[0]:
+                return True
+        finally:
+            conn_fin.close()
+    except Exception:
+        pass
     # 2. หัวหน้าโดยตรง หรือ หัวหน้าแผนก (ต้องยังคงเป็นสมาชิกขององค์กรนี้อยู่จริง — กัน ghost approval หลังถูกลบออก)
     conn = _get_conn()
     try:

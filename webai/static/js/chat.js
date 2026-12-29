@@ -583,6 +583,7 @@ async function loadStatus() {
     state.canClaimExpense = data.can_claim_expense !== false;
     state.canManageLeave = !!data.can_manage_leave;
     state.canViewLeaveCalendar = !!data.can_view_leave_calendar;
+    state.canManageAttendance = !!data.can_manage_attendance;
     state.isTeamLead = !!data.is_team_lead;
     state.canBroadcastLine = !!data.can_broadcast_line;
     state.canManagePeak = !!data.can_manage_peak;
@@ -670,25 +671,44 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     navGroupAdmin.classList.toggle('hidden', !showAdminGroup);
   }
 
-  // Financial, Drive, Sales/CRM, and Receipt Replacement nav permissions (Desktop + Mobile — เคารพติ๊กจริงแม้เป็น Admin)
+  // Financial, Drive, Sales/CRM, KB/Wiki, and Receipt Replacement nav permissions (Desktop + Mobile — เคารพติ๊กจริงแม้เป็น Admin)
   const canFinancial = isSuperAdmin || state.isOrgOwner || state.canViewFinancial;
   const canSales = isSuperAdmin || state.isOrgOwner || state.canManageSales;
   const canReceiptRepl = canFinancial || state.canClaimExpense !== false;
   const canKbView = isSuperAdmin || state.isOrgOwner || state.canViewKB;
+  const canKbEdit = isSuperAdmin || state.isOrgOwner || state.canEditKB;
+  const canReplyAst = isSuperAdmin || state.isOrgOwner || state.canUseAI !== false;
 
   const _toggleBoth = (id, show) => {
     const d = $(id), m = $(`${id}-mobile`);
     if (d) d.classList.toggle('hidden', !show);
     if (m) m.classList.toggle('hidden', !show);
   };
+  _toggleBoth('nav-kb', canKbView);
+  _toggleBoth('nav-wiki', canKbView);
   _toggleBoth('nav-viz', canKbView);
-  _toggleBoth('nav-reply-assistant', isSuperAdmin || state.isOrgOwner || state.canUseAI !== false);
+  _toggleBoth('nav-reply-assistant', canReplyAst);
   _toggleBoth('nav-dashboard', canFinancial);
   _toggleBoth('nav-wht', canFinancial);
   _toggleBoth('nav-drive', canFinancial);
   _toggleBoth('nav-quotation', canSales);
   _toggleBoth('nav-crm', canSales);
   _toggleBoth('nav-receipt-replacement', canReceiptRepl);
+  _toggleBoth('nav-plan', isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
+
+  const navKnowGroup = $('nav-group-know');
+  if (navKnowGroup) navKnowGroup.classList.toggle('hidden', !(canKbView || canFinancial || canReplyAst));
+
+  const wikiWriteBtn = $('wikiWriteBtn');
+  if (wikiWriteBtn) wikiWriteBtn.classList.toggle('hidden', !canKbEdit);
+  const wikiEditBtn = $('wikiEditBtn');
+  if (wikiEditBtn) wikiEditBtn.classList.toggle('hidden', !canKbEdit);
+
+  // Financial sub-tabs inside #view-org (respect can_view_financial even for non-owner Org Admin)
+  const orgAppTab = $('orgNavTab-approvals');
+  if (orgAppTab) orgAppTab.classList.toggle('hidden', !canFinancial);
+  const orgCatTab = $('orgNavTab-categories');
+  if (orgCatTab) orgCatTab.classList.toggle('hidden', !canFinancial);
 
   const showMoneyGroup = canFinancial || canSales || canReceiptRepl || isSuperAdmin;
   const navMoneyGroup = $('nav-group-money');
@@ -698,10 +718,33 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   if (mobMoneyTitle) mobMoneyTitle.classList.toggle('hidden', !showMoneyGroup);
   if (mobMoneyGrid) mobMoneyGrid.classList.toggle('hidden', !showMoneyGroup);
 
-  // LINE Groups & Broadcast nav permission
-  const navLineGroups = $('nav-line-groups');
-  if (navLineGroups) {
-    navLineGroups.classList.toggle('hidden', !(isAdmin || state.isOrgAdmin || state.canBroadcastLine));
+  // LINE Groups & Broadcast nav permission (Desktop + Mobile + sub-tabs)
+  const canLineAdmin = !!(isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || isAdmin);
+  const canLineBroadcast = !!(isSuperAdmin || state.isOrgOwner || state.canBroadcastLine);
+  _toggleBoth('nav-line-groups', canLineAdmin || canLineBroadcast);
+  if ($('lineTabGroups')) $('lineTabGroups').classList.toggle('hidden', !canLineAdmin);
+  if ($('lineTabCard')) $('lineTabCard').classList.toggle('hidden', !canLineAdmin);
+  if ($('lineTabBot')) $('lineTabBot').classList.toggle('hidden', !canLineAdmin);
+  if ($('lineTabSend')) $('lineTabSend').classList.toggle('hidden', !(canLineAdmin || canLineBroadcast));
+
+  // HR Leave Approval tab directly inside #view-leave (unlocks non-admin HR with can_manage_leave)
+  const canApproveLeave = !!(isSuperAdmin || state.isOrgOwner || state.canManageLeave);
+  const leaveApproveTab = $('leaveApproveTab');
+  if (leaveApproveTab) leaveApproveTab.classList.toggle('hidden', !canApproveLeave);
+  const leaveApproveQuick = $('leaveApproveQuickBtn');
+  if (leaveApproveQuick) leaveApproveQuick.classList.toggle('hidden', !canApproveLeave);
+  if (!canApproveLeave && $('leaveApproveCard') && !$('leaveApproveCard').classList.contains('hidden')) {
+    $('leaveApproveCard').classList.add('hidden');
+    $('leaveMine')?.classList.remove('hidden');
+  }
+
+  // HR Attendance Management tab directly inside #view-attendance (unlocks non-admin HR with can_manage_attendance)
+  const canManageAtt = !!(isSuperAdmin || state.isOrgOwner || state.canManageAttendance);
+  if ($('attViewTabs')) $('attViewTabs').classList.toggle('hidden', !canManageAtt);
+  if ($('attHrTab')) $('attHrTab').classList.toggle('hidden', !canManageAtt);
+  if (!canManageAtt && $('attHrManageCard') && !$('attHrManageCard').classList.contains('hidden')) {
+    $('attHrManageCard').classList.add('hidden');
+    $('attMinePane')?.classList.remove('hidden');
   }
 
   // Per-org custom category manager buttons (Org Admin / Owner / SuperAdmin)
@@ -4151,7 +4194,8 @@ function _isCurrentViewStillAllowed() {
   if (v === 'dashboard' || v === 'wht' || v === 'drive') return full || !!state.canViewFinancial;
   if (v === 'quotation' || v === 'crm') return full || !!state.canManageSales;
   if (v === 'salary-cert') return full || !!state.canIssueSalaryCert;
-  if (v === 'viz' || v === 'kb') return full || !!state.canViewKB;
+  if (v === 'viz' || v === 'kb' || v === 'wiki') return full || !!state.canViewKB;
+  if (v === 'plan') return full || !!state.isOrgAdmin;
   if (v === 'org') return full || !!state.isOrgAdmin || !!state.isAdmin;
   if (v === 'line-groups') return full || !!state.isOrgAdmin || !!state.isAdmin || !!state.canBroadcastLine;
   if (v === 'admin' || v === 'super-admin' || v === 'reconciliation') return !!state.isSuperAdmin;
@@ -9530,10 +9574,77 @@ function canSeeTeamLeaveCalendar() {
   return !!(state.isSuperAdmin || state.isOrgOwner || state.canViewLeaveCalendar || state.isTeamLead);
 }
 
+let _leaveApproveCache = [];
+async function loadLeaveApprovePane() {
+  const listEl = $('leaveApproveList');
+  if (!listEl) return;
+  if (!(state.isSuperAdmin || state.isOrgOwner || state.canManageLeave)) {
+    listEl.innerHTML = '<p class="ui-empty">คุณไม่มีสิทธิ์อนุมัติคำขอลา</p>';
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/admin/leave/all');
+    if (!res.ok) throw new Error(res.error || 'โหลดข้อมูลไม่สำเร็จ');
+    _leaveApproveCache = res.leaves || [];
+    const pendingCnt = _leaveApproveCache.filter(l => l.status === 'pending').length;
+    if ($('leaveApproveBadge')) $('leaveApproveBadge').textContent = pendingCnt ? `(${pendingCnt})` : '';
+    renderLeaveApprovePane();
+  } catch (e) {
+    listEl.innerHTML = `<p class="ui-empty">เปิดคำขอลาไม่ได้: ${escHtml(e.message)}</p>`;
+  }
+}
+window.loadLeaveApprovePane = loadLeaveApprovePane;
+
+function renderLeaveApprovePane() {
+  const listEl = $('leaveApproveList');
+  if (!listEl) return;
+  const st = ($('leaveApproveStatusFilter')?.value || '').trim();
+  const q = ($('leaveApproveSearch')?.value || '').trim().toLowerCase();
+  const items = _leaveApproveCache.filter(l =>
+    (!st || l.status === st) &&
+    (!q || [l.display_name, l.username, l.reason, l.department, l.type].join(' ').toLowerCase().includes(q))
+  );
+  const fmtD = s => s ? new Date(`${s}T00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) : '';
+  listEl.innerHTML = items.map(l => `
+    <div class="ui-row wrap">
+      <span class="grow">
+        <b>${escHtml(l.display_name || l.username)} <span class="ui-tag">${escHtml(leaveTypeName(l.type))}</span></b>
+        <small>${fmtD(l.start_date)}${l.end_date && l.end_date !== l.start_date ? ` – ${fmtD(l.end_date)}` : ''}${l.duration_days ? ` (${l.duration_days} วัน)` : ''}${l.department ? ` · ${escHtml(l.department)}` : ''}</small>
+        ${l.reason ? `<small>${escHtml(l.reason)}</small>` : ''}
+      </span>
+      ${l.status === 'pending' ? `
+        <button type="button" class="ui-btn danger" onclick="decideLeaveFromPane(${Number(l.id)}, 'rejected')">ไม่อนุมัติ</button>
+        <button type="button" class="ui-btn main" onclick="decideLeaveFromPane(${Number(l.id)}, 'approved')">อนุมัติ</button>`
+      : `<span class="ui-tag ${l.status === 'approved' ? 'ok' : 'bad'}">${l.status === 'approved' ? 'อนุมัติแล้ว' : 'ไม่อนุมัติ'}</span>`}
+    </div>`).join('') || '<p class="ui-empty">ไม่พบคำขอลาที่ตรงกับเงื่อนไข</p>';
+}
+window.renderLeaveApprovePane = renderLeaveApprovePane;
+
+async function decideLeaveFromPane(id, status) {
+  if (status === 'rejected' && !await showConfirm('ไม่อนุมัติการลา', 'พนักงานจะได้รับแจ้งเตือน', { confirmText: 'ไม่อนุมัติ', type: 'danger' })) return;
+  try {
+    const res = await apiFetch('/api/admin/leave/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, status })
+    });
+    if (!res.ok) throw new Error(res.error || 'บันทึกไม่สำเร็จ');
+    toast('บันทึกผลพิจารณาแล้ว', 'success');
+    await loadLeaveApprovePane();
+    if (canSeeTeamLeaveCalendar()) loadTeamLeaveCalendar();
+  } catch (e) {
+    toast(e.message || 'บันทึกไม่สำเร็จ', 'error');
+  }
+}
+window.decideLeaveFromPane = decideLeaveFromPane;
+
 async function loadLeaveData() {
   await loadMyLeaves();
   if (canSeeTeamLeaveCalendar()) {
     await loadTeamLeaveCalendar();
+  }
+  if (state.isSuperAdmin || state.isOrgOwner || state.canManageLeave) {
+    loadLeaveApprovePane();
   }
   initLeaveForm();
 }
