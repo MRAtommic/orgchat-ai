@@ -27,7 +27,7 @@ function expError(msg) {
   if (/เชื่อมต่อ Google/.test(text)) {
     expNotice(`<h2>ยังไม่ได้เชื่อมต่อ Google</h2>
       <p>หน้านี้อ่านรายจ่ายจาก Google Sheets ขององค์กร เชื่อมต่อครั้งเดียวแล้วตัวเลขจะขึ้นเอง</p>
-      ${state.isAdmin || state.isOrgAdmin ? `<button type="button" class="ui-btn main" onclick="showView('org'); switchOrgTab('google')">เชื่อมต่อ Google</button>` : '<p>แจ้งผู้ดูแลองค์กรให้เชื่อมต่อในหน้าจัดการองค์กร</p>'}`);
+      ${state.isAdmin || state.isOrgAdmin ? `<button type="button" class="ui-btn main" onclick="showView('org'); switchOrgTab('connect')">เชื่อมต่อ Google</button>` : '<p>แจ้งผู้ดูแลองค์กรให้เชื่อมต่อในหน้าจัดการองค์กร</p>'}`);
   } else {
     expNotice(`<h2>โหลดรายจ่ายไม่สำเร็จ</h2><p>${escHtml(text)}</p><button type="button" class="ui-btn" onclick="loadDashboardData()">ลองใหม่</button>`);
   }

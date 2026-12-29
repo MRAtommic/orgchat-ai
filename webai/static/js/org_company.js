@@ -387,7 +387,7 @@ if (_loginBlocked) {
 
 Object.entries({
   members: loadOrgMembers, departments: loadOrgDepartments, tree: openOrgTree, leave: refreshAdminLeaves,
-  attendance: () => { loadOrgAttendance(); loadAttendanceSummary(); loadAttendanceSettings(); },
+  attendance: loadAttendanceSettings,
   approvals: loadOrgApprovals, business: loadOrgBusinessProfile, announcements: loadOrgAnnouncements,
   categories: loadCustomCategoriesAndRules, access: loadOrgAccess, connect: loadOrgConnections,
   overview: loadOrgOverview, security: loadOrgSecurity, logs: loadOrgAudit,

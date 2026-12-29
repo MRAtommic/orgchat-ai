@@ -7,7 +7,21 @@ let _orgMembersLoaded = false;
 
 const orgPane = name => $(`orgTabContent-${name}`);
 const ORG_TAB_ALIAS = { google: 'connect', peak: 'connect', lifecycle: 'members' }; // ชื่อเดิมที่ลิงก์เก่ายังใช้
-const switchOrgTab = tab => showPane(`orgTabContent-${ORG_TAB_ALIAS[tab] || tab}`);
+function switchOrgTab(tab) {
+  // แท็บที่ย้ายไปรวมกับหน้าเฉพาะทางแล้ว — redirect อย่างปลอดภัยไม่ให้ลิงก์เก่าพัง
+  if (tab === 'leave') {
+    showView('leave');
+    if (typeof showPane === 'function') showPane('leaveApproveCard');
+    if (typeof loadLeaveApprovePane === 'function') loadLeaveApprovePane();
+    return;
+  }
+  if (tab === 'approvals' || tab === 'categories') {
+    showView('dashboard');
+    if (typeof switchTab === 'function') switchTab(tab === 'approvals' ? 'approvals' : 'expense_cats');
+    return;
+  }
+  showPane(`orgTabContent-${ORG_TAB_ALIAS[tab] || tab}`);
+}
 
 // โหลดข้อมูลแล้ววาดลงกล่อง ถ้าโหลดไม่ได้บอกเหตุผลในกล่องนั้น
 async function fillBox(box, url, render) {
@@ -697,6 +711,7 @@ let _orgAttList = [];
 const ATT_LABEL = { on_time: ['ok', 'ตรงเวลา'], present: ['ok', 'มาแล้ว'], late: ['warn', 'มาสาย'], outside_geofence: ['warn', 'นอกพื้นที่'], manual_admin: ['', 'ผู้ดูแลลงให้'], absent: ['', 'ยังไม่ลงเวลา'] };
 
 async function loadOrgAttendance(date = _orgAttDate) {
+  if (!$('orgAttDateInput') || !$('orgAttList')) return;
   _orgAttDate = date || localDateStr();
   $('orgAttDateInput').value = _orgAttDate;
   try {
@@ -767,6 +782,7 @@ function exportOrgAttendanceCSV() {
 }
 
 function loadAttendanceSummary() {
+  if (!$('attSumMonth') || !$('attSummary')) return Promise.resolve();
   $('attSumMonth').value ||= localDateStr().slice(0, 7);
   return fillBox($('attSummary'), `/api/org/attendance/summary?month=${$('attSumMonth').value}`, ({ totals: t, employees, days }) => `
     ${numbers([['ลงเวลา', `${t.people} / ${t.members} คน`], ['ตรงเวลา', `${t.on_time_pct}%`], ['มาสาย', `${t.late} ครั้ง`], ['นอกพื้นที่', `${t.outside} ครั้ง`], ['ทำงานรวม', `${t.hours} ชม.`]])}

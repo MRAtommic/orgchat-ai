@@ -65,11 +65,13 @@
 /* ── แฟ้มสี: เมนูแต่ละหมวดมีสีของตัวเอง ใช้ที่เมนูซ้ายและแถบหัวหน้าจอ ── */
 .g-main { --band: #dce8ff; --ink: #173f95 !important; --pic: #2563eb; }
 .g-work { --band: #cfeee4; --ink: #0b5a45 !important; --pic: #0f8a68; }
+.g-sales { --band: #d4f1ff; --ink: #0b4f71 !important; --pic: #0284c7; }
 .g-money { --band: #ffe5b8; --ink: #7a4300 !important; --pic: #d98a12; }
 .g-know { --band: #e5dcff; --ink: #4b2aa0 !important; --pic: #7452d6; }
 .g-admin { --band: #dde3ec; --ink: #2f3c52 !important; --pic: #5b6b85; }
 .dark .g-main { --band: #1c2b4b; --ink: #bcd2ff !important; }
 .dark .g-work { --band: #12372d; --ink: #a5e5d0 !important; }
+.dark .g-sales { --band: #103247; --ink: #99dfff !important; }
 .dark .g-money { --band: #40300f; --ink: #ffd699 !important; }
 .dark .g-know { --band: #2d2554; --ink: #d3c6ff !important; }
 .dark .g-admin { --band: #29303b; --ink: #cdd6e4 !important; }
@@ -86,6 +88,15 @@
 .ui.ui .ui-wrap > .ui-head { z-index: 10; min-height: 84px; margin: 0; padding: 12px var(--gr) 12px var(--gl); background: var(--band) !important; color: var(--ink); }
 .ui-wrap > .ui-head h1 { --fs: 1.75rem; line-height: 1.3; }
 .ui-wrap > .ui-head small { color: inherit; }
+/* แถบสลับหน้าย่อยภายใน Hub เดียวกัน (Finance / HR / Super Admin) */
+.hub-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--page) 45%, transparent); }
+.hub-pills button { min-height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: 500 13.5px/1 'Prompt', 'Anuphan', system-ui, sans-serif; cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
+.hub-pills button:hover { background: color-mix(in srgb, var(--page) 65%, transparent); }
+.hub-pills button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.sa-hub-bar { display: flex; align-items: center; gap: 6px; padding: 6px 16px; background: #0c1220; border-bottom: 1px solid rgba(255, 255, 255, .1); flex: none; }
+.sa-hub-bar button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: #94a3b8; font: 500 13.5px/1 'Prompt', 'Anuphan', system-ui, sans-serif; cursor: pointer; transition: background .15s, color .15s; }
+.sa-hub-bar button:hover { background: rgba(255, 255, 255, .08); color: #f8fafc; }
+.sa-hub-bar button.active { background: #1e293b; color: #ffffff; }
 .ui-wrap > .ui-head:has(+ .ui-tabs) { min-height: 72px; padding-bottom: 8px; }
 /* แท็บต่อจากหัวหน้าจอเป็นลิ้นแฟ้ม แท็บที่เปิดอยู่ต่อเป็นแผ่นเดียวกับหน้า */
 .ui-wrap > .ui-head + .ui-tabs { z-index: 10; gap: 0; margin: -20px 0 0; padding: 0 var(--gr) 0 calc(var(--gl) - 12px); background: var(--band); }

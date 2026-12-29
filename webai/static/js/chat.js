@@ -657,17 +657,15 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     navOrg.classList.toggle('hidden', !(state.isOrgAdmin || isAdmin));
   }
 
-  // nav-salary-cert (หนังสือรับรองเงินเดือน): แสดงตามสิทธิ์จริง (Super Admin / Owner / หรือผู้ที่มี can_issue_salary_cert)
+  // หนังสือรับรองเงินเดือน: ย้ายมาเป็นแท็บในหน้าลางาน (แสดงเฉพาะผู้มีสิทธิ์)
   const canSalaryCert = isSuperAdmin || state.isOrgOwner || state.canIssueSalaryCert;
-  const navSalaryCert = $('nav-salary-cert');
-  if (navSalaryCert) navSalaryCert.classList.toggle('hidden', !canSalaryCert);
-  const navSalaryCertMobile = $('nav-salary-cert-mobile');
-  if (navSalaryCertMobile) navSalaryCertMobile.classList.toggle('hidden', !canSalaryCert);
+  const leaveSalaryCertTab = $('leaveSalaryCertTab');
+  if (leaveSalaryCertTab) leaveSalaryCertTab.classList.toggle('hidden', !canSalaryCert);
 
   // แสดงหมวด "ผู้ดูแล" หากมีสิทธิ์ใดๆ ในหมวดนี้อย่างน้อย 1 เมนู
   const navGroupAdmin = $('nav-group-admin');
   if (navGroupAdmin) {
-    const showAdminGroup = isSuperAdmin || state.isOrgAdmin || state.isOrgOwner || state.canIssueSalaryCert || state.canBroadcastLine;
+    const showAdminGroup = isSuperAdmin || state.isOrgAdmin || state.isOrgOwner || state.canBroadcastLine;
     navGroupAdmin.classList.toggle('hidden', !showAdminGroup);
   }
 
@@ -685,32 +683,31 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     if (m) m.classList.toggle('hidden', !show);
   };
   _toggleBoth('nav-kb', canKbView);
-  _toggleBoth('nav-wiki', canKbView);
   _toggleBoth('nav-viz', canKbView);
   _toggleBoth('nav-reply-assistant', canReplyAst);
   _toggleBoth('nav-dashboard', canFinancial);
-  _toggleBoth('nav-wht', canFinancial);
-  _toggleBoth('nav-drive', canFinancial);
   _toggleBoth('nav-quotation', canSales);
   _toggleBoth('nav-crm', canSales);
   _toggleBoth('nav-receipt-replacement', canReceiptRepl);
   _toggleBoth('nav-plan', isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
 
+  const showSalesGroup = canSales || canReplyAst || isSuperAdmin;
+  const navSalesGroup = $('nav-group-sales');
+  if (navSalesGroup) navSalesGroup.classList.toggle('hidden', !showSalesGroup);
+  if ($('mobile-group-sales-title')) $('mobile-group-sales-title').classList.toggle('hidden', !showSalesGroup);
+  if ($('mobile-group-sales')) $('mobile-group-sales').classList.toggle('hidden', !showSalesGroup);
+
   const navKnowGroup = $('nav-group-know');
-  if (navKnowGroup) navKnowGroup.classList.toggle('hidden', !(canKbView || canFinancial || canReplyAst));
+  if (navKnowGroup) navKnowGroup.classList.toggle('hidden', !canKbView);
+  if ($('mobile-group-know-title')) $('mobile-group-know-title').classList.toggle('hidden', !canKbView);
+  if ($('mobile-group-know')) $('mobile-group-know').classList.toggle('hidden', !canKbView);
 
   const wikiWriteBtn = $('wikiWriteBtn');
   if (wikiWriteBtn) wikiWriteBtn.classList.toggle('hidden', !canKbEdit);
   const wikiEditBtn = $('wikiEditBtn');
   if (wikiEditBtn) wikiEditBtn.classList.toggle('hidden', !canKbEdit);
 
-  // Financial sub-tabs inside #view-org (respect can_view_financial even for non-owner Org Admin)
-  const orgAppTab = $('orgNavTab-approvals');
-  if (orgAppTab) orgAppTab.classList.toggle('hidden', !canFinancial);
-  const orgCatTab = $('orgNavTab-categories');
-  if (orgCatTab) orgCatTab.classList.toggle('hidden', !canFinancial);
-
-  const showMoneyGroup = canFinancial || canSales || canReceiptRepl || isSuperAdmin;
+  const showMoneyGroup = canFinancial || canReceiptRepl || isSuperAdmin;
   const navMoneyGroup = $('nav-group-money');
   if (navMoneyGroup) navMoneyGroup.classList.toggle('hidden', !showMoneyGroup);
   const mobMoneyTitle = $('mobile-group-money-title');
@@ -948,8 +945,14 @@ function switchView(viewId) {
     });
   }
 
-  // Cross-view nav highlighting (views merged into parent nav item)
-  const _crossNavMap = { 'csv-explorer': 'nav-viz', 'search': 'nav-kb', 'summary': 'nav-kb', 'crawler': 'nav-kb', 'stats': 'nav-admin' };
+  // Cross-view nav highlighting (views merged into parent hub nav item)
+  const _crossNavMap = {
+    'csv-explorer': 'nav-viz',
+    'search': 'nav-kb', 'summary': 'nav-kb', 'crawler': 'nav-kb', 'wiki': 'nav-kb',
+    'wht': 'nav-dashboard', 'drive': 'nav-dashboard',
+    'salary-cert': 'nav-leave',
+    'admin': 'nav-super-admin', 'stats': 'nav-super-admin',
+  };
   if (_crossNavMap[viewId]) {
     const _crossBtn = document.getElementById(_crossNavMap[viewId]);
     if (_crossBtn) _crossBtn.classList.add('active');
@@ -977,7 +980,7 @@ function switchView(viewId) {
   // Update mobile header title
   const _VIEW_TITLES = {
     home: 'หน้าหลัก', chat: 'AI แชท', kb: 'คลังความรู้', calendar: 'ปฏิทิน',
-    feed: 'ฟีดทีม', dashboard: 'รายจ่ายองค์กร', quotation: 'ใบเสนอราคา',
+    feed: 'ฟีดทีม', dashboard: 'การเงินองค์กร', quotation: 'ใบเสนอราคา',
     wht: 'ภงด. WHT', 'receipt-replacement': 'ใบแทนใบเสร็จ', crm: 'CRM ลูกค้า',
     'reply-assistant': 'ช่วยตอบแชทลูกค้า',
     kanban: 'Kanban Board', meetings: 'บันทึกประชุม', viz: 'วิเคราะห์ข้อมูล',
