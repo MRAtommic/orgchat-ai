@@ -658,10 +658,8 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     navOrg.classList.toggle('hidden', !(state.isOrgAdmin || isAdmin));
   }
 
-  // หนังสือรับรองเงินเดือน: ย้ายมาเป็นแท็บในหน้าลางาน (แสดงเฉพาะผู้มีสิทธิ์)
+  // หนังสือรับรองเงินเดือน: เมนูอิสระใต้หมวดงานและทีม (แสดงเฉพาะผู้มีสิทธิ์และเมื่อโมดูลเปิดใช้งาน)
   const canSalaryCert = isSuperAdmin || state.isOrgOwner || state.canIssueSalaryCert;
-  const leaveSalaryCertTab = $('leaveSalaryCertTab');
-  if (leaveSalaryCertTab) leaveSalaryCertTab.classList.toggle('hidden', !canSalaryCert);
 
   // แสดงหมวด "ผู้ดูแล" หากมีสิทธิ์ใดๆ ในหมวดนี้อย่างน้อย 1 เมนู
   const navGroupAdmin = $('nav-group-admin');
@@ -684,6 +682,7 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     if (m) m.classList.toggle('hidden', !show);
   };
   const _modOn = mod => !(state.disabledModules && state.disabledModules.has(mod));
+  _toggleBoth('nav-salary-cert', canSalaryCert && _modOn('salary-cert'));
   _toggleBoth('nav-kanban', _modOn('kanban'));
   _toggleBoth('nav-meetings', _modOn('meetings'));
   _toggleBoth('nav-whiteboard', _modOn('whiteboard'));
@@ -729,13 +728,17 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   if ($('lineTabBot')) $('lineTabBot').classList.toggle('hidden', !canLineAdmin);
   if ($('lineTabSend')) $('lineTabSend').classList.toggle('hidden', !(canLineAdmin || canLineBroadcast));
 
-  // HR Leave Approval tab directly inside #view-leave (unlocks non-admin HR with can_manage_leave)
+  // อนุมัติคำขอลา: Admin/Owner ใช้ใน "จัดการองค์กร → อนุมัติการลา" เป็นหลัก · HR ที่ไม่ใช่ Admin ยังใช้แท็บใน #view-leave ได้
   const canApproveLeave = !!(isSuperAdmin || state.isOrgOwner || state.canManageLeave);
+  const canOpenOrg = !!(isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || isAdmin);
+  const orgLeaveTab = $('orgNavTab-leave');
+  if (orgLeaveTab) orgLeaveTab.classList.toggle('hidden', !canApproveLeave);
+  const showLeaveTabInLeaveView = canApproveLeave && !canOpenOrg;
   const leaveApproveTab = $('leaveApproveTab');
-  if (leaveApproveTab) leaveApproveTab.classList.toggle('hidden', !canApproveLeave);
+  if (leaveApproveTab) leaveApproveTab.classList.toggle('hidden', !showLeaveTabInLeaveView);
   const leaveApproveQuick = $('leaveApproveQuickBtn');
-  if (leaveApproveQuick) leaveApproveQuick.classList.toggle('hidden', !canApproveLeave);
-  if (!canApproveLeave && $('leaveApproveCard') && !$('leaveApproveCard').classList.contains('hidden')) {
+  if (leaveApproveQuick) leaveApproveQuick.classList.toggle('hidden', !showLeaveTabInLeaveView);
+  if (!showLeaveTabInLeaveView && $('leaveApproveCard') && !$('leaveApproveCard').classList.contains('hidden')) {
     $('leaveApproveCard').classList.add('hidden');
     $('leaveMine')?.classList.remove('hidden');
   }
@@ -960,7 +963,6 @@ function switchView(viewId) {
     'csv-explorer': 'nav-viz',
     'search': 'nav-kb', 'summary': 'nav-kb', 'crawler': 'nav-kb', 'wiki': 'nav-kb',
     'wht': 'nav-dashboard', 'drive': 'nav-dashboard',
-    'salary-cert': 'nav-leave',
     'admin': 'nav-super-admin', 'stats': 'nav-super-admin',
   };
   if (_crossNavMap[viewId]) {
@@ -4201,6 +4203,7 @@ function initSocket() {
 }
 
 const _VIEW_TO_MODULE = {
+  'salary-cert': 'salary-cert',
   kanban: 'kanban', meetings: 'meetings', whiteboard: 'whiteboard',
   crm: 'crm', quotation: 'quotation', 'reply-assistant': 'reply-assistant',
   dashboard: 'dashboard', wht: 'dashboard', drive: 'dashboard',

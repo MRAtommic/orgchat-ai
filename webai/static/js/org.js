@@ -8,13 +8,7 @@ let _orgMembersLoaded = false;
 const orgPane = name => $(`orgTabContent-${name}`);
 const ORG_TAB_ALIAS = { google: 'connect', peak: 'connect', lifecycle: 'members' }; // ชื่อเดิมที่ลิงก์เก่ายังใช้
 function switchOrgTab(tab) {
-  // แท็บที่ย้ายไปรวมกับหน้าเฉพาะทางแล้ว — redirect อย่างปลอดภัยไม่ให้ลิงก์เก่าพัง
-  if (tab === 'leave') {
-    showView('leave');
-    if (typeof showPane === 'function') showPane('leaveApproveCard');
-    if (typeof loadLeaveApprovePane === 'function') loadLeaveApprovePane();
-    return;
-  }
+  // แท็บการเงินที่ย้ายไปรวมกับหน้าการเงินองค์กรแล้ว — redirect อย่างปลอดภัยไม่ให้ลิงก์เก่าพัง
   if (tab === 'approvals' || tab === 'categories') {
     showView('dashboard');
     if (typeof switchTab === 'function') switchTab(tab === 'approvals' ? 'approvals' : 'expense_cats');

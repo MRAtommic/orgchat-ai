@@ -27,6 +27,7 @@ _MOD_CACHE: dict = {}
 _CACHE_TTL = 30
 
 TOGGLEABLE_MODULES = (
+    "salary-cert",
     "kanban",
     "meetings",
     "whiteboard",
@@ -39,6 +40,7 @@ TOGGLEABLE_MODULES = (
 )
 
 MODULE_CATALOG = [
+    {"id": "salary-cert", "group": "งานและทีม", "label": "หนังสือรับรองเงินเดือน", "desc": "ออกเอกสารหนังสือรับรองเงินเดือน PDF และเก็บประวัติ"},
     {"id": "kanban", "group": "งานและทีม", "label": "กระดานงาน (Kanban)", "desc": "ติดตามงานเป็นบอร์ดและมอบหมายงานในทีม"},
     {"id": "meetings", "group": "งานและทีม", "label": "บันทึกประชุม AI", "desc": "ถอดเสียงและสรุปรายงานการประชุมอัตโนมัติ"},
     {"id": "whiteboard", "group": "งานและทีม", "label": "ไวท์บอร์ด", "desc": "กระดานวาดผังและระดมสมองร่วมกัน"},

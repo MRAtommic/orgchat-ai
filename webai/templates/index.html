@@ -515,6 +515,7 @@
         <details name="nav" class="g-work">
           <summary title="งานและทีม"><i data-lucide="briefcase"></i><span>งานและทีม</span></summary>
           {{ nav('leave', 'umbrella', 'ลางาน') }}
+          {{ nav('salary-cert', 'badge-check', 'หนังสือรับรองเงินเดือน', '' if (is_org_admin or is_admin or is_superadmin) else 'hidden') }}
           {{ nav('kanban', 'square-kanban', 'กระดานงาน') }}
           {{ nav('meetings', 'mic', 'บันทึกประชุม') }}
           {{ nav('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด') }}
@@ -1155,7 +1156,6 @@
               <button type="button" class="active" data-pane="leaveMine">ขอลา</button>
               <button type="button" class="hidden" data-pane="leaveCalendarCard" id="leaveCalendarTitle">ปฏิทินวันลา</button>
               <button type="button" class="hidden" data-pane="leaveApproveCard" id="leaveApproveTab" onclick="loadLeaveApprovePane()">อนุมัติคำขอลา <span id="leaveApproveBadge"></span></button>
-              <button type="button" class="hidden" id="leaveSalaryCertTab" onclick="showView('salary-cert')">หนังสือรับรองเงินเดือน</button>
             </div>
 
             <div class="ui-cols half" id="leaveMine">
@@ -1390,7 +1390,7 @@
             <div class="side-cols">
               <nav class="ui-tabs" aria-label="หมวดของหน้าจัดการองค์กร">
                 {% for group, items in [
-                  ('คน', [('members', 'สมาชิก', 'users'), ('departments', 'แผนก', 'layers'), ('tree', 'ผังองค์กร', 'network')]),
+                  ('คน', [('members', 'สมาชิก', 'users'), ('departments', 'แผนก', 'layers'), ('tree', 'ผังองค์กร', 'network'), ('leave', 'อนุมัติการลา', 'calendar-off')]),
                   ('บริษัท', [('business', 'ข้อมูลบริษัท', 'building-2'), ('modules', 'โมดูลที่เปิดใช้', 'layout-grid'), ('attendance', 'จุดเช็กอิน & เวลางาน', 'map-pin'), ('announcements', 'ประกาศ', 'megaphone'), ('access', 'สิทธิ์เอกสาร', 'folder-lock'), ('connect', 'การเชื่อมต่อ', 'plug')]),
                   ('ความปลอดภัย', [('overview', 'ภาพรวมและ AI', 'shield-check'), ('security', 'นโยบาย', 'lock'), ('logs', 'บันทึกกิจกรรม', 'history')])] %}
                 <small>{{ group }}</small>
@@ -2082,10 +2082,6 @@
       <div class="ui-wrap fit">
         <header class="ui-head">
           <h1>หนังสือรับรองเงินเดือน</h1>
-          <div class="hub-pills" role="tablist" aria-label="หมวดลางานและ HR">
-            <button type="button" onclick="showView('leave')">ลางาน & ปฏิทิน</button>
-            <button type="button" class="active" aria-current="page">หนังสือรับรองเงินเดือน</button>
-          </div>
           <button type="button" class="ui-btn" onclick="salaryCertExport('drive', this)">บันทึกและเก็บลง Drive</button>
           <button type="button" class="ui-btn main" onclick="salaryCertExport('save', this)">ดาวน์โหลด PDF</button>
         </header>
@@ -2833,7 +2829,7 @@
       {%- endmacro %}
       {% for group, title, items in [
         ('main', 'ทั่วไป', [('attendance', 'clock', 'ลงเวลา'), ('feed', 'newspaper', 'ฟีดทีม'), ('notifications', 'bell', 'แจ้งเตือน')]),
-        ('work', 'งานและทีม', [('leave', 'umbrella', 'ลางาน'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด')]),
+        ('work', 'งานและทีม', [('leave', 'umbrella', 'ลางาน'), ('salary-cert', 'badge-check', 'ใบรับรองเงินเดือน'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด')]),
         ('sales', 'ขายและลูกค้า', [('crm', 'contact', 'ลูกค้า'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า')]),
         ('money', 'การเงินและบัญชี', [('dashboard', 'chart-pie', 'การเงินองค์กร'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ')]),
         ('know', 'ความรู้และข้อมูล', [('kb', 'database', 'คลังความรู้'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')])] %}
@@ -2918,12 +2914,12 @@
   <script src="/static/js/core.js?v=20261228fix1"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20261229u5"></script>
+  <script src="/static/js/chat.js?v=20261229u6"></script>
   <script src="/static/js/teamwork.js?v=20261229u3"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=20261229u3"></script>
-  <script src="/static/js/org.js?v=20261229u4"></script>
+  <script src="/static/js/org.js?v=20261229u5"></script>
   <script src="/static/js/org_company.js?v=20261229u5"></script>
   <script src="/static/js/line-oa.js?v=20261229u3"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>
