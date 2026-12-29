@@ -582,6 +582,8 @@ async function loadStatus() {
     state.canManageSales = !!data.can_manage_sales;
     state.canClaimExpense = data.can_claim_expense !== false;
     state.canManageLeave = !!data.can_manage_leave;
+    state.canViewLeaveCalendar = !!data.can_view_leave_calendar;
+    state.isTeamLead = !!data.is_team_lead;
     state.canBroadcastLine = !!data.can_broadcast_line;
     state.canManagePeak = !!data.can_manage_peak;
     state.canIssueSalaryCert = !!data.can_issue_salary_cert;
@@ -699,6 +701,34 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   const navLineGroups = $('nav-line-groups');
   if (navLineGroups) {
     navLineGroups.classList.toggle('hidden', !(isAdmin || state.isOrgAdmin || state.canBroadcastLine));
+  }
+
+  // Per-org custom category manager buttons (Org Admin / Owner / SuperAdmin)
+  const canManageCats = !!(isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
+  const manageFeedBtn = $('manageFeedCatsBtn');
+  if (manageFeedBtn) manageFeedBtn.classList.toggle('hidden', !canManageCats);
+  const manageCalBtn = $('manageCalendarCatsBtn');
+  if (manageCalBtn) manageCalBtn.classList.toggle('hidden', !canManageCats);
+
+  // Leave Calendar tab permission (SuperAdmin / Owner / can_view_leave_calendar / Team Lead)
+  const canLeaveCal = !!(isSuperAdmin || state.isOrgOwner || state.canViewLeaveCalendar || state.isTeamLead);
+  const leaveCalTab = $('leaveCalendarTitle');
+  const leaveCalCard = $('leaveCalendarCard');
+  if (leaveCalTab) {
+    leaveCalTab.classList.toggle('hidden', !canLeaveCal);
+    if (canLeaveCal && !isSuperAdmin && !state.isOrgOwner && !state.canViewLeaveCalendar && state.isTeamLead) {
+      leaveCalTab.textContent = 'ปฏิทินวันลาทีมของฉัน';
+    } else if (canLeaveCal) {
+      leaveCalTab.textContent = 'ปฏิทินวันลาของทีม';
+    }
+  }
+  if (!canLeaveCal && leaveCalCard && !leaveCalCard.classList.contains('hidden')) {
+    leaveCalCard.classList.add('hidden');
+    const leaveMine = $('leaveMine');
+    if (leaveMine) leaveMine.classList.remove('hidden');
+    const mineBtn = document.querySelector('#view-leave .ui-tabs [data-pane="leaveMine"]');
+    if (mineBtn) mineBtn.classList.add('active');
+    if (leaveCalTab) leaveCalTab.classList.remove('active');
   }
 }
 
@@ -952,7 +982,8 @@ function switchView(viewId) {
   }
   if (viewId === 'notifications') loadNotifications();
   if (viewId === 'viz') initViz();
-  if (viewId === 'calendar') { loadSchedules(); }
+  if (viewId === 'calendar') { loadContentCategories('calendar'); loadSchedules(); }
+  if (viewId === 'feed') { loadContentCategories('feed'); }
   if (viewId === 'kanban') loadKanbanBoard();
   if (viewId === 'wiki') loadWikiPages();
   if (viewId === 'dashboard') { if (typeof loadDashboardData === 'function') loadDashboardData(); }
@@ -2305,7 +2336,10 @@ if (refreshDigestBtn) {
 async function loadPosts(category = 'All') {
   state.currentFeedCategory = category; // Track active filter for auto-refresh
   try {
-    const data = await apiFetch(`/api/posts?category=${category}`);
+    if (!Array.isArray(_contentCategoriesCache.feed) || _contentCategoriesCache.orgId !== state.orgId) {
+      await loadContentCategories('feed');
+    }
+    const data = await apiFetch(`/api/posts?category=${encodeURIComponent(category)}`);
     state.feedPosts = data.posts || []; // Store in state for easy access during edit
     renderPosts(state.feedPosts);
   } catch (e) {
@@ -2360,7 +2394,308 @@ const FORMAL_REACTIONS = [
   ['sad', '😢', 'เศร้า', 'เศร้า']
 ];
 
-const FEED_CATEGORIES = { General: 'ทั่วไป', Meeting: 'ประชุม', Event: 'กิจกรรม', Task: 'งาน', Holiday: 'วันหยุด' };
+const FEED_CATEGORIES = { General: 'ทั่วไป', Meeting: 'ประชุม', Event: 'กิจกรรม', Task: 'งาน', Holiday: 'วันหยุด', Announcement: 'ประกาศ' };
+const _contentCategoriesCache = { feed: null, calendar: null, orgId: null };
+const _CONTENT_CAT_COLOR_PRESETS = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4', '#64748b'];
+
+function _safeHexColor(c, fallback = '#3b82f6') {
+  return /^#[0-9a-fA-F]{6}$/.test(String(c || '').trim()) ? String(c).trim() : fallback;
+}
+
+function getCategoryMeta(scope, slug) {
+  const list = _contentCategoriesCache[scope] || [];
+  const found = list.find(c => c.slug === slug);
+  if (found) return found;
+  return { slug, label: FEED_CATEGORIES[slug] || slug || '', color: null, is_system: false, is_default: false };
+}
+
+function getCategoryLabel(scope, slug) {
+  return getCategoryMeta(scope, slug).label || FEED_CATEGORIES[slug] || slug || '';
+}
+
+function _customCatChipStyle(scope, slug) {
+  if (['Meeting', 'Task', 'Event', 'Holiday', 'General'].includes(slug)) return '';
+  const meta = getCategoryMeta(scope, slug);
+  if (!meta.color) return '';
+  const hex = _safeHexColor(meta.color);
+  return ` style="border-left:3px solid ${hex};background:color-mix(in srgb, ${hex} 18%, var(--card));"`;
+}
+
+function _syncCategorySelect(selectEl, cats, fallbackSlug) {
+  if (!selectEl || !cats.length) return;
+  const prev = selectEl.value;
+  selectEl.innerHTML = cats.map(c => `<option value="${escHtml(c.slug)}">${escHtml(c.label)}</option>`).join('');
+  if (prev && cats.some(c => c.slug === prev)) {
+    selectEl.value = prev;
+  } else {
+    const def = cats.find(c => c.is_default) || cats.find(c => c.slug === fallbackSlug) || cats[0];
+    if (def) selectEl.value = def.slug;
+  }
+}
+
+function renderContentCategoryUI(scope) {
+  const cats = _contentCategoriesCache[scope] || [];
+  if (!cats.length) return;
+  cats.forEach(c => { FEED_CATEGORIES[c.slug] = c.label; });
+
+  if (scope === 'feed') {
+    const wrap = $('feedFilters');
+    if (wrap) {
+      const activeBtn = wrap.querySelector('.active');
+      const curCat = activeBtn ? activeBtn.dataset.cat : 'All';
+      const nextCat = (curCat === 'All' || cats.some(c => c.slug === curCat)) ? curCat : 'All';
+      wrap.innerHTML = `<button type="button" data-cat="All" class="${nextCat === 'All' ? 'active' : ''}">ทั้งหมด</button>`
+        + cats.map(c => `<button type="button" data-cat="${escHtml(c.slug)}" class="${nextCat === c.slug ? 'active' : ''}">${escHtml(c.label)}</button>`).join('');
+    }
+    _syncCategorySelect($('postCategory'), cats, 'General');
+    _syncCategorySelect($('editPostCategory'), cats, 'General');
+  } else if (scope === 'calendar') {
+    const wrap = $('calendarFilters');
+    if (wrap) {
+      const curCat = state.calendar.categoryFilter || 'all';
+      const nextCat = (curCat === 'all' || cats.some(c => c.slug === curCat)) ? curCat : 'all';
+      state.calendar.categoryFilter = nextCat;
+      wrap.innerHTML = `<button type="button" data-cat="all" class="${nextCat === 'all' ? 'active' : ''}">ทั้งหมด</button>`
+        + cats.map(c => `<button type="button" data-cat="${escHtml(c.slug)}" class="${nextCat === c.slug ? 'active' : ''}">${escHtml(c.label)}</button>`).join('');
+    }
+    _syncCategorySelect($('scheduleCategory'), cats, 'Event');
+  }
+}
+
+async function loadContentCategories(scope, force = false) {
+  if (!['feed', 'calendar'].includes(scope)) return [];
+  if (_contentCategoriesCache.orgId !== state.orgId) {
+    _contentCategoriesCache.feed = null;
+    _contentCategoriesCache.calendar = null;
+    _contentCategoriesCache.orgId = state.orgId;
+  }
+  if (!force && Array.isArray(_contentCategoriesCache[scope])) {
+    renderContentCategoryUI(scope);
+    return _contentCategoriesCache[scope];
+  }
+  try {
+    const res = await apiFetch(`/api/content-categories?scope=${encodeURIComponent(scope)}`);
+    if (res && res.ok && Array.isArray(res.categories)) {
+      _contentCategoriesCache[scope] = res.categories;
+      renderContentCategoryUI(scope);
+      return res.categories;
+    }
+  } catch (e) {
+    console.warn('loadContentCategories failed:', scope, e);
+  }
+  return _contentCategoriesCache[scope] || [];
+}
+window.loadContentCategories = loadContentCategories;
+
+async function openContentCategoryManager(scope) {
+  const isFeed = scope === 'feed';
+  const title = isFeed ? 'จัดการหมวดหมู่ฟีดทีม' : 'จัดการหมวดหมู่ปฏิทิน';
+  const unit = isFeed ? 'โพสต์' : 'รายการ';
+  const cats = await loadContentCategories(scope, true);
+
+  let existing = $('contentCatManagerModal');
+  if (existing) existing.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'contentCatManagerModal';
+  modal.className = 'ui ui-modal';
+  modal.innerHTML = `
+    <div role="dialog" aria-modal="true" aria-labelledby="ccmTitle" style="max-width:560px">
+      <header>
+        <h2 id="ccmTitle">${escHtml(title)}</h2>
+        <button type="button" class="ui-icon" id="ccmCloseBtn" title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body ui-form">
+        <p class="ui-muted" style="margin:0;font-size:.875rem">หมวดหมู่ใช้เฉพาะภายในองค์กรของคุณเท่านั้น หากลบหมวดหมู่ที่มีข้อมูลอยู่ ระบบจะย้ายรายการทั้งหมดไปยังหมวดหมู่ปลายทางให้อัตโนมัติโดยไม่ลบข้อมูล</p>
+        <div id="ccmList" class="ui-list"></div>
+        <hr style="border:0;border-top:1px solid var(--line);margin:8px 0">
+        <form id="ccmAddForm" class="ui-form">
+          <b>เพิ่มหมวดหมู่ใหม่</b>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="text" id="ccmNewLabel" class="ui-input" style="flex:1;min-width:160px" maxlength="40" placeholder="เช่น ประกาศด่วน, นัดลูกค้า, อบรม" required>
+            <input type="color" id="ccmNewColor" value="#3b82f6" title="เลือกสี" style="width:40px;height:38px;border:1px solid var(--field-line);border-radius:8px;padding:2px;background:transparent;cursor:pointer">
+            <button type="submit" class="ui-btn main">เพิ่ม</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap" id="ccmSwatches">
+            ${_CONTENT_CAT_COLOR_PRESETS.map(c => `<button type="button" data-color="${c}" title="${c}" style="width:22px;height:22px;border-radius:50%;border:2px solid var(--card);background:${c};cursor:pointer"></button>`).join('')}
+          </div>
+        </form>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+
+  const closeModal = () => modal.remove();
+  $('ccmCloseBtn').onclick = closeModal;
+  modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+  $('ccmSwatches').onclick = e => {
+    const b = e.target.closest('button[data-color]');
+    if (b) $('ccmNewColor').value = b.dataset.color;
+  };
+
+  const renderList = (items) => {
+    const listEl = $('ccmList');
+    if (!listEl) return;
+    listEl.innerHTML = items.map(c => {
+      const hex = _safeHexColor(c.color);
+      const locked = !!(c.is_system || c.is_default);
+      return `
+        <div class="ui-row" data-cat-id="${Number(c.id)}" style="gap:10px;align-items:center">
+          <span style="width:12px;height:12px;border-radius:50%;background:${hex};flex:none"></span>
+          <span class="grow">
+            <b>${escHtml(c.label)}</b>
+            <small style="margin-left:6px;color:var(--muted)">${Number(c.item_count || 0)} ${unit}${c.is_default ? ' · หมวดเริ่มต้น' : c.is_system ? ' · หมวดระบบ' : ''}</small>
+          </span>
+          <button type="button" class="ui-icon" data-act="edit" data-id="${Number(c.id)}" title="แก้ไขชื่อ/สี" aria-label="แก้ไข"><i data-lucide="pencil"></i></button>
+          ${locked ? '<span class="ui-tag" title="หมวดระบบไม่สามารถลบได้">ล็อก</span>' : `<button type="button" class="ui-icon" data-act="delete" data-id="${Number(c.id)}" title="ลบหมวดหมู่" aria-label="ลบ"><i data-lucide="trash-2"></i></button>`}
+        </div>`;
+    }).join('') || '<p class="ui-empty">ยังไม่มีหมวดหมู่</p>';
+    initIcons();
+  };
+
+  const refreshAfterMutation = async () => {
+    const updated = await loadContentCategories(scope, true);
+    renderList(updated);
+    if (isFeed) {
+      const activeBtn = document.querySelector('#feedFilters .active');
+      await loadPosts(activeBtn ? activeBtn.dataset.cat : 'All');
+    } else {
+      await loadSchedules();
+    }
+  };
+
+  renderList(cats);
+
+  $('ccmAddForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const label = $('ccmNewLabel').value.trim();
+    const color = $('ccmNewColor').value;
+    if (!label) return;
+    try {
+      const res = await apiFetch('/api/content-categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope, label, color })
+      });
+      if (!res.ok) throw new Error(res.error || 'เพิ่มหมวดหมู่ไม่สำเร็จ');
+      $('ccmNewLabel').value = '';
+      toast(`เพิ่มหมวดหมู่ "${label}" แล้ว`, 'success');
+      await refreshAfterMutation();
+    } catch (err) {
+      toast(err.message || 'เพิ่มหมวดหมู่ไม่สำเร็จ', 'error');
+    }
+  };
+
+  $('ccmList').onclick = async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const catId = Number(btn.dataset.id);
+    const items = _contentCategoriesCache[scope] || [];
+    const target = items.find(c => Number(c.id) === catId);
+    if (!target) return;
+
+    if (btn.dataset.act === 'edit') {
+      const editModal = document.createElement('div');
+      editModal.className = 'ui ui-modal';
+      editModal.innerHTML = `
+        <div role="dialog" aria-modal="true" style="max-width:420px">
+          <header><h2>แก้ไขหมวดหมู่</h2><button type="button" class="ui-icon" data-close aria-label="ปิด"><i data-lucide="x"></i></button></header>
+          <form class="body ui-form" id="ccmEditForm">
+            <label>ชื่อหมวดหมู่<input type="text" name="label" class="ui-input" maxlength="40" value="${escHtml(target.label)}" required></label>
+            <label>สีหมวดหมู่<input type="color" name="color" value="${_safeHexColor(target.color)}" style="width:56px;height:36px;border:1px solid var(--field-line);border-radius:8px;padding:2px;background:transparent"></label>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+              <button type="button" class="ui-btn" data-close>ยกเลิก</button>
+              <button type="submit" class="ui-btn main">บันทึก</button>
+            </div>
+          </form>
+        </div>`;
+      document.body.appendChild(editModal);
+      initIcons();
+      editModal.querySelectorAll('[data-close]').forEach(el => { el.onclick = () => editModal.remove(); });
+      editModal.querySelector('#ccmEditForm').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        try {
+          const res = await apiFetch(`/api/content-categories/${catId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ label: String(fd.get('label') || '').trim(), color: String(fd.get('color') || '#3b82f6') })
+          });
+          if (!res.ok) throw new Error(res.error || 'บันทึกไม่สำเร็จ');
+          editModal.remove();
+          toast('บันทึกการแก้ไขหมวดหมู่แล้ว', 'success');
+          await refreshAfterMutation();
+        } catch (err) {
+          toast(err.message || 'บันทึกไม่สำเร็จ', 'error');
+        }
+      };
+      return;
+    }
+
+    if (btn.dataset.act === 'delete') {
+      const others = items.filter(c => Number(c.id) !== catId);
+      const defTarget = others.find(c => c.is_default) || others[0];
+      if (!defTarget) {
+        toast('ไม่สามารถลบหมวดหมู่สุดท้ายได้', 'error');
+        return;
+      }
+      if (Number(target.item_count || 0) > 0) {
+        const delModal = document.createElement('div');
+        delModal.className = 'ui ui-modal';
+        delModal.innerHTML = `
+          <div role="dialog" aria-modal="true" style="max-width:440px">
+            <header><h2>ลบหมวดหมู่ "${escHtml(target.label)}"</h2><button type="button" class="ui-icon" data-close aria-label="ปิด"><i data-lucide="x"></i></button></header>
+            <form class="body ui-form" id="ccmDelForm">
+              <p style="margin:0">หมวดหมู่นี้มี <b>${Number(target.item_count)} ${unit}</b> อยู่ กรุณาเลือกหมวดหมู่ปลายทางเพื่อย้ายรายการทั้งหมดก่อนลบ (ข้อมูลทั้งหมดจะยังอยู่ครบ)</p>
+              <label>ย้าย ${unit} ทั้งหมดไปที่
+                <select name="reassign_to" class="ui-input">
+                  ${others.map(o => `<option value="${escHtml(o.slug)}"${o.slug === defTarget.slug ? ' selected' : ''}>${escHtml(o.label)}</option>`).join('')}
+                </select>
+              </label>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+                <button type="button" class="ui-btn" data-close>ยกเลิก</button>
+                <button type="submit" class="ui-btn main" style="background:var(--error,#ef4444)">ย้ายรายการและลบหมวดหมู่</button>
+              </div>
+            </form>
+          </div>`;
+        document.body.appendChild(delModal);
+        initIcons();
+        delModal.querySelectorAll('[data-close]').forEach(el => { el.onclick = () => delModal.remove(); });
+        delModal.querySelector('#ccmDelForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const reassign_to = new FormData(ev.target).get('reassign_to');
+          try {
+            const res = await apiFetch(`/api/content-categories/${catId}`, {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ reassign_to })
+            });
+            if (!res.ok) throw new Error(res.error || 'ลบไม่สำเร็จ');
+            delModal.remove();
+            toast(`ลบ "${target.label}" และย้าย ${res.moved_count} ${unit} ไปยัง "${res.reassigned_label}" แล้ว`, 'success');
+            await refreshAfterMutation();
+          } catch (err) {
+            toast(err.message || 'ลบหมวดหมู่ไม่สำเร็จ', 'error');
+          }
+        };
+      } else {
+        if (!await showConfirm('ลบหมวดหมู่', `ต้องการลบหมวดหมู่ "${target.label}" ใช่หรือไม่?`, { type: 'danger', confirmText: 'ลบ' })) return;
+        try {
+          const res = await apiFetch(`/api/content-categories/${catId}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reassign_to: defTarget.slug })
+          });
+          if (!res.ok) throw new Error(res.error || 'ลบไม่สำเร็จ');
+          toast(`ลบหมวดหมู่ "${target.label}" แล้ว`, 'success');
+          await refreshAfterMutation();
+        } catch (err) {
+          toast(err.message || 'ลบหมวดหมู่ไม่สำเร็จ', 'error');
+        }
+      }
+    }
+  };
+}
+window.openContentCategoryManager = openContentCategoryManager;
 // ข้อความใต้หัวข้อตอนฟีดว่าง บอกว่าหมวดนั้นไว้โพสต์อะไร
 const FEED_EMPTY_HINTS = {
   All: 'แชร์ข่าว รูป หรือเรื่องที่อยากบอกทีม ทุกคนในองค์กรจะเห็นที่นี่',
@@ -2398,7 +2733,7 @@ function renderPosts(posts) {
         <span class="ui-avatar">${faceHtml(p.avatar_url, p.display_name || p.author)}</span>
         <span class="grow">
           <b>${escHtml(p.display_name || p.author)}</b>
-          <small>${serverDate(p.timestamp).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })} · ${escHtml(FEED_CATEGORIES[p.category] || p.category)}${pinned ? ' · ปักหมุด' : ''}</small>
+          <small>${serverDate(p.timestamp).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })} · ${escHtml(getCategoryLabel('feed', p.category))}${pinned ? ' · ปักหมุด' : ''}</small>
         </span>
         <button type="button" class="ui-icon ${pinned ? 'on' : ''}" onclick="togglePin(${p.id})" title="${pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}" aria-label="${pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}"><i data-lucide="pin"></i></button>
         ${p.author === me || state.isAdmin ? `
@@ -3633,14 +3968,16 @@ async function loadPostReactions(pid) {
   } catch (e) { /* silent */ }
 }
 
-document.querySelectorAll('#feedFilters button').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('#feedFilters button').forEach(b => b.classList.toggle('active', b === btn));
+if ($('feedFilters')) {
+  $('feedFilters').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-cat]');
+    if (!btn) return;
+    $('feedFilters').querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
     // เขียนโพสต์ในหมวดที่เปิดดูอยู่ ถ้าช่องยังว่าง
     if (btn.dataset.cat !== 'All' && postCategory && !postInput.value.trim()) postCategory.value = btn.dataset.cat;
     loadPosts(btn.dataset.cat);
-  };
-});
+  });
+}
 
 function _syncSocketPresence() {
   try {
@@ -3889,7 +4226,7 @@ function renderDayDetailContent(dateStr, highlightId = null) {
   $('dayDetailList').innerHTML = items.map(s => {
     const id = Number(s.id);
     const done = s.status === 'done';
-    const info = [s.time && `${s.time} น.`, FEED_CATEGORIES[s.category] || s.category, s.display_name || s.owner, s.is_public && 'ทุกคนเห็น'].filter(Boolean).map(escHtml).join(' · ');
+    const info = [s.time && `${s.time} น.`, getCategoryLabel('calendar', s.category), s.display_name || s.owner, s.is_public && 'ทุกคนเห็น'].filter(Boolean).map(escHtml).join(' · ');
     return `
     <div class="ui-row" id="dayScheduleItem-${id}">
       <span class="grow">
@@ -3909,6 +4246,9 @@ function renderDayDetailContent(dateStr, highlightId = null) {
 
 async function loadSchedules() {
   try {
+    if (!Array.isArray(_contentCategoriesCache.calendar) || _contentCategoriesCache.orgId !== state.orgId) {
+      await loadContentCategories('calendar');
+    }
     const data = await apiFetch('/api/schedules');
     state.calendar.schedules = data.schedules || [];
     renderCalendar();
@@ -3949,7 +4289,7 @@ function renderCalendar() {
     const holiday = THAI_HOLIDAYS[day];
     const items = shown.filter(s => s.date === day);
     return (holiday ? `<span class="ev Holiday">${escHtml(holiday)}</span>` : '')
-      + items.slice(0, 2).map(s => `<span class="ev ${escHtml(s.category)} ${s.status === 'done' ? 'done' : ''}" data-id="${Number(s.id)}" title="${escHtml(s.title)}">${escHtml(s.title)}</span>`).join('')
+      + items.slice(0, 2).map(s => `<span class="ev ${escHtml(s.category)} ${s.status === 'done' ? 'done' : ''}"${_customCatChipStyle('calendar', s.category)} data-id="${Number(s.id)}" title="${escHtml(s.title)}">${escHtml(s.title)}</span>`).join('')
       + (items.length > 2 ? `<small>อีก ${items.length - 2}</small>` : '');
   });
   calendarGrid.onclick = openClickedDay;
@@ -3977,7 +4317,7 @@ function renderHomeWeek() {
     return `<button type="button" class="day ${i ? '' : 'today'} ${d.getDay() % 6 ? '' : 'we'}" data-date="${date}">
       <span class="when">${i ? d.toLocaleDateString('th-TH', { weekday: 'short' }) : 'วันนี้'}<b>${d.getDate()}</b></span>
       <span class="evs">${holiday ? `<span class="ev Holiday">${escHtml(holiday)}</span>` : ''}${items.slice(0, holiday ? 2 : 3).map(s => `
-      <span class="ev ${escHtml(s.category)} ${EV_GROUP[s.category] || ''} ${s.status === 'done' ? 'done' : ''}" data-id="${Number(s.id)}" title="${escHtml(s.title)}">${s.time ? `${escHtml(s.time)} ` : ''}${escHtml(s.title)}</span>`).join('')}
+      <span class="ev ${escHtml(s.category)} ${EV_GROUP[s.category] || ''} ${s.status === 'done' ? 'done' : ''}"${_customCatChipStyle('calendar', s.category)} data-id="${Number(s.id)}" title="${escHtml(s.title)}">${s.time ? `${escHtml(s.time)} ` : ''}${escHtml(s.title)}</span>`).join('')}
       ${items.length > (holiday ? 2 : 3) ? `<small>อีก ${items.length - (holiday ? 2 : 3)} รายการ</small>` : ''}</span></button>`;
   }).join('');
   $('dashWeek').onclick = openClickedDay;
@@ -4213,13 +4553,15 @@ if ($('calendarSearchInput')) {
   };
 }
 
-document.querySelectorAll('#calendarFilters button').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('#calendarFilters button').forEach(b => b.classList.toggle('active', b === btn));
+if ($('calendarFilters')) {
+  $('calendarFilters').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-cat]');
+    if (!btn) return;
+    $('calendarFilters').querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
     state.calendar.categoryFilter = btn.dataset.cat;
     renderCalendar();
-  };
-});
+  });
+}
 
 if ($('exportCalendarBtn')) {
   $('exportCalendarBtn').onclick = () => exportToICS();
@@ -9125,9 +9467,15 @@ function closeQRScanner() {
 let _currentCalendarYear = new Date().getFullYear();
 let _currentCalendarMonth = new Date().getMonth() + 1; // 1-12
 
+function canSeeTeamLeaveCalendar() {
+  return !!(state.isSuperAdmin || state.isOrgOwner || state.canViewLeaveCalendar || state.isTeamLead);
+}
+
 async function loadLeaveData() {
   await loadMyLeaves();
-  await loadTeamLeaveCalendar();
+  if (canSeeTeamLeaveCalendar()) {
+    await loadTeamLeaveCalendar();
+  }
   initLeaveForm();
 }
 
@@ -9143,10 +9491,13 @@ async function changeTeamCalendarMonth(delta) {
   await loadTeamLeaveCalendar();
 }
 
-function renderTeamLeaveGrid(events, isAdmin) {
+function renderTeamLeaveGrid(events, isAdmin, scope) {
   const grid = $('teamLeaveCalendarGrid');
   if (!grid) return;
-  $('leaveCalendarTitle').textContent = isAdmin ? 'ปฏิทินวันลาของทีม' : 'ปฏิทินวันลาของฉัน';
+  const titleEl = $('leaveCalendarTitle');
+  if (titleEl) {
+    titleEl.textContent = scope === 'team' ? 'ปฏิทินวันลาทีมของฉัน' : 'ปฏิทินวันลาของทีม';
+  }
   const onDay = day => events.filter(e => e.status !== 'rejected' && day >= e.start_date && day <= (e.end_date || e.start_date));
   const who = e => isAdmin ? e.display_name || e.username : leaveTypeName(e.type);
   grid.innerHTML = monthGridHtml(_currentCalendarYear, _currentCalendarMonth - 1, day => {
@@ -9161,14 +9512,20 @@ function renderTeamLeaveGrid(events, isAdmin) {
 }
 
 async function loadTeamLeaveCalendar() {
+  if (!canSeeTeamLeaveCalendar()) {
+    const grid = $('teamLeaveCalendarGrid');
+    if (grid) grid.innerHTML = '<p class="ui-empty">คุณไม่มีสิทธิ์ดูปฏิทินวันลาของทีม</p>';
+    return;
+  }
   const month = `${_currentCalendarYear}-${String(_currentCalendarMonth).padStart(2, '0')}`;
   $('teamCalendarMonthLabel').textContent = new Date(_currentCalendarYear, _currentCalendarMonth - 1).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
   try {
     const res = await apiFetch(`/api/leave/team-calendar?month=${month}`);
     if (!res.ok) throw new Error(res.error);
-    renderTeamLeaveGrid(res.events || [], !!res.is_admin);
+    renderTeamLeaveGrid(res.events || [], !!res.is_admin, res.scope || 'org');
   } catch (e) {
-    $('teamLeaveCalendarGrid').innerHTML = '<p class="ui-empty">โหลดปฏิทินไม่สำเร็จ ลองใหม่อีกครั้ง</p>';
+    const msg = (e && e.message && e.message.includes('ไม่มีสิทธิ์')) ? e.message : 'โหลดปฏิทินไม่สำเร็จ ลองใหม่อีกครั้ง';
+    $('teamLeaveCalendarGrid').innerHTML = `<p class="ui-empty">${escHtml(msg)}</p>`;
   }
 }
 

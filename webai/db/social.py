@@ -118,7 +118,7 @@ def get_posts(category=None, org_id=1):
                p.location_name, p.latitude, p.longitude
         FROM posts p
         LEFT JOIN user_profiles up ON p.author = up.username
-        WHERE (p.organization_id = ? OR p.organization_id IS NULL)
+        WHERE p.organization_id = ?
     """
     cat_clean = str(category).strip() if category else ""
     if cat_clean and cat_clean.lower() not in ["all", "ทั้งหมด", "ทุกหมวดหมู่", "none", ""]:
@@ -170,10 +170,10 @@ def get_post(post_id: int) -> dict | None:
 
 
 def check_post_access(post_id: int, org_id: int = 1) -> bool:
-    """Fast indexed check if a post belongs to the organization (or public/unscoped)."""
+    """Fast indexed check if a post belongs to the organization."""
     conn = _get_conn()
     row = conn.execute(
-        "SELECT 1 FROM posts WHERE id = ? AND (organization_id = ? OR organization_id IS NULL) LIMIT 1",
+        "SELECT 1 FROM posts WHERE id = ? AND organization_id = ? LIMIT 1",
         (post_id, org_id)
     ).fetchone()
     conn.close()
@@ -926,6 +926,378 @@ def get_post_by_id(pid: int) -> dict | None:
 # NOTE: kanban_get_card / kanban_get_column / kanban_update_card are defined once above.
 # (Duplicate definitions were removed: the later get_column returned a fake column for any
 # id, defeating org-ownership checks, and the later update_card dropped labels/color.)
+
+
+# ══════════════════════════════════════════════════════
+# Per-Org Custom Content Categories (Feed & Calendar)
+# ══════════════════════════════════════════════════════
+
+_VALID_CONTENT_SCOPES = ("feed", "calendar")
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+DEFAULT_CONTENT_CATEGORIES = {
+    "feed": [
+        # (slug, label, color, sort_order, is_system, is_default)
+        ("General", "ทั่วไป", "#64748b", 10, 1, 1),
+        ("Meeting", "ประชุม", "#3b82f6", 20, 0, 0),
+        ("Event", "กิจกรรม", "#8b5cf6", 30, 0, 0),
+        ("Holiday", "วันหยุด", "#ef4444", 40, 0, 0),
+    ],
+    "calendar": [
+        ("Meeting", "ประชุม", "#3b82f6", 10, 0, 0),
+        ("Task", "งาน", "#10b981", 20, 1, 0),
+        ("Event", "กิจกรรม", "#8b5cf6", 30, 1, 1),
+        ("Holiday", "วันหยุด", "#ef4444", 40, 0, 0),
+    ],
+}
+
+_BUILTIN_CATEGORY_LABELS = {
+    "General": "ทั่วไป",
+    "Meeting": "ประชุม",
+    "Event": "กิจกรรม",
+    "Task": "งาน",
+    "Holiday": "วันหยุด",
+    "Announcement": "ประกาศ",
+}
+
+
+def _ensure_org_content_categories_cur(cur, org_id: int, scope: str) -> None:
+    """Seed default categories once per (org_id, scope); always guarantee locked system rows exist."""
+    if scope not in _VALID_CONTENT_SCOPES or not org_id:
+        return
+    defaults = DEFAULT_CONTENT_CATEGORIES[scope]
+    cnt = cur.execute(
+        "SELECT COUNT(*) FROM org_content_categories WHERE organization_id = ? AND scope = ?",
+        (org_id, scope),
+    ).fetchone()[0]
+    if cnt == 0:
+        for slug, label, color, sort_order, is_system, is_default in defaults:
+            cur.execute("""
+                INSERT OR IGNORE INTO org_content_categories
+                    (organization_id, scope, slug, label, color, sort_order, is_system, is_default, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'system')
+            """, (org_id, scope, slug, label, color, sort_order, is_system, is_default))
+    else:
+        # Always guarantee locked system/default rows exist (never re-add user-deleted non-system rows)
+        for slug, label, color, sort_order, is_system, is_default in defaults:
+            if is_system or is_default:
+                cur.execute("""
+                    INSERT OR IGNORE INTO org_content_categories
+                        (organization_id, scope, slug, label, color, sort_order, is_system, is_default, created_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'system')
+                """, (org_id, scope, slug, label, color, sort_order, is_system, is_default))
+
+
+def get_org_content_categories(org_id: int, scope: str) -> list[dict]:
+    """Return per-org categories for scope ('feed' or 'calendar') with live item_count."""
+    if scope not in _VALID_CONTENT_SCOPES or not org_id:
+        return []
+    conn = _get_conn()
+    cur = conn.cursor()
+    try:
+        _ensure_org_content_categories_cur(cur, org_id, scope)
+        conn.commit()
+        rows = cur.execute("""
+            SELECT id, organization_id, scope, slug, label, color, sort_order, is_system, is_default, created_by, created_at
+            FROM org_content_categories
+            WHERE organization_id = ? AND scope = ?
+            ORDER BY sort_order ASC, id ASC
+        """, (org_id, scope)).fetchall()
+
+        # Live item counts scoped strictly to this org_id
+        counts = {}
+        if scope == "feed":
+            for cat, cnt in cur.execute(
+                "SELECT COALESCE(NULLIF(TRIM(category), ''), 'General'), COUNT(*) FROM posts WHERE organization_id = ? GROUP BY 1",
+                (org_id,),
+            ).fetchall():
+                counts[cat] = int(cnt)
+        else:
+            for cat, cnt in cur.execute(
+                "SELECT COALESCE(NULLIF(TRIM(category), ''), 'Event'), COUNT(*) FROM schedules WHERE organization_id = ? GROUP BY 1",
+                (org_id,),
+            ).fetchall():
+                counts[cat] = int(cnt)
+
+        out = []
+        for r in rows:
+            slug = r[3]
+            item_cnt = counts.get(slug, 0)
+            if scope == "feed" and slug == "General":
+                item_cnt += counts.get("ทั่วไป", 0)
+            out.append({
+                "id": r[0],
+                "organization_id": r[1],
+                "scope": r[2],
+                "slug": slug,
+                "label": r[4],
+                "color": r[5] or "#3b82f6",
+                "sort_order": int(r[6] or 0),
+                "is_system": bool(r[7]),
+                "is_default": bool(r[8]),
+                "created_by": r[9] or "",
+                "created_at": r[10] or "",
+                "item_count": item_cnt,
+            })
+        return out
+    finally:
+        conn.close()
+
+
+def create_org_content_category(org_id: int, scope: str, label: str, color: str = "#3b82f6", created_by: str = "") -> tuple[dict | None, str | None]:
+    """Create a new custom category strictly inside org_id for scope ('feed' or 'calendar')."""
+    if scope not in _VALID_CONTENT_SCOPES:
+        return None, "ประเภทหมวดหมู่ไม่ถูกต้อง (ต้องเป็น feed หรือ calendar)"
+    if not org_id:
+        return None, "ไม่พบองค์กร"
+    from db.sanitize import clean_label
+    label_clean = (clean_label(label, 40) or "").strip()
+    if not label_clean:
+        return None, "กรุณาระบุชื่อหมวดหมู่"
+    if len(label_clean) > 40:
+        label_clean = label_clean[:40]
+    color_clean = (color or "#3b82f6").strip()
+    if not _HEX_COLOR_RE.match(color_clean):
+        color_clean = "#3b82f6"
+
+    conn = _get_conn()
+    cur = conn.cursor()
+    try:
+        _ensure_org_content_categories_cur(cur, org_id, scope)
+        total = cur.execute(
+            "SELECT COUNT(*) FROM org_content_categories WHERE organization_id = ? AND scope = ?",
+            (org_id, scope),
+        ).fetchone()[0]
+        if total >= 30:
+            return None, "สร้างหมวดหมู่ได้สูงสุด 30 หมวดต่อองค์กร"
+        dup = cur.execute(
+            "SELECT id FROM org_content_categories WHERE organization_id = ? AND scope = ? AND LOWER(TRIM(label)) = LOWER(?)",
+            (org_id, scope, label_clean),
+        ).fetchone()
+        if dup:
+            return None, f"มีหมวดหมู่ชื่อ '{label_clean}' อยู่แล้วในองค์กรนี้"
+
+        max_sort = cur.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) FROM org_content_categories WHERE organization_id = ? AND scope = ?",
+            (org_id, scope),
+        ).fetchone()[0]
+        slug = f"cat_{secrets.token_hex(4)}"
+        cur.execute("""
+            INSERT INTO org_content_categories
+                (organization_id, scope, slug, label, color, sort_order, is_system, is_default, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)
+        """, (org_id, scope, slug, label_clean, color_clean, int(max_sort) + 10, created_by or ""))
+        cat_id = cur.lastrowid
+        conn.commit()
+        return {
+            "id": cat_id,
+            "organization_id": org_id,
+            "scope": scope,
+            "slug": slug,
+            "label": label_clean,
+            "color": color_clean,
+            "sort_order": int(max_sort) + 10,
+            "is_system": False,
+            "is_default": False,
+            "created_by": created_by or "",
+            "item_count": 0,
+        }, None
+    except Exception as e:
+        conn.rollback()
+        return None, str(e)
+    finally:
+        conn.close()
+
+
+def update_org_content_category(org_id: int, cat_id: int, label: str = None, color: str = None, sort_order: int = None) -> tuple[dict | None, str | None]:
+    """Rename or recolor a category inside org_id. Immutable slug ensures existing items never orphan."""
+    if not org_id or not cat_id:
+        return None, "ข้อมูลไม่ครบถ้วน"
+    conn = _get_conn()
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT id, scope, slug, label, color, sort_order, is_system, is_default FROM org_content_categories WHERE id = ? AND organization_id = ?",
+            (cat_id, org_id),
+        ).fetchone()
+        if not row:
+            return None, "ไม่พบหมวดหมู่ในองค์กรนี้"
+        scope, slug, cur_label, cur_color, cur_sort, is_sys, is_def = row[1], row[2], row[3], row[4], row[5], row[6], row[7]
+
+        new_label = cur_label
+        if label is not None:
+            from db.sanitize import clean_label
+            cleaned = (clean_label(label, 40) or "").strip()
+            if not cleaned:
+                return None, "ชื่อหมวดหมู่ห้ามว่าง"
+            if cleaned.lower() != (cur_label or "").lower():
+                dup = cur.execute(
+                    "SELECT id FROM org_content_categories WHERE organization_id = ? AND scope = ? AND LOWER(TRIM(label)) = LOWER(?) AND id != ?",
+                    (org_id, scope, cleaned, cat_id),
+                ).fetchone()
+                if dup:
+                    return None, f"มีหมวดหมู่ชื่อ '{cleaned}' อยู่แล้วในองค์กรนี้"
+            new_label = cleaned
+
+        new_color = cur_color or "#3b82f6"
+        if color is not None:
+            c_clean = str(color).strip()
+            if _HEX_COLOR_RE.match(c_clean):
+                new_color = c_clean
+
+        new_sort = int(cur_sort or 0)
+        if sort_order is not None:
+            try:
+                new_sort = int(sort_order)
+            except (TypeError, ValueError):
+                pass
+
+        cur.execute(
+            "UPDATE org_content_categories SET label = ?, color = ?, sort_order = ? WHERE id = ? AND organization_id = ?",
+            (new_label, new_color, new_sort, cat_id, org_id),
+        )
+        conn.commit()
+        return {
+            "id": cat_id,
+            "organization_id": org_id,
+            "scope": scope,
+            "slug": slug,
+            "label": new_label,
+            "color": new_color,
+            "sort_order": new_sort,
+            "is_system": bool(is_sys),
+            "is_default": bool(is_def),
+        }, None
+    except Exception as e:
+        conn.rollback()
+        return None, str(e)
+    finally:
+        conn.close()
+
+
+def delete_org_content_category(org_id: int, cat_id: int, reassign_to: str = None, actor: str = "") -> tuple[dict | None, str | None]:
+    """Atomically move all posts/schedules in org_id from this category to reassign_to (or default),
+    then delete the category. Never deletes posts or schedules; never touches other organizations.
+    """
+    if not org_id or not cat_id:
+        return None, "ข้อมูลไม่ครบถ้วน"
+
+    from .connection import _resolve_db_path
+    conn = sqlite3.connect(_resolve_db_path(), timeout=30, isolation_level=None)
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA journal_mode=WAL")
+    cur = conn.cursor()
+    try:
+        cur.execute("BEGIN IMMEDIATE")
+        row = cur.execute(
+            "SELECT id, scope, slug, label, is_system, is_default FROM org_content_categories WHERE id = ? AND organization_id = ?",
+            (cat_id, org_id),
+        ).fetchone()
+        if not row:
+            cur.execute("ROLLBACK")
+            return None, "ไม่พบหมวดหมู่ที่ต้องการลบในองค์กรนี้"
+
+        _, scope, slug, label, is_system, is_default = row
+        if is_system or is_default:
+            cur.execute("ROLLBACK")
+            return None, f"หมวดหมู่ระบบ '{label}' ไม่สามารถลบได้ (สามารถเปลี่ยนชื่อหรือสีแทนได้)"
+
+        # Resolve target category strictly within the same (org_id, scope)
+        target_slug = (reassign_to or "").strip()
+        target_label = ""
+        if target_slug:
+            if target_slug == slug:
+                cur.execute("ROLLBACK")
+                return None, "ไม่สามารถย้ายรายการไปยังหมวดหมู่ที่กำลังจะลบได้"
+            trow = cur.execute(
+                "SELECT slug, label FROM org_content_categories WHERE organization_id = ? AND scope = ? AND slug = ?",
+                (org_id, scope, target_slug),
+            ).fetchone()
+            if not trow:
+                cur.execute("ROLLBACK")
+                return None, "ไม่พบหมวดหมู่ปลายทางในองค์กรนี้"
+            target_slug, target_label = trow[0], trow[1]
+        else:
+            drow = cur.execute(
+                "SELECT slug, label FROM org_content_categories WHERE organization_id = ? AND scope = ? AND is_default = 1 LIMIT 1",
+                (org_id, scope),
+            ).fetchone()
+            if drow:
+                target_slug, target_label = drow[0], drow[1]
+            else:
+                target_slug = "General" if scope == "feed" else "Event"
+                target_label = _BUILTIN_CATEGORY_LABELS.get(target_slug, target_slug)
+
+        # Move all items in THIS org ONLY before deleting the category
+        if scope == "feed":
+            cur.execute(
+                "UPDATE posts SET category = ? WHERE organization_id = ? AND category = ?",
+                (target_slug, org_id, slug),
+            )
+            moved_count = cur.rowcount
+        else:
+            cur.execute(
+                "UPDATE schedules SET category = ? WHERE organization_id = ? AND category = ?",
+                (target_slug, org_id, slug),
+            )
+            moved_count = cur.rowcount
+
+        cur.execute(
+            "DELETE FROM org_content_categories WHERE id = ? AND organization_id = ?",
+            (cat_id, org_id),
+        )
+        cur.execute("COMMIT")
+
+        # Audit log outside the IMMEDIATE lock
+        try:
+            from db.settings import log_event
+            log_event(
+                "CONTENT_CATEGORY_DELETED",
+                user=actor or "System",
+                org_id=org_id,
+                details=f"Deleted {scope} category '{label}' ({slug}), moved {moved_count} items -> '{target_label}' ({target_slug})",
+            )
+        except Exception:
+            pass
+
+        return {
+            "deleted_id": cat_id,
+            "deleted_slug": slug,
+            "deleted_label": label,
+            "scope": scope,
+            "moved_count": moved_count,
+            "reassigned_to": target_slug,
+            "reassigned_label": target_label,
+        }, None
+    except Exception as e:
+        try:
+            cur.execute("ROLLBACK")
+        except Exception:
+            pass
+        return None, str(e)
+    finally:
+        conn.close()
+
+
+def resolve_category_label(org_id: int, scope: str, slug: str) -> str:
+    """Resolve human-readable Thai/custom label for a category slug inside org_id."""
+    s = (slug or "").strip()
+    if not s:
+        return "ทั่วไป" if scope == "feed" else "กิจกรรม"
+    if org_id and scope in _VALID_CONTENT_SCOPES:
+        try:
+            conn = _get_conn()
+            row = conn.execute(
+                "SELECT label FROM org_content_categories WHERE organization_id = ? AND scope = ? AND slug = ? LIMIT 1",
+                (org_id, scope, s),
+            ).fetchone()
+            conn.close()
+            if row and row[0]:
+                return row[0]
+        except Exception:
+            pass
+    return _BUILTIN_CATEGORY_LABELS.get(s, s)
+
 
 
 

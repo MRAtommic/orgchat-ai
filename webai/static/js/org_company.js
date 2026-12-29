@@ -312,6 +312,7 @@ async function loadOrgSecurity() {
     ['can_view_financial', 'การเงิน/Drive'],
     ['can_manage_sales', 'ขาย/CRM'],
     ['can_manage_leave', 'อนุมัติลา'],
+    ['can_view_leave_calendar', 'ปฏิทินวันลา'],
     ['can_issue_salary_cert', 'หนังสือเงินเดือน'],
     ['can_broadcast_line', 'ประกาศ LINE'],
     ['can_manage_peak', 'PEAK'],

@@ -433,6 +433,8 @@ def status():
 
     is_org_owner = bool(org_id and user and database.is_org_owner(org_id, user))
     _full_perm = bool(is_superadmin or is_org_owner)
+    _tl_scope = database.get_team_lead_scope(org_id, user) if (org_id and user) else {"is_team_lead": False}
+    _is_team_lead = bool(_tl_scope.get("is_team_lead"))
     response = jsonify({
         "api_key_set": has_key,
         "quota_info": quota_info,
@@ -440,11 +442,13 @@ def status():
         "is_admin": user_settings.get("role") == "admin",
         "is_superadmin": is_superadmin,
         "is_org_owner": is_org_owner,
+        "is_team_lead": _is_team_lead,
         "can_view_kb": _full_perm or bool(user_settings.get("can_view_kb")),
         "can_edit_kb": _full_perm or bool(user_settings.get("can_edit_kb")),
         "can_delete_kb": _full_perm or bool(user_settings.get("can_delete_kb")),
         "can_view_financial": _full_perm or bool(user_settings.get("can_view_financial")),
         "can_manage_leave": _full_perm or bool(user_settings.get("can_manage_leave")),
+        "can_view_leave_calendar": _full_perm or bool(user_settings.get("can_view_leave_calendar")),
         "can_broadcast_line": _full_perm or bool(user_settings.get("can_broadcast_line")),
         "can_manage_peak": _full_perm or bool(user_settings.get("can_manage_peak")),
         "can_issue_salary_cert": _full_perm or bool(user_settings.get("can_issue_salary_cert")),

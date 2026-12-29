@@ -1519,6 +1519,7 @@ def init_db(conn=None):
             can_delete_kb INTEGER DEFAULT 0,
             can_view_financial INTEGER DEFAULT 0,
             can_manage_leave INTEGER DEFAULT 0,
+            can_view_leave_calendar INTEGER DEFAULT 0,
             can_use_ai INTEGER DEFAULT 1,
             can_claim_expense INTEGER DEFAULT 1,
             can_broadcast_line INTEGER DEFAULT 0,
@@ -1551,16 +1552,43 @@ def init_db(conn=None):
         ("user_settings", "can_issue_salary_cert", "INTEGER DEFAULT 0"),
         ("org_member_settings", "can_manage_sales", "INTEGER DEFAULT 0"),
         ("user_settings", "can_manage_sales", "INTEGER DEFAULT 0"),
+        ("org_member_settings", "can_view_leave_calendar", "INTEGER DEFAULT 0"),
+        ("user_settings", "can_view_leave_calendar", "INTEGER DEFAULT 0"),
     ):
         try:
             _have = {r[1] for r in cursor.execute(f"PRAGMA table_info({_tbl})").fetchall()}
             if _col not in _have:
                 cursor.execute(f"ALTER TABLE {_tbl} ADD COLUMN {_col} {_ddl}")
+                if _tbl == "org_member_settings" and _col == "can_view_leave_calendar":
+                    # Backfill once for existing leave approvers so upgrades don't break their workflow
+                    cursor.execute(
+                        "UPDATE org_member_settings SET can_view_leave_calendar = 1 "
+                        "WHERE can_manage_leave = 1 AND COALESCE(can_view_leave_calendar, 0) = 0"
+                    )
         except sqlite3.OperationalError:
             pass
 
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_notifications_user_org_read ON notifications(username, org_id, is_read, timestamp)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_org_member_settings_user ON org_member_settings(username, organization_id)")
+
+    # ── Per-Org Custom Categories for Team Feed & Calendar ──
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS org_content_categories (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            organization_id INTEGER NOT NULL,
+            scope           TEXT NOT NULL CHECK (scope IN ('feed', 'calendar')),
+            slug            TEXT NOT NULL,
+            label           TEXT NOT NULL,
+            color           TEXT DEFAULT '#3b82f6',
+            sort_order      INTEGER DEFAULT 0,
+            is_system       INTEGER DEFAULT 0,
+            is_default      INTEGER DEFAULT 0,
+            created_by      TEXT DEFAULT '',
+            created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(organization_id, scope, slug)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_org_content_categories_org_scope ON org_content_categories(organization_id, scope, sort_order)")
 
     # ── HR Documents: Salary Certificates (per-org isolated) ──
     cursor.execute("""

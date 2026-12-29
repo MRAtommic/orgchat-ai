@@ -332,10 +332,10 @@ def signup_create_user_and_org(username: str, password: str, display_name: str, 
             INSERT OR REPLACE INTO org_member_settings (
                 organization_id, username, department, position, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak, line_permissions
-            ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
+            ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
         """, (org_id, username))
         try:
             cursor.execute(
@@ -395,11 +395,11 @@ def signup_create_user_and_join_org(
             INSERT OR IGNORE INTO org_member_settings (
                 organization_id, username, department, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak
-            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
         
         # Get default room for this organization or create one if missing
         cursor.execute(
@@ -456,9 +456,10 @@ def create_organization(name: str, owner_username: str) -> tuple:
         INSERT OR REPLACE INTO org_member_settings (
             organization_id, username, department, position, is_active,
             can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-            can_manage_leave, can_use_ai, can_claim_expense,
+            can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
+            can_use_ai, can_claim_expense,
             can_broadcast_line, can_manage_peak, line_permissions
-        ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
+        ) VALUES (?, ?, 'ผู้บริหาร', 'Owner', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'report,links,reconcile,search,folder,leave')
     """, (org_id, owner_username))
     try:
         cursor.execute(
@@ -493,6 +494,7 @@ ORG_FEATURE_PERMISSIONS = (
     "can_view_financial",
     "can_manage_sales",
     "can_manage_leave",
+    "can_view_leave_calendar",
     "can_issue_salary_cert",
     "can_broadcast_line",
     "can_manage_peak",
@@ -548,11 +550,11 @@ def add_org_member(org_id: int, username: str, role: str = 'member', invited_by:
         INSERT OR IGNORE INTO org_member_settings (
             organization_id, username, department, is_active,
             can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-            can_manage_sales, can_manage_leave, can_issue_salary_cert,
+            can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
             can_use_ai, can_claim_expense,
             can_broadcast_line, can_manage_peak
-        ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-    """, (org_id, username, department or 'General', is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+        ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+    """, (org_id, username, department or 'General', is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
     conn.commit()
     conn.close()
 
@@ -589,11 +591,11 @@ def add_org_member_with_quota(org_id: int, username: str, role: str,
             INSERT OR IGNORE INTO org_member_settings (
                 organization_id, username, department, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak
-            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
+            ) VALUES (?, ?, 'General', 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+        """, (org_id, username, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm, is_adm))
         # Auto-add to the org's default chat room (matches signup_create_user_and_join_org behavior)
         default_room = cur.execute(
             "SELECT id FROM chat_rooms WHERE organization_id = ? ORDER BY id ASC LIMIT 1",
@@ -641,7 +643,8 @@ def get_org_members(org_id: int) -> list:
                COALESCE(oms.can_broadcast_line, s.can_broadcast_line, 0) as can_broadcast_line,
                COALESCE(oms.can_manage_peak, s.can_manage_peak, 0) as can_manage_peak,
                COALESCE(oms.can_issue_salary_cert, 0) as can_issue_salary_cert,
-               COALESCE(oms.can_manage_sales, 0) as can_manage_sales
+               COALESCE(oms.can_manage_sales, 0) as can_manage_sales,
+               COALESCE(oms.can_view_leave_calendar, 0) as can_view_leave_calendar
         FROM organization_members om
         LEFT JOIN user_profiles up ON om.username = up.username COLLATE NOCASE
         LEFT JOIN user_settings s ON om.username = s.username COLLATE NOCASE
@@ -685,6 +688,7 @@ def get_org_members(org_id: int) -> list:
             "can_manage_peak": True if is_own else bool(r[20]),
             "can_issue_salary_cert": True if is_own else bool(r[21]),
             "can_manage_sales": True if is_own else bool(r[22]),
+            "can_view_leave_calendar": True if is_own else bool(r[23]),
             "is_owner": is_own,
         })
     return result
@@ -1118,10 +1122,10 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
             INSERT INTO org_member_settings (
                 organization_id, username, department, is_active,
                 can_view_kb, can_edit_kb, can_delete_kb, can_view_financial,
-                can_manage_sales, can_manage_leave, can_issue_salary_cert,
+                can_manage_sales, can_manage_leave, can_view_leave_calendar, can_issue_salary_cert,
                 can_use_ai, can_claim_expense,
                 can_broadcast_line, can_manage_peak
-            ) VALUES (?, ?, 'General', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+            ) VALUES (?, ?, 'General', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
             ON CONFLICT(organization_id, username) DO UPDATE SET
                 can_view_kb = 1,
                 can_edit_kb = 1,
@@ -1129,13 +1133,14 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
                 can_view_financial = 1,
                 can_manage_sales = 1,
                 can_manage_leave = 1,
+                can_view_leave_calendar = 1,
                 can_issue_salary_cert = 1,
                 can_broadcast_line = 1,
                 can_manage_peak = 1,
                 updated_at = CURRENT_TIMESTAMP
         """, (org_id, username))
     elif affected > 0 and new_role == 'member' and old_role == 'admin':
-        # Demoting admin -> member resets all 9 admin feature permissions to 0
+        # Demoting admin -> member resets all admin feature permissions to 0
         cursor.execute("""
             UPDATE org_member_settings SET
                 can_view_kb = 0,
@@ -1144,6 +1149,7 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
                 can_view_financial = 0,
                 can_manage_sales = 0,
                 can_manage_leave = 0,
+                can_view_leave_calendar = 0,
                 can_issue_salary_cert = 0,
                 can_broadcast_line = 0,
                 can_manage_peak = 0,
@@ -1153,6 +1159,71 @@ def update_org_member_role(org_id: int, username: str, new_role: str, apply_admi
     conn.commit()
     conn.close()
     return affected > 0
+
+
+def get_team_lead_scope(org_id: int, username: str) -> dict:
+    """Return team-lead supervision scope within org_id:
+    - direct reports: organization_members.manager_username == username (case-insensitive)
+    - department head reports: members whose effective department matches any department
+      in organization_departments where head_username == username (case-insensitive).
+    Returns {"is_team_lead": bool, "subordinates": set[str], "headed_departments": list[str]}.
+    """
+    if not org_id or not username:
+        return {"is_team_lead": False, "subordinates": set(), "headed_departments": []}
+    me_lower = username.strip().lower()
+    if not me_lower:
+        return {"is_team_lead": False, "subordinates": set(), "headed_departments": []}
+    conn = _get_conn()
+    cur = conn.cursor()
+    subordinates = set()
+    headed_depts = []
+    try:
+        # 1. Direct reports via manager_username
+        rows = cur.execute(
+            "SELECT username FROM organization_members "
+            "WHERE organization_id = ? AND LOWER(TRIM(COALESCE(manager_username, ''))) = ?",
+            (org_id, me_lower),
+        ).fetchall()
+        for r in rows:
+            u = (r[0] or "").strip().lower()
+            if u and u != me_lower:
+                subordinates.add(u)
+
+        # 2. Department head reports via organization_departments.head_username
+        try:
+            drows = cur.execute(
+                "SELECT name FROM organization_departments "
+                "WHERE organization_id = ? AND LOWER(TRIM(COALESCE(head_username, ''))) = ?",
+                (org_id, me_lower),
+            ).fetchall()
+            headed_depts = [(r[0] or "").strip() for r in drows if (r[0] or "").strip()]
+        except sqlite3.OperationalError:
+            headed_depts = []
+
+        if headed_depts:
+            dept_set = {d.lower() for d in headed_depts}
+            mrows = cur.execute("""
+                SELECT om.username,
+                       COALESCE(NULLIF(TRIM(oms.department), ''), NULLIF(TRIM(up.department), ''), '') AS eff_dept
+                FROM organization_members om
+                LEFT JOIN org_member_settings oms
+                    ON oms.organization_id = om.organization_id AND oms.username = om.username COLLATE NOCASE
+                LEFT JOIN user_profiles up
+                    ON up.username = om.username COLLATE NOCASE
+                WHERE om.organization_id = ?
+            """, (org_id,)).fetchall()
+            for r in mrows:
+                u = (r[0] or "").strip().lower()
+                d = (r[1] or "").strip().lower()
+                if u and u != me_lower and d in dept_set:
+                    subordinates.add(u)
+    finally:
+        conn.close()
+    return {
+        "is_team_lead": bool(subordinates or headed_depts),
+        "subordinates": subordinates,
+        "headed_departments": headed_depts,
+    }
 
 
 def update_org_member_manager(org_id: int, username: str, manager_username: str) -> bool:
@@ -1667,6 +1738,7 @@ def superadmin_delete_org(org_id: int) -> bool:
             ("organization_members", "organization_id"),
             ("organization_profiles", "org_id"),
             ("organization_departments", "organization_id"),
+            ("org_content_categories", "organization_id"),
             ("org_line_configs", "org_id"),
             ("org_invite_tokens", "organization_id"),
             ("org_announcements", "organization_id"),

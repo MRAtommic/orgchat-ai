@@ -308,6 +308,82 @@ def auto_generate_kanban():
         return jsonify({"ok": False, "error": "ไม่สามารถสร้างงานอัตโนมัติได้ กรุณาลองใหม่"}), 500
 
 
+@social_bp.route("/api/content-categories", methods=["GET"])
+@login_required
+def api_get_content_categories():
+    """List per-org custom categories for feed or calendar."""
+    org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบข้อมูลองค์กร"}), 403
+    scope = (request.args.get("scope") or "feed").strip().lower()
+    if scope not in ("feed", "calendar"):
+        return jsonify({"ok": False, "error": "scope ต้องเป็น feed หรือ calendar"}), 400
+    cats = database.get_org_content_categories(org_id, scope)
+    return jsonify({"ok": True, "scope": scope, "categories": cats})
+
+
+@social_bp.route("/api/content-categories", methods=["POST"])
+@login_required
+@org_admin_required
+def api_create_content_category():
+    """Create a custom category strictly for the current org."""
+    org_id = get_current_org_id()
+    me = session.get("user") or ""
+    data = request.get_json(silent=True) or {}
+    scope = (data.get("scope") or "").strip().lower()
+    label = (data.get("label") or "").strip()
+    color = (data.get("color") or "#3b82f6").strip()
+    cat, err = database.create_org_content_category(org_id, scope, label, color, created_by=me)
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    try:
+        database.log_event("CONTENT_CATEGORY_CREATED", user=me, org_id=org_id, details=f"Created {scope} category '{cat['label']}' ({cat['slug']})")
+    except Exception:
+        pass
+    return jsonify({"ok": True, "category": cat})
+
+
+@social_bp.route("/api/content-categories/<int:cat_id>", methods=["PUT"])
+@login_required
+@org_admin_required
+def api_update_content_category(cat_id):
+    """Rename or recolor a category inside the current org."""
+    org_id = get_current_org_id()
+    me = session.get("user") or ""
+    data = request.get_json(silent=True) or {}
+    cat, err = database.update_org_content_category(
+        org_id,
+        cat_id,
+        label=data.get("label"),
+        color=data.get("color"),
+        sort_order=data.get("sort_order"),
+    )
+    if err:
+        status = 404 if "ไม่พบ" in err else 400
+        return jsonify({"ok": False, "error": err}), status
+    try:
+        database.log_event("CONTENT_CATEGORY_UPDATED", user=me, org_id=org_id, details=f"Updated {cat['scope']} category #{cat_id} -> '{cat['label']}'")
+    except Exception:
+        pass
+    return jsonify({"ok": True, "category": cat})
+
+
+@social_bp.route("/api/content-categories/<int:cat_id>", methods=["DELETE"])
+@login_required
+@org_admin_required
+def api_delete_content_category(cat_id):
+    """Safely delete a non-system category inside the current org, reassigning all existing items first."""
+    org_id = get_current_org_id()
+    me = session.get("user") or ""
+    data = request.get_json(silent=True) or {}
+    reassign_to = (data.get("reassign_to") or request.args.get("reassign_to") or "").strip() or None
+    result, err = database.delete_org_content_category(org_id, cat_id, reassign_to=reassign_to, actor=me)
+    if err:
+        status = 404 if "ไม่พบ" in err else 400
+        return jsonify({"ok": False, "error": err}), status
+    return jsonify({"ok": True, **result})
+
+
 @social_bp.route("/api/posts", methods=["GET", "POST"])
 @login_required
 @_limiter.limit("20 per minute; 100 per hour", methods=["POST"])
@@ -455,7 +531,8 @@ def manage_posts():
                             header_title = ds_strip_emojis(_flex_cfg.get("feed_header_title")) or "ฟีดทีม"
                             header_sub = ds_strip_emojis(_flex_cfg.get("feed_header_sub")) or "โพสต์ใหม่"
 
-                        cat_label = ds_strip_emojis(category) if category else ("ทั่วไป" if is_announcement else "ฟีดทีม")
+                        _resolved_cat = database.resolve_category_label(_oid, "feed", category) if hasattr(database, "resolve_category_label") else (category or "")
+                        cat_label = ds_strip_emojis(_resolved_cat) if _resolved_cat else ("ทั่วไป" if is_announcement else "ฟีดทีม")
                         portal_btn_label = ds_strip_emojis(_flex_cfg.get("portal_button_text")) or "เปิดดูใน OrgChat"
                         alt_prefix = header_title
 

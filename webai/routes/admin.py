@@ -661,8 +661,9 @@ def get_my_attendance_history():
 
 @admin_bp.route("/api/attendance/org-summary", methods=["GET"])
 @login_required
+@org_admin_required
 def get_attendance_org_summary():
-    """Returns today's organization-wide attendance summary."""
+    """Returns today's organization-wide attendance summary (Org Admin / Owner / Super Admin only)."""
     org_id = get_current_org_id() or 1
     today = datetime.now().strftime("%Y-%m-%d")
 
@@ -695,9 +696,10 @@ def get_attendance_org_summary():
 
 @admin_bp.route("/api/attendance/org-members-status", methods=["GET"])
 @login_required
+@org_admin_required
 def get_attendance_org_members_status():
     """
-    Returns organization-wide attendance status for all members on a given date.
+    Returns organization-wide attendance status for all members on a given date (Org Admin / Owner / Super Admin only).
     Formatted specifically for Org Attendance Management tab.
     """
     org_id = get_current_org_id() or 1
@@ -3529,30 +3531,58 @@ def api_admin_leave_all():
 @admin_bp.route("/api/leave/team-calendar")
 @login_required
 def api_leave_team_calendar():
-    """Provides approved & pending team leave events for calendar visualization."""
+    """Provides approved & pending team leave events for calendar visualization.
+    Access rules (strict RBAC + Team Lead scope):
+    - Full org view: Platform Super Admin, Org Owner, or member with `can_view_leave_calendar=1`.
+    - Team view: Team Lead (`manager_username` of >=1 member or `head_username` of >=1 department)
+      sees leaves of their direct reports / department members + self.
+    - Others: HTTP 403 Forbidden (use /api/leave/my for own leave history).
+    Privacy: `reason` is included only for Super Admin, Org Owner, `can_manage_leave=1`,
+    direct Team Lead of the applicant, or the applicant themselves.
+    """
     org_id = get_current_org_id()
-    me = session.get("user")
-    user_role = session.get("role") or ""
-    is_admin_user = (
-        user_role in ["admin", "superadmin"]
-        or session.get("org_role") == "admin"
-        or session.get("is_admin")
-        or (org_id and database.is_org_admin(org_id, me))
+    me = session.get("user") or ""
+    me_lower = me.lower()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบข้อมูลองค์กร"}), 403
+
+    is_super = is_platform_superadmin(me)
+    is_owner = bool(database.is_org_owner(org_id, me))
+    full_org_access = bool(
+        is_super
+        or is_owner
+        or has_org_permission(org_id, me, "can_view_leave_calendar")
     )
+    tl_scope = database.get_team_lead_scope(org_id, me)
+    subordinates = tl_scope.get("subordinates") or set()
+    is_team_lead = bool(tl_scope.get("is_team_lead"))
+
+    if not full_org_access and not is_team_lead:
+        return jsonify({
+            "ok": False,
+            "error": "คุณไม่มีสิทธิ์ดูปฏิทินวันลาของทีม (เฉพาะหัวหน้าทีมหรือผู้ที่ได้รับสิทธิ์เท่านั้น)"
+        }), 403
+
+    can_see_all_reasons = bool(
+        is_super or is_owner or has_org_permission(org_id, me, "can_manage_leave")
+    )
+    allowed_team_users = subordinates | {me_lower}
+
     month = request.args.get("month") # format YYYY-MM
     leaves = database.get_all_leaves(limit=500, org_id=org_id)
-    
+
     calendar_events = []
     for l in leaves:
         if l.get("status") == "rejected":
             continue
-        # Non-admin users should only see their own leave requests
-        if not is_admin_user and l.get("username") != me:
+        applicant_user = l.get("username") or ""
+        applicant_lower = applicant_user.lower()
+        if not full_org_access and applicant_lower not in allowed_team_users:
             continue
 
         s_date = l.get("start_date") or ""
         e_date = l.get("end_date") or ""
-        
+
         # Filter by month if provided (checks if leave range overlaps this month)
         if month:
             eff_end = e_date or s_date
@@ -3561,14 +3591,20 @@ def api_leave_team_calendar():
                     continue
             elif not (s_date.startswith(month) or e_date.startswith(month)):
                 continue
-                
-        # Resolve display name for applicant
-        prof = database.get_user_profile(l.get("username", "")) or {}
-        d_name = prof.get("display_name") or l.get("username")
-        
+
+        # Resolve display name for applicant (org-scoped department)
+        prof = database.get_user_profile(applicant_user, org_id=org_id) or {}
+        d_name = prof.get("display_name") or applicant_user
+
+        show_reason = (
+            can_see_all_reasons
+            or applicant_lower == me_lower
+            or applicant_lower in subordinates
+        )
+
         calendar_events.append({
             "id": l.get("id"),
-            "username": l.get("username"),
+            "username": applicant_user,
             "display_name": d_name,
             "avatar_url": prof.get("avatar_url") or "",
             "department": prof.get("department") or "",
@@ -3576,10 +3612,16 @@ def api_leave_team_calendar():
             "start_date": s_date,
             "end_date": e_date,
             "status": l.get("status", "pending"),
-            "reason": l.get("reason", "")
+            "reason": (l.get("reason", "") if show_reason else ""),
         })
-        
-    return jsonify({"ok": True, "events": calendar_events, "is_admin": bool(is_admin_user), "current_user": me})
+
+    return jsonify({
+        "ok": True,
+        "events": calendar_events,
+        "is_admin": True,
+        "scope": "org" if full_org_access else "team",
+        "current_user": me,
+    })
 
 
 

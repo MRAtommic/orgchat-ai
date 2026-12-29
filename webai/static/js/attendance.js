@@ -400,10 +400,22 @@ function drawMyMonth(days) {
 async function loadAttendanceOrgSummary() {
   const card = document.getElementById('attOrgSummaryCard');
   if (!card) return;
+  const isAdminUser = !!(typeof state !== 'undefined' && (state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || state.isAdmin));
+  if (!isAdminUser) {
+    card.classList.add('hidden');
+    return;
+  }
   try {
     const res = await fetch('/api/attendance/org-summary');
+    if (!res.ok) {
+      card.classList.add('hidden');
+      return;
+    }
     const data = await res.json();
-    if (!data.ok) return;
+    if (!data.ok) {
+      card.classList.add('hidden');
+      return;
+    }
     card.classList.remove('hidden');
     document.getElementById('attOrgTotalMembers').textContent = data.total_members;
     document.getElementById('attOrgClockedIn').textContent = data.clocked_in_count;

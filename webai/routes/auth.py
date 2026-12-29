@@ -2708,6 +2708,8 @@ def update_org_member_permissions(username):
         update_kwargs["can_view_financial"] = bool(data["can_view_financial"])
     if "can_manage_leave" in data:
         update_kwargs["can_manage_leave"] = bool(data["can_manage_leave"])
+    if "can_view_leave_calendar" in data:
+        update_kwargs["can_view_leave_calendar"] = bool(data["can_view_leave_calendar"])
     if "can_broadcast_line" in data:
         update_kwargs["can_broadcast_line"] = bool(data["can_broadcast_line"])
     if "can_manage_peak" in data:
@@ -3376,6 +3378,7 @@ def get_my_settings():
         "can_delete_kb": bool(settings.get("can_delete_kb")),
         "can_view_financial": bool(settings.get("can_view_financial")),
         "can_manage_leave": bool(settings.get("can_manage_leave")),
+        "can_view_leave_calendar": bool(settings.get("can_view_leave_calendar")),
         "can_broadcast_line": bool(settings.get("can_broadcast_line")),
         "can_manage_peak": bool(settings.get("can_manage_peak")),
         "can_issue_salary_cert": bool(settings.get("can_issue_salary_cert")),

@@ -35,6 +35,8 @@ const MY_PERMISSIONS = [
   ['can_view_financial', 'การเงิน บัญชี และ Google Drive'],
   ['can_manage_sales', 'ใบเสนอราคาและลูกค้า (CRM)'],
   ['can_manage_leave', 'อนุมัติการลา'],
+  ['can_view_leave_calendar', 'ดูปฏิทินวันลาของทีม'],
+  ['can_issue_salary_cert', 'ออกหนังสือรับรองเงินเดือน'],
   ['can_broadcast_line', 'ส่งประกาศทาง LINE'],
   ['can_manage_peak', 'เชื่อมต่อบัญชี PEAK'],
 ];
@@ -62,7 +64,7 @@ function _renderMySettings(d) {
   $('mySettingsUsernameLabel').textContent = d.display_name || d.username;
   $('mySettingsHandleLabel').textContent = `@${d.username}`;
   $('myPermissionsList').innerHTML = MY_PERMISSIONS.map(([key, label]) => {
-    const can = d[key] || state.isAdmin || state.isOrgAdmin; // ผู้ดูแลใช้ได้ทุกอย่าง
+    const can = !!(d[key] || state.isSuperAdmin || state.isOrgOwner);
     return `<div class="ui-row"><span class="grow">${label}</span><span class="ui-tag ${can ? 'ok' : ''}">${can ? 'ใช้ได้' : 'ใช้ไม่ได้'}</span></div>`;
   }).join('');
 

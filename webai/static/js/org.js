@@ -151,7 +151,7 @@ function openOrgMemberMenu(btn, username) {
 
 const MEMBER_PERMISSIONS = [
   ['can_view_kb', 'ดูคลังความรู้'], ['can_edit_kb', 'เพิ่มและแก้ไฟล์ในคลังความรู้'], ['can_delete_kb', 'ลบไฟล์ในคลังความรู้'],
-  ['can_view_financial', 'การเงิน บัญชี และ Google Drive'], ['can_manage_sales', 'ใบเสนอราคาและลูกค้า (CRM)'], ['can_manage_leave', 'อนุมัติการลา'], ['can_issue_salary_cert', 'ออกหนังสือรับรองเงินเดือน'], ['can_broadcast_line', 'ส่งประกาศทาง LINE'], ['can_manage_peak', 'เชื่อมต่อบัญชี PEAK'],
+  ['can_view_financial', 'การเงิน บัญชี และ Google Drive'], ['can_manage_sales', 'ใบเสนอราคาและลูกค้า (CRM)'], ['can_manage_leave', 'อนุมัติการลา'], ['can_view_leave_calendar', 'ดูปฏิทินวันลาของทีม'], ['can_issue_salary_cert', 'ออกหนังสือรับรองเงินเดือน'], ['can_broadcast_line', 'ส่งประกาศทาง LINE'], ['can_manage_peak', 'เชื่อมต่อบัญชี PEAK'],
 ];
 
 // คนที่เป็นหัวหน้าของ username ได้ (ไม่ใช่ตัวเองและไม่ใช่ลูกทีมของตัวเอง)
@@ -291,6 +291,7 @@ function showInviteMemberModal() {
     can_view_financial: state.canViewFinancial,
     can_manage_sales: state.canManageSales,
     can_manage_leave: state.canManageLeave,
+    can_view_leave_calendar: state.canViewLeaveCalendar,
     can_issue_salary_cert: state.canIssueSalaryCert,
     can_broadcast_line: state.canBroadcastLine,
     can_manage_peak: state.canManagePeak,
