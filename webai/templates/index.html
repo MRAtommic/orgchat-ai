@@ -2796,8 +2796,8 @@
         <span>ปฏิทิน</span>
       </button>
       <button onclick="showView('chat')" class="mobile-nav-btn" data-mobile-view="chat">
-        <i data-lucide="bot"></i>
-        <span>AI แชท</span>
+        <i data-lucide="sparkles"></i>
+        <span>แชท AI</span>
       </button>
       <button id="mobileMoreBtn" class="mobile-nav-btn"
         onclick="document.getElementById('mobileMenuModal').classList.toggle('hidden')">
@@ -2836,9 +2836,7 @@
       {% endfor %}
       <p>บัญชีและระบบ</p>
       <div class="mm-grid g-admin">
-        {% if is_org_admin or is_admin %}
-        {{ tile('org', 'users-round', 'จัดการองค์กร', 'id="nav-org-mobile"') }}
-        {% endif %}
+        <button type="button" id="nav-org-mobile" onclick="showView('org')" class="mobile-menu-row{{ '' if (is_org_admin or is_admin) else ' hidden' }}"><i data-lucide="users-round"></i><span>จัดการองค์กร</span></button>
         <button type="button" id="nav-line-groups-mobile" onclick="showView('line-groups')" class="mobile-menu-row{{ '' if (is_org_admin or is_admin or is_superadmin) else ' hidden' }}"><i data-lucide="message-circle"></i><span>LINE</span></button>
         <button type="button" id="nav-superadmin-mobile" onclick="showView('super-admin')" class="mobile-menu-row {{ '' if is_superadmin else 'hidden' }}"><i data-lucide="crown"></i><span>Super Admin</span></button>
         {{ tile('settings', 'settings', 'การตั้งค่า') }}
@@ -2912,7 +2910,7 @@
   <script src="/static/js/core.js?v=20261228fix1"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20261229u8"></script>
+  <script src="/static/js/chat.js?v=20261229u9"></script>
   <script src="/static/js/teamwork.js?v=20261229u4"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>

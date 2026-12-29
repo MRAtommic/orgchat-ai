@@ -652,11 +652,12 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     if (el) el.classList.toggle('hidden', !isSuperAdmin);
   });
 
-  // nav-org (จัดการองค์กร): แสดงสำหรับ org admin หรือ system admin
+  // nav-org (จัดการองค์กร): แสดงสำหรับ org admin หรือ system admin ทั้ง Desktop และ Mobile (รองรับการสลับองค์กร/เลื่อนสิทธิ์แบบ real-time)
+  const canOrgNav = !!(state.isOrgAdmin || isAdmin);
   const navOrg = $('nav-org');
-  if (navOrg) {
-    navOrg.classList.toggle('hidden', !(state.isOrgAdmin || isAdmin));
-  }
+  if (navOrg) navOrg.classList.toggle('hidden', !canOrgNav);
+  const navOrgMobile = $('nav-org-mobile');
+  if (navOrgMobile) navOrgMobile.classList.toggle('hidden', !canOrgNav);
 
   // หนังสือรับรองเงินเดือน: เมนูอิสระใต้หมวดงานและทีม (แสดงเฉพาะผู้มีสิทธิ์และเมื่อโมดูลเปิดใช้งาน)
   const canSalaryCert = isSuperAdmin || state.isOrgOwner || state.canIssueSalaryCert;
