@@ -1840,19 +1840,26 @@ def chat():
             question += f"\n(ระบบดึงข้อมูล 50 ส่วนแรกจากไฟล์ '{file_name}' มาให้พิจารณาแล้ว ใน context นี้ เพื่อสรุปภาพรวมให้ค่ะ)"
     else:
         context, sources = "", []
-        common_greets = ["สวัสดี", "หวัดดี", "ว่าไง", "ทักทาย", "hi", "hello", "hey"]
-        is_greeting = any(g in (question or "").lower() for g in common_greets)
-        
-        if question and len(question) > 5 and not is_greeting:
+        import rag_query as _rq
+        _q_stripped = re.sub(r'\s+', '', question or '')
+        is_greeting = _rq.is_greeting_or_noise(question or "")
+
+        if len(_q_stripped) >= 2 and not is_greeting:
             rag_filter = get_rag_filter(current_user, org_id=get_current_org_id())
             context, sources = rag_engine.retrieve_context(question, where=rag_filter, history=history)
         else:
             context, sources = "", []
-            if is_greeting: 
+            if is_greeting:
                 print("Fast Path: Skipping RAG", flush=True)
                 sys.stdout.flush()
 
     now_str = get_current_time()
+    try:
+        _now_dt = datetime.now()
+        _thai_be_year = _now_dt.year + 543
+        now_display = f"{now_str} (ค.ศ. {_now_dt.year} / พ.ศ. {_thai_be_year})"
+    except Exception:
+        now_display = now_str
     
     persona_prompt = ""
     persona_name = "AI Assistant"
@@ -1863,7 +1870,7 @@ def chat():
             persona_name = persona.get("name", "AI Assistant")
 
     agentic_info = (
-        f"\n[สำคัญ] วันนี้คือวันที่ {now_str}. หากผู้ใช้งานบันทึกวันที่ (เช่น พรุ่งนี้, วันจันทร์หน้า) ให้คุณแปลงเป็นวันที่จริง (YYYY-MM-DD) ออกมาให้ถูกต้อง\n"
+        f"\n[สำคัญ] วันนี้คือวันที่ {now_display}. หากผู้ใช้งานบันทึกวันที่ (เช่น พรุ่งนี้, วันจันทร์หน้า) ให้คุณแปลงเป็นวันที่จริง (YYYY-MM-DD) ออกมาให้ถูกต้อง และหากระบุปี พ.ศ. ให้ใช้ปี พ.ศ. ปัจจุบันที่ระบุไว้ด้านบนเท่านั้น\n"
         "หากผู้ใช้งานต้องการ 'นัดหมาย' 'จองคิว' 'แจ้งเตือน' หรือ 'สร้างงาน' ให้คุณสรุปงานเป็น JSON ภายใต้คำขอโดยใช้รูปแบบดังนี้:\n"
         '[CALENDAR_ACTION]{"title": "...", "date": "YYYY-MM-DD", "time": "HH:MM", "desc": "..."}[/CALENDAR_ACTION]\n'
         "หากผู้ใช้งานส่งรูปภาพเอกสารการเงิน บิล หรือสลิป ให้คุณสรุปข้อมูลเพื่อบันทึกบัญชีโดยใช้รูปแบบดังนี้:\n"
@@ -1884,21 +1891,24 @@ def chat():
         try:
             where_filter = get_rag_filter(current_user, current_org_id)
             _kb_inst = rag_engine._get_kb()
+            # Fetch ALL accessible sources for this user/org (do NOT truncate at 100 chunks!)
             if where_filter:
-                inv_data = _kb_inst.collection.get(where=where_filter, include=['metadatas'], limit=100)
+                inv_data = _kb_inst.collection.get(where=where_filter, include=['metadatas'])
             else:
-                inv_data = _kb_inst.collection.get(include=['metadatas'], limit=100)
-            org_filenames = sorted(list(set([m.get("source") for m in inv_data.get("metadatas", []) if m.get("source")])))
+                inv_data = _kb_inst.collection.get(include=['metadatas'])
+            org_filenames = sorted(list(set(
+                m.get("source") for m in (inv_data.get("metadatas") or []) if m and m.get("source")
+            )))
             _kb_filenames_cache[_kb_cache_key] = {"files": org_filenames, "ts": now_ts}
         except Exception as e:
             logger.debug(f"[system_prompt] kb collection get notice: {e}")
             org_filenames = org_kb_cache.get("files", [])
     
-    kb_inventory = f"\n[คลังข้อมูล]: คุณมีสิทธิ์เข้าถึงไฟล์: {', '.join(org_filenames)}\n" if org_filenames else ""
+    kb_inventory = f"\n[คลังข้อมูล ({len(org_filenames)} แหล่งข้อมูลที่เข้าถึงได้ทั้งหมด)]: {', '.join(org_filenames)}\n" if org_filenames else ""
 
     system_prompt = (
         f"คุณคือผู้ช่วยอัจฉริยะ {persona_name} ประจำองค์กร\n"
-        f"วันนี้คือวันที่ {now_str}. "
+        f"วันนี้คือวันที่ {now_display}. "
         f"{agentic_info}\n"
         f"{kb_inventory}\n"
     )
@@ -1943,6 +1953,7 @@ def chat():
             "10. **Context Aware**: หากพี่พูดถึง 'ไฟล์ที่แล้ว' หรือ 'รูปที่แล้ว' น้องพั้นซ์จะดูข้อมูลล่าสุดที่คุยกันมาตอบเสมอ\n"
             "11. **การสอบถามรายชื่อพนักงานและข้อมูลติดต่อ (Staff Directory & Proactive Answers)**: หากผู้ใช้ถามสั้นๆ หรือห้วนๆ เช่น 'ขอชื่อ', 'ชื่อคน', 'มีใครบ้าง' ห้ามถามกลับซ้ำซาก ให้แสดงรายชื่อพนักงานหรือบุคคลในองค์กรที่พบในระบบทันที พร้อมแผนกและเบอร์โทร (ถ้ามี) โดยคัดกรองเฉพาะพนักงาน/ทีมงานจริง ไม่นำชื่อวันหยุดราชการหรือชื่อจากหัวเอกสารปฏิทินมาตอบเป็นรายชื่อคน\n"
             "12. **การตอบข้อมูลติดต่อและเอกสารองค์กร (Comprehensive Contact & Factual Honesty)**: หากเอกสารอ้างอิงมีข้อมูลที่เกี่ยวข้องบางส่วน (เช่น มีอีเมล หรือ LINE OA แต่ไม่มีเบอร์โทร หรือเบอร์โทรเป็นตัวอย่าง เช่น 02-XXX-XXXX, 0X-XXX) ให้ตอบข้อมูลส่วนที่มีอยู่จริงให้ครบถ้วน และแจ้งอย่างชัดเจนและสุภาพว่าส่วนใดยังไม่มีระบุในเอกสาร ห้ามสรุปหรืออ้างเกินจริงว่า 'ในระบบมีแค่...' หรือ 'ระบบไม่ได้เก็บ...' และข้อความที่เป็น Placeholder (เช่น XXX, 02-XXX-XXXX, [ใส่...]) ให้ถือว่าเป็นตัวอย่าง ไม่ใช่ข้อมูลจริง ห้ามนำมาตอบเสมือนเป็นข้อมูลจริง\n"
+            "13. **ห้ามแต่งเติมข้อมูลสินค้า/สเปค/โปรโมชั่นเอง (Zero-Hallucination Policy)**: เมื่อตอบเรื่องสินค้า บริการ ราคา ขนาด วัสดุ การรับประกัน คูปอง หรือขั้นตอนของบริษัท ให้ยึดตามเนื้อหาที่ปรากฏในเอกสารอ้างอิงด้านล่าง 100% ห้ามแต่งเติมสเปค ส่วนผสม ราคา หรือโปรโมชั่นที่ไม่มีในเอกสารเด็ดขาด หากรายละเอียดส่วนใดไม่ได้ระบุไว้ในเอกสาร ให้บอกตามตรงว่าเอกสารยังไม่ได้ระบุข้อมูลส่วนนี้ค่ะ\n"
         )
 
     if image_bytes:

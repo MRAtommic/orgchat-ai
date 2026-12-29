@@ -27,6 +27,14 @@ _FOLLOWUP_SUFFIXES = (
     "ล่ะ", "ละ", "ด้วย", "เหมือนกัน", "นั้น", "นี้", "หละ", "บ้าง",
 )
 
+# Requests asking to elaborate/detail whatever was just mentioned in previous turns
+_DETAIL_FOLLOWUP_MARKERS = (
+    "รายละเอียด", "รายระเอียด", "รายระเอียก", "รายระเอีย",
+    "เพิ่มเติม", "ทั้งหมด", "เจาะลึก", "อธิบายเพิ่ม", "บอกเพิ่ม",
+    "ขอข้อมูลเพิ่ม", "มีอะไรอีก", "สเปค", "สเปก", "spec",
+    "details", "more info", "tell me more", "elaborate", "all of them",
+)
+
 
 def is_greeting_or_noise(text: str) -> bool:
     """Check if text is purely a greeting, polite particle, addressing words, or conversational acknowledgment."""
@@ -76,12 +84,107 @@ def is_followup_query(question: str) -> bool:
             if q_strip.endswith(suffix):
                 return True
 
+    # 2b. Detail / elaboration follow-ups (e.g. "ขอรายละเอียดทั้งหมด", "ขอรายระเอียกทั้งหมด", "เพิ่มเติมหน่อย")
+    if len(q_strip) <= 50:
+        for marker in _DETAIL_FOLLOWUP_MARKERS:
+            if marker in q_strip:
+                return True
+
     # 3. Very short query (< 25 chars) without standalone context
     clean = re.sub(r'[0-9๐-๙\s\W_]', '', q_strip)
-    if len(clean) < 15 and not any(k in q_strip for k in ["สวัสดี", "hello", "hi", "ขอบคุณ", "บาย"]):
+    if len(clean) < 15 and not is_greeting_or_noise(q_strip):
         return True
 
     return False
+
+
+_BOT_ENTITY_STOPWORDS = {
+    "ครับ", "ค่ะ", "คะ", "นะคะ", "นะครับ", "พี่", "พี่คะ", "น้อง", "น้องพั้นซ์", "น้องพั้น",
+    "บริษัท", "ระบบ", "ข้อมูล", "เอกสาร", "แบรนด์", "สินค้า", "หลัก", "ตอนนี้", "สามารถ",
+    "กรุณา", "แนะนำ", "เพิ่มเติม", "ทั้งหมด", "รายละเอียด", "ดังนี้", "ต่อไปนี้",
+    "the", "and", "for", "with", "that", "this", "from", "have", "are", "was", "not",
+}
+
+
+def extract_recent_bot_entities(history: list, max_turns: int = 1, max_chars: int = 120) -> str:
+    """
+    Extract salient subject/product/entity terms from the assistant's most recent reply
+    so follow-ups like 'ขอรายละเอียดทั้งหมด' or 'Thumtoe ล่ะ' carry forward the exact
+    brands/topics the AI just named (e.g. 'duit', 'Thumb Toe', 'น้ำพุแมว', 'ถุงเท้าพิลาทิส').
+    """
+    if not history or not isinstance(history, list):
+        return ""
+
+    bot_texts = []
+    for item in reversed(history):
+        role = ""
+        text = ""
+        if isinstance(item, dict):
+            role = str(item.get("role") or item.get("sender") or "")
+            text = str(item.get("text") or item.get("content") or "")
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            role = str(item[0])
+            text = str(item[1])
+        if role.lower() not in ("model", "bot", "assistant", "ai-assistant"):
+            continue
+        t = text.strip()
+        if not t or is_greeting_or_noise(t):
+            continue
+        # Skip "no info found" apology replies so they don't pollute the next query
+        if any(p in t for p in ("ยังไม่มีเอกสาร", "ไม่พบข้อมูล", "ยังไม่มีข้อมูล")):
+            continue
+        bot_texts.append(t)
+        if len(bot_texts) >= max_turns:
+            break
+
+    if not bot_texts:
+        return ""
+
+    combined = " ".join(reversed(bot_texts))
+    # Strip markdown links/punctuation while preserving Thai & Latin words
+    terms = []
+    seen = set()
+
+    def _add(term: str):
+        t = term.strip(" .,;:()[]{}\"'`*_•-")
+        if len(t) < 2 or t.lower() in _BOT_ENTITY_STOPWORDS or t.lower() in seen:
+            return
+        seen.add(t.lower())
+        terms.append(t)
+
+    # 1. Bolded or quoted phrases in bot output (highest signal: e.g. **duit**, **Thumb Toe**)
+    for m in re.findall(r'\*\*([^*]{2,40})\*\*', combined):
+        _add(m)
+    for m in re.findall(r'[「"“]([^」"”]{2,40})[」"”]', combined):
+        _add(m)
+
+    # 2. Latin brand/product identifiers (e.g., duit, Thumb Toe, CRM, WHT)
+    for m in re.findall(r'[A-Za-z][A-Za-z0-9_.\-]{2,}(?:\s+[A-Za-z][A-Za-z0-9_.\-]{1,})?', combined):
+        if m.lower() not in _BOT_ENTITY_STOPWORDS:
+            _add(m)
+
+    # 3. Parenthesized explanations often hold Thai product names, e.g., (น้ำพุแมว), (ถุงเท้าพิลาทิส)
+    for m in re.findall(r'\(([^()]{2,35})\)', combined):
+        _add(m)
+
+    # 4. Fallback: meaningful Thai words via pythainlp or regex
+    if len(terms) < 4:
+        try:
+            import pythainlp
+            for tok in pythainlp.word_tokenize(combined[:300], engine="newmm"):
+                tok_c = tok.strip()
+                if len(tok_c) >= 3 and re.search(r'[\u0e00-\u0e7f]', tok_c):
+                    _add(tok_c)
+                    if len(terms) >= 8:
+                        break
+        except Exception:
+            for m in re.findall(r'[\u0e00-\u0e7f]{3,20}', combined[:300]):
+                _add(m)
+                if len(terms) >= 8:
+                    break
+
+    out = " ".join(terms)
+    return out[:max_chars].strip()
 
 
 def extract_recent_user_turns(history: list, max_turns: int = 2) -> list[str]:
@@ -152,12 +255,11 @@ def build_search_query(question: str, history: list = None, max_len: int = 300) 
         return q_clean[:max_len]
 
     recent_turns = extract_recent_user_turns(history, max_turns=2)
-    if not recent_turns:
+    bot_entities = extract_recent_bot_entities(history, max_turns=1)
+    if not recent_turns and not bot_entities:
         return q_clean[:max_len]
 
-    # Combine recent user context with current follow-up question
-    # Example: "ขอเบอร์ติดต่อบริษัทหน่อย" + "ทำไมจะไม่มีไปเช็คดู"
-    # -> "ขอเบอร์ติดต่อบริษัทหน่อย ทำไมจะไม่มีไปเช็คดู"
+    # Combine recent user context + bot-mentioned entities with current follow-up question
     combined_parts = []
     seen = set()
 
@@ -166,6 +268,10 @@ def build_search_query(question: str, history: list = None, max_len: int = 300) 
         if t.lower() not in seen and t.lower() not in q_clean.lower():
             combined_parts.append(t)
             seen.add(t.lower())
+
+    if bot_entities and bot_entities.lower() not in seen and bot_entities.lower() not in q_clean.lower():
+        combined_parts.append(bot_entities)
+        seen.add(bot_entities.lower())
 
     if q_clean.lower() not in seen:
         combined_parts.append(q_clean)

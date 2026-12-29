@@ -1099,79 +1099,158 @@ class KnowledgeBase:
         fetch_k = min(max(n_results * 6, 40), count)
         vector_results = self.query(question, n_results=fetch_k, where=where)
         
-        # 2. Optimized Keyword Match with Thai Tokenization & Fallback
+        # 2. Optimized Keyword Match with Thai Tokenization, Normalization & Typo Tolerance
+        import difflib
+        _thai_stopwords = {
+            "ขอ", "ช่วย", "หน่อย", "ครับ", "ค่ะ", "นะคะ", "คะ", "จ้า", "พี่", "น้อง",
+            "มี", "ได้", "ให้", "ใน", "ที่", "และ", "หรือ", "ไหม", "อะไร", "บ้าง",
+            "สิ", "นะ", "อยาก", "รู้", "ด้วย", "นี้", "นั้น", "ใคร", "ไหน", "เท่าไหร่",
+            "คือ", "ของ", "คุณ", "บอก", "ว่า", "เป็น", "อยู่", "ล่ะ", "ละ", "เกี่ยว",
+            "เกี่ยวกับ", "เรื่อง", "ข้อมูล", "รายละเอียด", "ทั้งหมด", "เพิ่มเติม",
+        }
         keywords = []
         try:
             import pythainlp
             tokens = pythainlp.word_tokenize(question, engine="newmm")
-            thai_stopwords = {
-                "ขอ", "ช่วย", "หน่อย", "ครับ", "ค่ะ", "นะคะ", "คะ", "จ้า", "พี่", "น้อง",
-                "มี", "ได้", "ให้", "ใน", "ที่", "และ", "หรือ", "ไหม", "อะไร", "บ้าง",
-                "สิ", "นะ", "อยาก", "รู้", "ด้วย", "นี้", "นั้น", "ใคร", "ไหน", "เท่าไหร่",
-                "คือ", "ของ", "คุณ", "บอก", "ว่า", "เป็น", "อยู่"
-            }
-            keywords = [t.lower().strip() for t in tokens if len(t.strip()) > 1 and t.strip() not in thai_stopwords]
+            keywords = [t.lower().strip() for t in tokens if len(t.strip()) > 1 and t.strip().lower() not in _thai_stopwords]
         except Exception:
             keywords = []
 
+        # Also extract Latin/alphanumeric identifiers (e.g. 'duit', 'thumtoe', 'thumb_toe') so pythainlp doesn't lose them
+        for raw_tok in re.findall(r'[a-zA-Z0-9]{2,}', question):
+            tl = raw_tok.lower()
+            if tl not in _thai_stopwords and tl not in keywords:
+                keywords.append(tl)
+
         if not keywords:
-            import re
-            raw_tokens = re.findall(r'[฀-๿a-zA-Z0-9]+', question)
-            stop_set = {"ขอ", "ช่วย", "หน่อย", "ครับ", "ค่ะ", "นะคะ", "คะ", "พี่", "น้อง", "คือ", "ของ", "คุณ"}
-            keywords = [kw.lower() for kw in raw_tokens if len(kw) > 1 and kw not in stop_set]
+            raw_tokens = re.findall(r'[\u0e00-\u0e7fa-zA-Z0-9]+', question)
+            keywords = [kw.lower() for kw in raw_tokens if len(kw) > 1 and kw.lower() not in _thai_stopwords]
+
+        def _norm_compact(s: str) -> str:
+            return re.sub(r'[\s_\-\.]+', '', (s or '').lower())
+
+        def _match_keywords_against(kws: list[str], doc_text: str, source_name: str = "") -> tuple[list[str], bool]:
+            """Match keywords against both document text and filename with typo tolerance."""
+            doc_l = (doc_text or "").lower()
+            src_l = (source_name or "").lower()
+            src_compact = _norm_compact(src_l)
+            src_tokens = [t for t in re.findall(r'[\u0e00-\u0e7f]+|[a-z0-9]+', src_l) if len(t) >= 2]
+            # Also add adjacent pairs of Latin/Thai source tokens compacted (e.g. 'thumb' + 'toe' -> 'thumbtoe')
+            src_pairs = [src_tokens[i] + src_tokens[i + 1] for i in range(len(src_tokens) - 1)]
+            src_candidates = list(dict.fromkeys(src_tokens + src_pairs + ([src_compact] if src_compact else [])))
+
+            matched = []
+            source_hit = False
+            missed = []
+            for kw in kws:
+                kw_c = _norm_compact(kw)
+                if kw in src_l or (len(kw_c) >= 3 and kw_c in src_compact):
+                    matched.append(kw)
+                    source_hit = True
+                elif kw in doc_l:
+                    matched.append(kw)
+                else:
+                    missed.append(kw)
+
+            # Typo-tolerant fuzzy check for missed keywords >= 4 chars (e.g. 'thumtoe' -> 'thumbtoe', 'สินค่า' -> 'สินค้า')
+            if missed:
+                doc_tokens = None
+                for kw in missed:
+                    kw_c = _norm_compact(kw)
+                    if len(kw_c) < 4:
+                        continue
+                    # Check filename candidates first (very fast & high precision)
+                    hit_src = False
+                    for cand in src_candidates:
+                        if abs(len(cand) - len(kw_c)) <= 3 and difflib.SequenceMatcher(None, kw_c, cand).ratio() >= 0.78:
+                            matched.append(kw)
+                            source_hit = True
+                            hit_src = True
+                            break
+                    if hit_src:
+                        continue
+                    # Check document tokens (Latin tokens + Thai chunks)
+                    if doc_tokens is None:
+                        _raw = re.findall(r'[a-z0-9]{4,}|[\u0e00-\u0e7f]{4,18}', doc_l)
+                        _doc_set = set(_raw)
+                        # Adjacent Latin pairs for spaced brand names like "thumb toe"
+                        _lat = re.findall(r'[a-z0-9]{2,}', doc_l)
+                        for _i in range(min(len(_lat) - 1, 200)):
+                            _doc_set.add(_lat[_i] + _lat[_i + 1])
+                        doc_tokens = list(_doc_set)
+                    for tok in doc_tokens:
+                        if abs(len(tok) - len(kw_c)) <= 2 and difflib.SequenceMatcher(None, kw_c, tok).ratio() >= 0.80:
+                            matched.append(kw)
+                            break
+            return matched, source_hit
 
         # 3. Direct keyword scanning across all candidates in collection matching where
         seen_texts = {item.get("text", ""): item for item in vector_results}
         
         if keywords:
             try:
+                _q_emb = None
                 # If PurePythonVectorStore:
                 if hasattr(self.collection, 'data'):
                     for entry in self.collection.data:
-                        if where and not evaluate_filter(entry.get("metadata", {}), where):
+                        meta = entry.get("metadata", {}) or {}
+                        if where and not evaluate_filter(meta, where):
                             continue
                         doc_text = entry.get("document", "")
-                        doc_lower = doc_text.lower()
-                        matches = [kw for kw in keywords if kw in doc_lower]
+                        src_name = meta.get("source", "")
+                        matches, src_hit = _match_keywords_against(keywords, doc_text, src_name)
                         if matches:
                             if doc_text not in seen_texts:
-                                sim = cosine_similarity(self.collection.ef([question])[0], entry["embedding"]) if "embedding" in entry else 0.2
-                                base_score = max(0, 1 - ((1.0 - sim) / 1.5))
+                                if _q_emb is None and "embedding" in entry:
+                                    try:
+                                        _q_emb = self.collection.ef([question])[0]
+                                    except Exception:
+                                        _q_emb = []
+                                sim = cosine_similarity(_q_emb, entry["embedding"]) if (_q_emb and "embedding" in entry) else 0.25
+                                base_score = max(0.0, 1.0 - ((1.0 - sim) / 1.5))
                                 item_dict = {
                                     "text": doc_text,
                                     "score": base_score,
-                                    **entry.get("metadata", {})
+                                    "_source_hit": src_hit,
+                                    **meta
                                 }
                                 seen_texts[doc_text] = item_dict
                                 vector_results.append(item_dict)
+                            elif src_hit:
+                                seen_texts[doc_text]["_source_hit"] = True
                 # If ChromaDB collection:
                 elif hasattr(self.collection, 'get'):
                     all_c = self.collection.get(where=where, limit=3000, include=['documents', 'metadatas'])
                     docs = all_c.get('documents', []) or []
                     metas = all_c.get('metadatas', []) or []
                     for doc_text, meta in zip(docs, metas):
-                        doc_lower = doc_text.lower()
-                        matches = [kw for kw in keywords if kw in doc_lower]
-                        if matches and doc_text not in seen_texts:
-                            item_dict = {
-                                "text": doc_text,
-                                "score": 0.25,
-                                **(meta or {})
-                            }
-                            seen_texts[doc_text] = item_dict
-                            vector_results.append(item_dict)
+                        meta = meta or {}
+                        matches, src_hit = _match_keywords_against(keywords, doc_text, meta.get("source", ""))
+                        if matches:
+                            if doc_text not in seen_texts:
+                                item_dict = {
+                                    "text": doc_text,
+                                    "score": 0.25,
+                                    "_source_hit": src_hit,
+                                    **meta
+                                }
+                                seen_texts[doc_text] = item_dict
+                                vector_results.append(item_dict)
+                            elif src_hit:
+                                seen_texts[doc_text]["_source_hit"] = True
             except Exception as _k_scan_err:
                 logger.debug(f"Keyword scan fallback: {_k_scan_err}")
 
-        # 4. Boost scores for keyword matches
+        # 4. Boost scores for keyword & filename matches
         if keywords:
             for item in vector_results:
-                lower_text = item["text"].lower()
-                matches = [kw for kw in keywords if kw in lower_text]
+                matches, src_hit = _match_keywords_against(keywords, item.get("text", ""), item.get("source", ""))
                 if matches:
                     ratio = len(matches) / len(keywords)
-                    item["score"] = min(1.0, item["score"] + ratio * 0.50)
+                    boost = ratio * 0.50 + (0.25 if (src_hit or item.get("_source_hit")) else 0.0)
+                    item["score"] = min(1.0, item["score"] + boost)
                     item["keyword_matches"] = matches
+                item.pop("_source_hit", None)
 
         # 5. Final Sort and Trim
         final_list = sorted(vector_results, key=lambda x: x["score"], reverse=True)
@@ -1893,32 +1972,81 @@ def retrieve_context(question: str, where: dict = None, history: list = None, se
     final_results = []
     
     try:
-        # 1. Filename-based boost (Optimized for Thai: No split needed)
+        # 1. Filename-based boost (Org-scoped, no 100-chunk truncation, supports normalized & typo-tolerant matches)
         filename_chunks = []
         q_for_filename = f"{question} {search_query}".strip()
-        if q_for_filename and len(q_for_filename) > 2:
+        if q_for_filename and len(q_for_filename) >= 2:
             try:
-                # 1a. Efficiently get candidates: Fetch unique source names first
-                inv_data = _get_kb().collection.get(include=['metadatas'], limit=100)
-                sources_in_db = list(set([m.get("source") for m in inv_data.get("metadatas", []) if m.get("source")]))
-                
-                # 1b. Match filenames against the RAW question or expanded search query
-                matched_sources = [s for s in sources_in_db if s.lower() in q_for_filename.lower()]
-                
+                import difflib
+                # 1a. Fetch ALL unique accessible source names within `where` (no limit=100 truncation!)
+                if where:
+                    inv_data = _get_kb().collection.get(where=where, include=['metadatas'])
+                else:
+                    inv_data = _get_kb().collection.get(include=['metadatas'])
+                sources_in_db = sorted(list(set(
+                    m.get("source") for m in (inv_data.get("metadatas") or []) if m and m.get("source")
+                )))
+
+                q_lower = q_for_filename.lower()
+                q_compact = re.sub(r'[\s_\-\.]+', '', q_lower)
+                # Extract query tokens (Thai via pythainlp + Latin identifiers)
+                q_tokens = []
+                try:
+                    import pythainlp
+                    q_tokens = [t.lower().strip() for t in pythainlp.word_tokenize(q_for_filename, engine="newmm") if len(t.strip()) >= 3]
+                except Exception:
+                    pass
+                for t in re.findall(r'[a-zA-Z0-9]{3,}', q_for_filename):
+                    if t.lower() not in q_tokens:
+                        q_tokens.append(t.lower())
+                _fn_stop = {"ขอ", "ช่วย", "หน่อย", "ครับ", "ค่ะ", "เกี่ยวกับ", "รายละเอียด", "ทั้งหมด", "เพิ่มเติม", "ข้อมูล", "เรื่อง", "เอกสาร", "ไฟล์", "คู่มือ"}
+                q_tokens = [t for t in q_tokens if t not in _fn_stop]
+
+                matched_sources = []
+                for s in sources_in_db:
+                    s_low = s.lower()
+                    s_stem = re.sub(r'\.[a-z0-9]{2,5}$', '', s_low)
+                    s_compact = re.sub(r'[\s_\-\.]+', '', s_stem)
+                    s_toks = [t for t in re.findall(r'[\u0e00-\u0e7f]{2,}|[a-z0-9]{2,}', s_stem)]
+                    s_pairs = [s_toks[i] + s_toks[i + 1] for i in range(len(s_toks) - 1)]
+                    s_cands = list(dict.fromkeys(s_toks + s_pairs + ([s_compact] if s_compact else [])))
+
+                    # Direct filename in query OR query token in filename OR fuzzy match (>=0.80)
+                    hit = (s_low in q_lower) or (len(s_compact) >= 4 and s_compact in q_compact)
+                    if not hit:
+                        for qt in q_tokens:
+                            qt_c = re.sub(r'[\s_\-\.]+', '', qt)
+                            if len(qt_c) < 3:
+                                continue
+                            if qt_c in s_compact or qt in s_low:
+                                hit = True
+                                break
+                            if len(qt_c) >= 4:
+                                for cand in s_cands:
+                                    if abs(len(cand) - len(qt_c)) <= 3 and difflib.SequenceMatcher(None, qt_c, cand).ratio() >= 0.80:
+                                        hit = True
+                                        break
+                            if hit:
+                                break
+                    if hit:
+                        matched_sources.append(s)
+
                 if matched_sources:
-                    logger.info(f"📂 Thai Match filenames: {matched_sources}")
-                    # Fetch chunks for matched files
-                    f_res = _get_kb().collection.get(
-                        where={"source": {"$in": matched_sources}} if not where else {"$and": [where, {"source": {"$in": matched_sources}}]},
-                        limit=5
-                    )
-                    if f_res and f_res['documents']:
-                        for i in range(len(f_res['documents'])):
-                            filename_chunks.append({
-                                "text": f_res['documents'][i],
-                                "score": 1.0,
-                                **f_res['metadatas'][i]
-                            })
+                    logger.info(f"📂 Filename boost matched {len(matched_sources)} source(s): {matched_sources}")
+                    per_src_limit = 4 if len(matched_sources) > 1 else 6
+                    for ms in matched_sources[:4]:
+                        f_res = _get_kb().collection.get(
+                            where={"source": ms} if not where else {"$and": [where, {"source": ms}]},
+                            limit=per_src_limit
+                        )
+                        if f_res and f_res.get('documents'):
+                            for i in range(len(f_res['documents'])):
+                                filename_chunks.append({
+                                    "text": f_res['documents'][i],
+                                    "score": 0.98,
+                                    "keyword_matches": [ms],
+                                    **(f_res['metadatas'][i] or {})
+                                })
             except Exception as fe:
                 logger.error(f"⚠️ Filename match error: {fe}")
         
