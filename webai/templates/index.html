@@ -507,37 +507,34 @@
         {{ nav('home', 'home', 'หน้าหลัก', 'active') }}
         <button type="button" class="nav-item" id="nav-messages" title="ข้อความทีม" onclick="openMobileChat()"><i data-lucide="messages-square"></i><span>ข้อความทีม</span><span id="sidebarChatBadge" class="sb-count hidden">0</span></button>
         {{ nav('chat', 'sparkles', 'แชทกับ AI') }}
-        {{ nav('attendance', 'clock', 'ลงเวลาเข้างาน') }}
-        {{ nav('calendar', 'calendar', 'ปฏิทิน') }}
         {{ nav('feed', 'newspaper', 'ฟีดทีม') }}
+        {{ nav('calendar', 'calendar', 'ปฏิทิน') }}
 
         <hr>
-        <details name="nav" class="g-work">
-          <summary title="งานและทีม"><i data-lucide="briefcase"></i><span>งานและทีม</span></summary>
+        <details class="g-work" id="nav-group-hr" open>
+          <summary title="งานบุคคล (HR)"><i data-lucide="user-check"></i><span>งานบุคคล (HR)</span></summary>
+          {{ nav('attendance', 'clock', 'ลงเวลาเข้างาน') }}
           {{ nav('leave', 'umbrella', 'ลางาน') }}
           {{ nav('salary-cert', 'badge-check', 'หนังสือรับรองเงินเดือน', '' if (is_org_admin or is_admin or is_superadmin) else 'hidden') }}
+        </details>
+        <details class="g-know" id="nav-group-work">
+          <summary title="งานและคลังความรู้"><i data-lucide="briefcase"></i><span>งานและคลังความรู้</span></summary>
+          {{ nav('kb', 'database', 'คลังความรู้') }}
           {{ nav('kanban', 'square-kanban', 'กระดานงาน') }}
           {{ nav('meetings', 'mic', 'บันทึกประชุม') }}
           {{ nav('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด') }}
+          {{ nav_pro('viz', 'chart-line', 'วิเคราะห์ข้อมูล') }}
         </details>
-        <details name="nav" class="g-sales" id="nav-group-sales">
-          <summary title="ขายและลูกค้า"><i data-lucide="handshake"></i><span>ขายและลูกค้า</span></summary>
+        <details class="g-money" id="nav-group-money">
+          <summary title="ธุรกิจและการเงิน"><i data-lucide="wallet"></i><span>ธุรกิจและการเงิน</span></summary>
           {{ nav('crm', 'contact', 'ลูกค้า (CRM)') }}
           {{ nav('quotation', 'file-text', 'ใบเสนอราคา') }}
           {{ nav('reply-assistant', 'message-square-quote', 'ช่วยตอบแชทลูกค้า') }}
-        </details>
-        <details name="nav" class="g-money" id="nav-group-money">
-          <summary title="การเงินและบัญชี"><i data-lucide="wallet"></i><span>การเงินและบัญชี</span></summary>
           {{ nav_pro('dashboard', 'chart-pie', 'การเงินองค์กร') }}
           {{ nav('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ') }}
           {{ nav('reconciliation', 'scale', 'กระทบยอด', 'hidden') }}
         </details>
-        <details name="nav" class="g-know" id="nav-group-know">
-          <summary title="ความรู้และข้อมูล"><i data-lucide="library"></i><span>ความรู้และข้อมูล</span></summary>
-          {{ nav('kb', 'database', 'คลังความรู้') }}
-          {{ nav_pro('viz', 'chart-line', 'วิเคราะห์ข้อมูล') }}
-        </details>
-        <details name="nav" class="g-admin{{ '' if (is_org_admin or is_admin or is_superadmin) else ' hidden' }}" id="nav-group-admin">
+        <details class="g-admin{{ '' if (is_org_admin or is_admin or is_superadmin) else ' hidden' }}" id="nav-group-admin">
           <summary title="ผู้ดูแล"><i data-lucide="shield"></i><span>ผู้ดูแล</span></summary>
           {{ nav('org', 'users-round', 'จัดการองค์กร', '' if (is_org_admin or is_admin) else 'hidden') }}
           {{ nav('line-groups', 'message-circle', 'LINE', '' if (is_admin or is_org_admin) else 'hidden') }}
@@ -2830,13 +2827,12 @@
       <button type="button" class="mobile-menu-row{{ ' perk' if pro }}{{ ' pro-off' if pro and org_plan == 'free' }}"{% if 'id=' not in attrs %} id="nav-{{ view }}-mobile"{% endif %} onclick="showView('{{ view }}')" {{ 'data-pro' if pro }} {{ attrs|safe }}><i data-lucide="{{ icon }}"></i><span>{{ label }}</span>{% if pro %}<i data-lucide="sparkle" class="perk-ic"></i><span class="sr-only">สิทธิ์จากแพ็กเกจ Pro</span>{% endif %}</button>
       {%- endmacro %}
       {% for group, title, items in [
-        ('main', 'ทั่วไป', [('attendance', 'clock', 'ลงเวลา'), ('feed', 'newspaper', 'ฟีดทีม'), ('notifications', 'bell', 'แจ้งเตือน')]),
-        ('work', 'งานและทีม', [('leave', 'umbrella', 'ลางาน'), ('salary-cert', 'badge-check', 'ใบรับรองเงินเดือน'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด')]),
-        ('sales', 'ขายและลูกค้า', [('crm', 'contact', 'ลูกค้า'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า')]),
-        ('money', 'การเงินและบัญชี', [('dashboard', 'chart-pie', 'การเงินองค์กร'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ')]),
-        ('know', 'ความรู้และข้อมูล', [('kb', 'database', 'คลังความรู้'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')])] %}
-      <p{% if group in ['sales', 'money', 'know'] %} id="mobile-group-{{ group }}-title"{% endif %}>{{ title }}</p>
-      <div class="mm-grid g-{{ group }}"{% if group in ['sales', 'money', 'know'] %} id="mobile-group-{{ group }}"{% endif %}>{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>
+        ('main', 'ทั่วไป', [('feed', 'newspaper', 'ฟีดทีม'), ('notifications', 'bell', 'แจ้งเตือน')]),
+        ('work', 'งานบุคคล (HR)', [('attendance', 'clock', 'ลงเวลา'), ('leave', 'umbrella', 'ลางาน'), ('salary-cert', 'badge-check', 'ใบรับรองเงินเดือน')]),
+        ('know', 'งานและคลังความรู้', [('kb', 'database', 'คลังความรู้'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')]),
+        ('money', 'ธุรกิจและการเงิน', [('crm', 'contact', 'ลูกค้า'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า'), ('dashboard', 'chart-pie', 'การเงินองค์กร'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ')])] %}
+      <p{% if group in ['know', 'money'] %} id="mobile-group-{{ group }}-title"{% endif %}>{{ title }}</p>
+      <div class="mm-grid g-{{ group }}"{% if group in ['know', 'money'] %} id="mobile-group-{{ group }}"{% endif %}>{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>
       {% endfor %}
       <p>บัญชีและระบบ</p>
       <div class="mm-grid g-admin">
@@ -2916,7 +2912,7 @@
   <script src="/static/js/core.js?v=20261228fix1"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20261229u7"></script>
+  <script src="/static/js/chat.js?v=20261229u8"></script>
   <script src="/static/js/teamwork.js?v=20261229u4"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>

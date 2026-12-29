@@ -695,29 +695,27 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   _toggleBoth('nav-receipt-replacement', canReceiptRepl && _modOn('receipt-replacement'));
   _toggleBoth('nav-plan', isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
 
-  const showSalesGroup = (canSales && (_modOn('crm') || _modOn('quotation'))) || (canReplyAst && _modOn('reply-assistant'));
-  const navSalesGroup = $('nav-group-sales');
-  if (navSalesGroup) navSalesGroup.classList.toggle('hidden', !showSalesGroup);
-  if ($('mobile-group-sales-title')) $('mobile-group-sales-title').classList.toggle('hidden', !showSalesGroup);
-  if ($('mobile-group-sales')) $('mobile-group-sales').classList.toggle('hidden', !showSalesGroup);
-
-  const navKnowGroup = $('nav-group-know');
-  if (navKnowGroup) navKnowGroup.classList.toggle('hidden', !canKbView);
-  if ($('mobile-group-know-title')) $('mobile-group-know-title').classList.toggle('hidden', !canKbView);
-  if ($('mobile-group-know')) $('mobile-group-know').classList.toggle('hidden', !canKbView);
+  const showWorkKnowGroup = canKbView || _modOn('kanban') || _modOn('meetings') || _modOn('whiteboard');
+  const navWorkGroup = $('nav-group-work');
+  if (navWorkGroup) navWorkGroup.classList.toggle('hidden', !showWorkKnowGroup);
+  if ($('mobile-group-know-title')) $('mobile-group-know-title').classList.toggle('hidden', !showWorkKnowGroup);
+  if ($('mobile-group-know')) $('mobile-group-know').classList.toggle('hidden', !showWorkKnowGroup);
 
   const wikiWriteBtn = $('wikiWriteBtn');
   if (wikiWriteBtn) wikiWriteBtn.classList.toggle('hidden', !canKbEdit);
   const wikiEditBtn = $('wikiEditBtn');
   if (wikiEditBtn) wikiEditBtn.classList.toggle('hidden', !canKbEdit);
 
-  const showMoneyGroup = (canFinancial && _modOn('dashboard')) || (canReceiptRepl && _modOn('receipt-replacement'));
+  const showBizMoneyGroup = (canSales && (_modOn('crm') || _modOn('quotation')))
+    || (canReplyAst && _modOn('reply-assistant'))
+    || (canFinancial && _modOn('dashboard'))
+    || (canReceiptRepl && _modOn('receipt-replacement'));
   const navMoneyGroup = $('nav-group-money');
-  if (navMoneyGroup) navMoneyGroup.classList.toggle('hidden', !showMoneyGroup);
+  if (navMoneyGroup) navMoneyGroup.classList.toggle('hidden', !showBizMoneyGroup);
   const mobMoneyTitle = $('mobile-group-money-title');
   const mobMoneyGrid = $('mobile-group-money');
-  if (mobMoneyTitle) mobMoneyTitle.classList.toggle('hidden', !showMoneyGroup);
-  if (mobMoneyGrid) mobMoneyGrid.classList.toggle('hidden', !showMoneyGroup);
+  if (mobMoneyTitle) mobMoneyTitle.classList.toggle('hidden', !showBizMoneyGroup);
+  if (mobMoneyGrid) mobMoneyGrid.classList.toggle('hidden', !showBizMoneyGroup);
 
   // ซ่อนการ์ดบนหน้าหลักให้ตรงกับสิทธิ์และโมดูลที่เปิดใช้
   const showHomeKanban = _modOn('kanban');
