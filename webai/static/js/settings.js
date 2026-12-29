@@ -41,6 +41,7 @@ const MY_PERMISSIONS = [
   ['can_manage_peak', 'เชื่อมต่อบัญชี PEAK'],
 ];
 let _mySettingsCache = null;
+window.invalidateMySettingsCache = () => { _mySettingsCache = null; };
 
 async function loadMySettings(force = false) {
   check2FAStatus();

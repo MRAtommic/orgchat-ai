@@ -390,6 +390,28 @@ def can_access_sales(org_id, username=None) -> bool:
     return has_org_permission(org_id, username, "can_manage_sales")
 
 
+def notify_user_permissions_updated(username, org_id, reason: str = "permissions_updated") -> None:
+    """Emit a real-time Socket.IO event to the affected user's personal room so their browser
+    refreshes menus, tabs, and permissions immediately without requiring a manual page reload."""
+    if not username:
+        return
+    try:
+        targets = [username] if isinstance(username, str) else list(username)
+        seen = set()
+        for u in targets:
+            u_clean = str(u or "").strip().lower()
+            if not u_clean or u_clean in seen:
+                continue
+            seen.add(u_clean)
+            socketio.emit(
+                "permissions_updated",
+                {"org_id": org_id, "reason": reason},
+                room=f"user_{u_clean}",
+            )
+    except Exception as _emit_err:
+        logger.debug(f"permissions_updated emit skipped: {_emit_err}")
+
+
 def can_access_receipt_replacement(org_id, username=None) -> bool:
     """True สำหรับฝ่ายการเงิน/Admin หรือสมาชิกที่เปิดสิทธิ์ can_claim_expense ในองค์กรนี้"""
     u = username if username is not None else session.get("user")

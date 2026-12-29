@@ -2260,6 +2260,8 @@ def update_org_member_role(username):
     if username == me:
         session["org_role"] = new_role
 
+    from routes.shared import notify_user_permissions_updated
+    notify_user_permissions_updated(username, org_id, reason="role_updated")
     database.log_event(f"Role updated for {username} -> {new_role} by {me}", user=me, org_id=org_id)
     return jsonify({"ok": True, "username": username, "role": new_role})
 
@@ -2303,7 +2305,19 @@ def update_org_member_manager_route(username):
             visited.add(curr)
             curr = members.get(curr, "")
             
+    # Capture previous manager so both old and new managers refresh is_team_lead immediately
+    prev_manager = ""
+    try:
+        for _m in database.get_org_members(org_id):
+            if (_m.get("username") or "").lower() == username.lower():
+                prev_manager = (_m.get("manager_username") or "").strip()
+                break
+    except Exception:
+        prev_manager = ""
+
     if database.update_org_member_manager(org_id, username, manager_username if manager_username else None):
+        from routes.shared import notify_user_permissions_updated
+        notify_user_permissions_updated([prev_manager, manager_username, username], org_id, reason="manager_updated")
         return jsonify({"ok": True, "username": username, "manager_username": manager_username})
     else:
         return jsonify({"ok": False, "error": "ไม่สามารถอัปเดตข้อมูลหัวหน้างานได้"}), 500
@@ -2738,6 +2752,8 @@ def update_org_member_permissions(username):
                 update_kwargs[_pk] = True
 
     database.admin_update_user(username, org_id=org_id, **update_kwargs)
+    from routes.shared import notify_user_permissions_updated
+    notify_user_permissions_updated(username, org_id, reason="permissions_updated")
     database.log_event(f"Permissions updated for {username} by {me}", user=me, org_id=org_id)
     return jsonify({"ok": True})
 
@@ -2840,6 +2856,8 @@ def transfer_org_ownership_route():
             details=f"Owner role transferred from {me} to {new_owner}",
             ip_address=get_client_ip()
         )
+        from routes.shared import notify_user_permissions_updated
+        notify_user_permissions_updated([me, new_owner], org_id, reason="ownership_transferred")
         return jsonify({"ok": True, "message": msg, "new_owner": new_owner})
     return jsonify({"ok": False, "error": msg}), 400
 
@@ -4201,6 +4219,9 @@ def create_org_department_route():
     if err:
         return jsonify({"ok": False, "error": err}), 400
 
+    if head_username:
+        from routes.shared import notify_user_permissions_updated
+        notify_user_permissions_updated(head_username, org_id, reason="department_head_updated")
     database.log_event(f"Created department '{name}' by {me}", user=me, org_id=org_id)
     return jsonify({"ok": True, "id": dept_id, "name": name, "department_name": name, "color": color})
 
@@ -4222,10 +4243,21 @@ def update_org_department_route(dept_id):
     icon = data.get("icon")
     head_username = data.get("head_username")
 
+    prev_head = ""
+    try:
+        for _d in database.get_org_departments(org_id) or []:
+            if int(_d.get("id") or 0) == int(dept_id):
+                prev_head = (_d.get("head_username") or "").strip()
+                break
+    except Exception:
+        prev_head = ""
+
     ok, err = database.update_org_department(dept_id, org_id, name, description, color, icon, head_username)
     if not ok:
         return jsonify({"ok": False, "error": err or "แก้ไขแผนกไม่สำเร็จ"}), 400
 
+    from routes.shared import notify_user_permissions_updated
+    notify_user_permissions_updated([prev_head, head_username or ""], org_id, reason="department_head_updated")
     database.log_event(f"Updated department id={dept_id} ('{name}') by {me}", user=me, org_id=org_id)
     return jsonify({"ok": True})
 

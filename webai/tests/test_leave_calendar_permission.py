@@ -193,3 +193,49 @@ def test_attendance_org_summary_and_members_status_admin_only(setup_org_and_user
         r2 = c.get("/api/attendance/org-members-status")
         assert r2.status_code == 200
         assert r2.get_json()["ok"] is True
+
+
+def test_permission_and_role_updates_emit_realtime_socket_event(setup_org_and_users, monkeypatch):
+    org_id = setup_org_and_users
+    emitted = []
+
+    import routes.shared as shared_mod
+    monkeypatch.setattr(
+        shared_mod.socketio,
+        "emit",
+        lambda event, payload=None, room=None, **kw: emitted.append((event, payload, room)),
+    )
+
+    c_owner = _login_client("owner_u", org_id, org_role="admin")
+    tok = c_owner.get("/api/csrf-token").get_json()["csrf_token"]
+    hdrs = {"X-CSRF-Token": tok, "Content-Type": "application/json"}
+
+    # 1. Updating permissions emits permissions_updated to target user's personal room
+    r = c_owner.put(
+        "/api/org/members/member_plain/permissions",
+        json={"can_view_leave_calendar": True},
+        headers=hdrs,
+    )
+    assert r.status_code == 200
+    assert any(ev == "permissions_updated" and rm == "user_member_plain" and pl.get("org_id") == org_id for ev, pl, rm in emitted)
+
+    # Restore permission to False so other tests remain clean
+    emitted.clear()
+    r2 = c_owner.put(
+        "/api/org/members/member_plain/permissions",
+        json={"can_view_leave_calendar": False},
+        headers=hdrs,
+    )
+    assert r2.status_code == 200
+    assert any(ev == "permissions_updated" and rm == "user_member_plain" for ev, pl, rm in emitted)
+
+    # 2. Updating manager notifies both previous & new manager rooms
+    emitted.clear()
+    r3 = c_owner.post(
+        "/api/org/members/other_emp/manager",
+        json={"manager_username": "member_with_cal"},
+        headers=hdrs,
+    )
+    assert r3.status_code == 200
+    assert any(ev == "permissions_updated" and rm == "user_member_with_cal" for ev, pl, rm in emitted)
+

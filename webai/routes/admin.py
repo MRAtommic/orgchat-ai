@@ -3143,6 +3143,7 @@ def admin_update_user_route(username):
     can_view_financial = data.get("can_view_financial")
     line_permissions = data.get("line_permissions")
     can_manage_leave = data.get("can_manage_leave")
+    can_view_leave_calendar = data.get("can_view_leave_calendar")
     department = data.get("department")
     notes = data.get("notes")
     password = data.get("password")
@@ -3152,11 +3153,14 @@ def admin_update_user_route(username):
         can_view_kb, can_edit_kb, can_delete_kb, 
         department=department, can_view_financial=can_view_financial,
         line_permissions=line_permissions, can_manage_leave=can_manage_leave,
+        can_view_leave_calendar=can_view_leave_calendar,
         org_id=org_id,
     )
     if password:
         database.admin_reset_user_password(username, password)
-        
+
+    from routes.shared import notify_user_permissions_updated
+    notify_user_permissions_updated(username, org_id, reason="admin_update")
     database.log_event(f"Updated user details for: {username}", user=session.get("user"), org_id=org_id)
     return jsonify({"ok": True})
 

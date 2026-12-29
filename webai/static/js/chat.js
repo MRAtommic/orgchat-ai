@@ -614,11 +614,12 @@ async function loadStatus() {
 
     toggleAdminFeatures(state.isAdmin, state.isSuperAdmin);
 
-    // Join personal WebRTC room
+    // Join personal WebRTC / realtime notification room
     if (socket && state.user) {
       console.log("👤 Joining personal room via loadStatus:", state.user);
-      socket.emit('join', { room: 'user_' + state.user });
+      socket.emit('join', { room: 'user_' + String(state.user).toLowerCase() });
     }
+    window._lastStatusSyncAt = Date.now();
 
     // Sync UI with settings if needed
     const uploadBtn = $('uploadFilesBtn');
@@ -4128,9 +4129,67 @@ function initSocket() {
     }
   });
 
+  // Real-time permission / role / team-lead sync (takes effect immediately without manual page reload)
+  let _permSyncTimer = null;
+  socket.on('permissions_updated', (data) => {
+    if (data && data.org_id && state.orgId && Number(data.org_id) !== Number(state.orgId)) return;
+    if (_permSyncTimer) clearTimeout(_permSyncTimer);
+    _permSyncTimer = setTimeout(async () => {
+      _permSyncTimer = null;
+      await applyRealtimePermissionSync(true);
+    }, 180);
+  });
+
   // WebRTC Signaling — handled by initWebRTCSignaling() at bottom of file
 
 }
+
+function _isCurrentViewStillAllowed() {
+  const v = state.currentView;
+  if (!v) return true;
+  const full = !!(state.isSuperAdmin || state.isOrgOwner);
+  if (v === 'dashboard' || v === 'wht' || v === 'drive') return full || !!state.canViewFinancial;
+  if (v === 'quotation' || v === 'crm') return full || !!state.canManageSales;
+  if (v === 'salary-cert') return full || !!state.canIssueSalaryCert;
+  if (v === 'viz' || v === 'kb') return full || !!state.canViewKB;
+  if (v === 'org') return full || !!state.isOrgAdmin || !!state.isAdmin;
+  if (v === 'line-groups') return full || !!state.isOrgAdmin || !!state.isAdmin || !!state.canBroadcastLine;
+  if (v === 'admin' || v === 'super-admin' || v === 'reconciliation') return !!state.isSuperAdmin;
+  return true;
+}
+
+async function applyRealtimePermissionSync(showNotice = false) {
+  try {
+    if (typeof window.invalidateMySettingsCache === 'function') window.invalidateMySettingsCache();
+    await loadStatus();
+    // Refresh currently open sensitive widgets/views immediately
+    if (state.currentView === 'settings' && typeof loadMySettings === 'function') {
+      loadMySettings(true);
+    } else if (state.currentView === 'attendance' && typeof loadAttendanceOrgSummary === 'function') {
+      loadAttendanceOrgSummary();
+    } else if (state.currentView === 'leave') {
+      if (typeof canSeeTeamLeaveCalendar === 'function' && canSeeTeamLeaveCalendar()) {
+        const calCard = $('leaveCalendarCard');
+        if (calCard && !calCard.classList.contains('hidden')) loadTeamLeaveCalendar();
+      }
+    }
+    if (!_isCurrentViewStillAllowed()) {
+      showView('home');
+      toast('สิทธิ์การเข้าถึงหน้านี้ถูกปรับเปลี่ยน ระบบพากลับหน้าหลักแล้วค่ะ', 'warning');
+    } else if (showNotice) {
+      toast('สิทธิ์การใช้งานของคุณถูกอัปเดตแล้วค่ะ', 'info');
+    }
+  } catch (e) {
+    console.warn('applyRealtimePermissionSync failed:', e);
+  }
+}
+
+// Fallback sync when user switches back to this browser tab (covers brief disconnects)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.user && (Date.now() - (window._lastStatusSyncAt || 0) > 15000)) {
+    applyRealtimePermissionSync(false);
+  }
+});
 
 // ─── Task To-Do List Logic ────────────────────────────
 let _todoFilter = 'all';
