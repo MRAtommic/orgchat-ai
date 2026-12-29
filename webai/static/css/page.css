@@ -97,6 +97,21 @@
 .sa-hub-bar button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: #94a3b8; font: 500 13.5px/1 'Prompt', 'Anuphan', system-ui, sans-serif; cursor: pointer; transition: background .15s, color .15s; }
 .sa-hub-bar button:hover { background: rgba(255, 255, 255, .08); color: #f8fafc; }
 .sa-hub-bar button.active { background: #1e293b; color: #ffffff; }
+/* แถบพื้นที่ Google Drive คงเหลือและคำเตือนพื้นที่ใกล้เต็ม */
+.drive-quota-card { padding: 14px 18px !important; display: flex; flex-direction: column; gap: 8px; }
+.drive-quota-card.dq-warn { border-color: #d97706; background: color-mix(in srgb, #f59e0b 9%, var(--card)); }
+.drive-quota-card.dq-crit, .drive-quota-card.dq-full { border-color: #dc2626; background: color-mix(in srgb, #ef4444 10%, var(--card)); }
+.dq-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+.dq-head b { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.dq-bar { width: 100%; height: 8px; border-radius: 999px; background: var(--fill); overflow: hidden; }
+.dq-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .25s ease; }
+.dq-warn .dq-fill { background: #d97706; }
+.dq-crit .dq-fill, .dq-full .dq-fill { background: #dc2626; }
+.dq-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; font-size: 13px; color: var(--muted); }
+.dq-msg { font-size: 13.5px; font-weight: 500; color: #b45309; }
+.dark .dq-msg { color: #fbbf24; }
+.dq-crit .dq-msg, .dq-full .dq-msg { color: #b91c1c; }
+.dark .dq-crit .dq-msg, .dark .dq-full .dq-msg { color: #fca5a5; }
 .ui-wrap > .ui-head:has(+ .ui-tabs) { min-height: 72px; padding-bottom: 8px; }
 /* แท็บต่อจากหัวหน้าจอเป็นลิ้นแฟ้ม แท็บที่เปิดอยู่ต่อเป็นแผ่นเดียวกับหน้า */
 .ui-wrap > .ui-head + .ui-tabs { z-index: 10; gap: 0; margin: -20px 0 0; padding: 0 var(--gr) 0 calc(var(--gl) - 12px); background: var(--band); }

@@ -719,6 +719,16 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   if (mobMoneyTitle) mobMoneyTitle.classList.toggle('hidden', !showMoneyGroup);
   if (mobMoneyGrid) mobMoneyGrid.classList.toggle('hidden', !showMoneyGroup);
 
+  // ซ่อนการ์ดบนหน้าหลักให้ตรงกับสิทธิ์และโมดูลที่เปิดใช้
+  const showHomeKanban = _modOn('kanban');
+  if ($('homeKanbanKpi')) $('homeKanbanKpi').classList.toggle('hidden', !showHomeKanban);
+  if ($('homeTasksCard')) $('homeTasksCard').classList.toggle('hidden', !showHomeKanban);
+  const showHomeFinance = canFinancial && _modOn('dashboard');
+  if ($('dashDriveKpi')) $('dashDriveKpi').classList.toggle('hidden', !showHomeFinance);
+  if ($('homeFinanceKpi')) $('homeFinanceKpi').classList.toggle('hidden', !showHomeFinance);
+  if ($('homeKbKpi')) $('homeKbKpi').classList.toggle('hidden', !canKbView);
+  if ($('homeRecentFilesCard')) $('homeRecentFilesCard').classList.toggle('hidden', !canKbView);
+
   // LINE Groups & Broadcast nav permission (Desktop + Mobile + sub-tabs)
   const canLineAdmin = !!(isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || isAdmin);
   const canLineBroadcast = !!(isSuperAdmin || state.isOrgOwner || state.canBroadcastLine);
@@ -1056,6 +1066,9 @@ function switchView(viewId) {
     }
   }
   if (viewId === 'kb') {
+    if (typeof loadDriveStorageQuota === 'function' && (state.isSuperAdmin || state.isOrgOwner || state.canEditKB)) {
+      loadDriveStorageQuota(false);
+    }
     if (!state._delegatingKBTab && typeof switchKBSubTab === 'function') {
       switchKBSubTab('files');
     }

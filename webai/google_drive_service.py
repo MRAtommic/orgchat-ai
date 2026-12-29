@@ -4144,6 +4144,123 @@ class GoogleWorkspaceManager:
 
 google_manager = GoogleWorkspaceManager()
 
+_DRIVE_QUOTA_CACHE = {}
+_DRIVE_QUOTA_TTL = 60
+
+
+def _fmt_bytes_th(n):
+    if n is None:
+        return "ไม่จำกัด"
+    val = float(max(0, int(n)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0 or unit == "TB":
+            return f"{val:.1f} {unit}" if unit not in ("B", "KB") else f"{val:.0f} {unit}"
+        val /= 1024.0
+    return f"{val:.1f} TB"
+
+
+def invalidate_storage_quota_cache(org_id=None):
+    if org_id is None:
+        _DRIVE_QUOTA_CACHE.clear()
+    else:
+        for k in [k for k in list(_DRIVE_QUOTA_CACHE.keys()) if k[0] == org_id]:
+            _DRIVE_QUOTA_CACHE.pop(k, None)
+
+
+def get_storage_quota(org_id=None, username=None, force_refresh=False):
+    """Query Google Drive storageQuota via about().get() with 60s TTL caching."""
+    import time as _time
+    cache_key = (org_id, (username or "").lower() if not org_id else "")
+    if not force_refresh:
+        hit = _DRIVE_QUOTA_CACHE.get(cache_key)
+        if hit and (_time.time() - hit[0]) < _DRIVE_QUOTA_TTL:
+            return dict(hit[1])
+
+    try:
+        google_manager.set_context(username=username, org_id=org_id)
+        try:
+            auth_err = google_manager.get_auth_error(org_id)
+            if auth_err:
+                return {
+                    "connected": False,
+                    "status": "error",
+                    "error": auth_err.get("message") or "การเชื่อมต่อ Google Drive ขัดข้อง",
+                }
+            svc = google_manager.drive_service
+            if not svc:
+                return {"connected": False, "status": "disconnected"}
+
+            about = svc.about().get(fields="storageQuota,user(emailAddress,displayName)").execute()
+        finally:
+            google_manager.clear_context()
+
+        sq = about.get("storageQuota") or {}
+        usr = about.get("user") or {}
+        raw_limit = sq.get("limit")
+        limit_bytes = int(raw_limit) if raw_limit is not None and str(raw_limit).isdigit() and int(raw_limit) > 0 else None
+        usage_bytes = int(sq.get("usage") or 0)
+        usage_in_drive_bytes = int(sq.get("usageInDrive") or 0)
+        usage_in_trash_bytes = int(sq.get("usageInDriveTrash") or 0)
+
+        if limit_bytes is None:
+            remaining_bytes = None
+            used_percent = None
+            status = "unlimited"
+            warning_msg = ""
+        else:
+            remaining_bytes = max(0, limit_bytes - usage_bytes)
+            used_percent = round(min(100.0, (usage_bytes * 100.0) / limit_bytes), 1)
+            trash_hint = (
+                f" (มีไฟล์ในถังขยะ {_fmt_bytes_th(usage_in_trash_bytes)} สามารถล้างเพื่อเพิ่มพื้นที่ได้)"
+                if usage_in_trash_bytes >= 100 * 1024 * 1024
+                else ""
+            )
+            if remaining_bytes <= 0 or used_percent >= 98.0:
+                status = "full"
+                warning_msg = (
+                    f"พื้นที่ Google Drive เต็มแล้ว (ใช้ไป {used_percent:.1f}% เหลือ {_fmt_bytes_th(remaining_bytes)}) "
+                    f"เอกสารใหม่จะไม่สามารถอัปโหลดขึ้น Drive ได้{trash_hint}"
+                )
+            elif used_percent >= 90.0 or remaining_bytes < 150 * 1024 * 1024:
+                status = "critical"
+                warning_msg = (
+                    f"พื้นที่ Google Drive ใกล้เต็มมาก! ใช้ไป {used_percent:.1f}% (เหลือเพียง {_fmt_bytes_th(remaining_bytes)}){trash_hint}"
+                )
+            elif used_percent >= 80.0 or remaining_bytes < 500 * 1024 * 1024:
+                status = "warning"
+                warning_msg = (
+                    f"พื้นที่ Google Drive เหลือน้อย: ใช้ไป {used_percent:.1f}% (เหลือ {_fmt_bytes_th(remaining_bytes)}){trash_hint}"
+                )
+            else:
+                status = "ok"
+                warning_msg = ""
+
+        result = {
+            "connected": True,
+            "status": status,
+            "google_email": usr.get("emailAddress") or "",
+            "limit_bytes": limit_bytes,
+            "usage_bytes": usage_bytes,
+            "usage_in_drive_bytes": usage_in_drive_bytes,
+            "usage_in_trash_bytes": usage_in_trash_bytes,
+            "remaining_bytes": remaining_bytes,
+            "used_percent": used_percent,
+            "limit_human": _fmt_bytes_th(limit_bytes),
+            "usage_human": _fmt_bytes_th(usage_bytes),
+            "remaining_human": _fmt_bytes_th(remaining_bytes),
+            "trash_human": _fmt_bytes_th(usage_in_trash_bytes),
+            "warning_message": warning_msg,
+        }
+        _DRIVE_QUOTA_CACHE[cache_key] = (_time.time(), dict(result))
+        return result
+    except Exception as e:
+        err_text = str(e)
+        logger.warning(f"Failed to fetch Google Drive storageQuota: {err_text}")
+        if any(k in err_text.lower() for k in ("invalid_grant", "expired", "revoked", "refresherror")):
+            return {"connected": False, "status": "error", "error": "การเชื่อมต่อ Google Drive หมดอายุ กรุณาเชื่อมต่อใหม่"}
+        return {"connected": False, "status": "error", "error": err_text}
+
+
 def get_drive_service():
     """Returns the thread-local drive_service and sheets_service from google_manager."""
     return google_manager.drive_service, google_manager.sheets_service

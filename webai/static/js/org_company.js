@@ -223,6 +223,20 @@ async function loadGoogleDriveStatus() {
     $(id).classList.toggle('hidden', !d.connected || !url);
     if (url) $(id).href = _safeUrl(url);
   });
+  if (d.connected) {
+    apiFetch('/api/drive/storage-quota').then(q => {
+      if (!q || !q.ok || !q.connected) return;
+      const el = $('orgGoogleStatus');
+      if (!el) return;
+      const spaceText = q.limit_bytes == null
+        ? `พื้นที่ใช้ไป ${q.usage_human} (ไม่จำกัด)`
+        : `พื้นที่เหลือ ${q.remaining_human} / ${q.limit_human} (ใช้ไป ${q.used_percent}%)`;
+      const warnTag = (q.status === 'full' || q.status === 'critical') ? ' ⚠️ ใกล้เต็ม!' : (q.status === 'warning' ? ' ⚠️ เหลือน้อย' : '');
+      if (!el.textContent.includes('พื้นที่')) {
+        el.textContent = `${el.textContent} · ${spaceText}${warnTag}`;
+      }
+    }).catch(() => {});
+  }
 }
 async function disconnectOrgGoogle() {
   if (!await showConfirm('เลิกเชื่อม Google', 'ข้อมูลในชีตเดิมยังอยู่ แต่ระบบจะไม่เขียนข้อมูลใหม่ลงไป', { type: 'danger', confirmText: 'เลิกเชื่อม' })) return;

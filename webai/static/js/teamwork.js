@@ -474,9 +474,75 @@ function wikiMenu(btn) {
 
 /* ── Google Drive ─────────────────────────────────────────── */
 
+function formatBytesTH(n) {
+  if (n == null || Number.isNaN(Number(n))) return 'ไม่จำกัด';
+  let val = Math.max(0, Number(n));
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) { val /= 1024; i++; }
+  return i >= 2 ? `${val.toFixed(1)} ${units[i]}` : `${Math.round(val)} ${units[i]}`;
+}
+
+function renderDriveQuotaCard(el, q, onlyWhenWarning = false) {
+  if (!el) return;
+  if (!q || !q.connected) {
+    el.classList.add('hidden');
+    return;
+  }
+  const st = q.status || 'ok';
+  const isWarn = st === 'warning' || st === 'critical' || st === 'full';
+  if (onlyWhenWarning && !isWarn) {
+    el.classList.add('hidden');
+    return;
+  }
+  el.classList.remove('hidden', 'dq-warn', 'dq-crit', 'dq-full');
+  if (st === 'warning') el.classList.add('dq-warn');
+  else if (st === 'critical') el.classList.add('dq-crit');
+  else if (st === 'full') el.classList.add('dq-full');
+
+  const pct = q.used_percent != null ? Math.min(100, Math.max(0, Number(q.used_percent))) : null;
+  const emailTag = q.google_email ? `<small class="ui-muted">${escHtml(q.google_email)}</small>` : '';
+  const trashInfo = (q.usage_in_trash_bytes || 0) >= 10 * 1024 * 1024 ? ` · ถังขยะ ${escHtml(q.trash_human || formatBytesTH(q.usage_in_trash_bytes))}` : '';
+  const summary = q.limit_bytes == null
+    ? `ใช้ไปแล้ว ${escHtml(q.usage_human || formatBytesTH(q.usage_bytes))} (ไม่จำกัดพื้นที่)`
+    : `ใช้ไป ${escHtml(q.usage_human || formatBytesTH(q.usage_bytes))} / ${escHtml(q.limit_human || formatBytesTH(q.limit_bytes))} · <b>เหลือ ${escHtml(q.remaining_human || formatBytesTH(q.remaining_bytes))}</b> (${pct}%)`;
+  const iconName = st === 'full' || st === 'critical' ? 'alert-octagon' : st === 'warning' ? 'alert-triangle' : 'hard-drive';
+
+  el.innerHTML = `
+    <div class="dq-head">
+      <b><i data-lucide="${iconName}"></i>พื้นที่ Google Drive</b>
+      <span>${emailTag}</span>
+    </div>
+    ${pct != null ? `<div class="dq-bar" aria-label="พื้นที่ใช้งาน ${pct}%"><div class="dq-fill" style="width:${pct}%"></div></div>` : ''}
+    <div class="dq-meta">
+      <span>${summary}${trashInfo}</span>
+      <a class="ui-link" href="https://drive.google.com/drive/quota" target="_blank" rel="noopener">จัดการพื้นที่ใน Google Drive ↗</a>
+    </div>
+    ${q.warning_message ? `<div class="dq-msg">${escHtml(q.warning_message)}</div>` : ''}`;
+  if (typeof initIcons === 'function') initIcons();
+}
+
+async function loadDriveStorageQuota(forceRefresh = false) {
+  const canCheck = !!(state.isSuperAdmin || state.isOrgOwner || state.canViewFinancial || state.canEditKB);
+  if (!canCheck) return null;
+  try {
+    const q = await apiFetch(`/api/drive/storage-quota${forceRefresh ? '?refresh=1' : ''}`);
+    if (q && q.ok) {
+      state._driveQuota = q;
+      renderDriveQuotaCard($('driveQuotaCard'), q, false);
+      renderDriveQuotaCard($('kbDriveQuotaAlert'), q, true);
+      return q;
+    }
+  } catch (e) {
+    // เงียบไว้ถ้าไม่มีสิทธิ์หรือยังไม่ได้เชื่อม Drive
+  }
+  return null;
+}
+
 async function loadDriveContents(folderId = 'root') {
   if (state.drive.isLoading) return;
   state.drive.isLoading = true;
+  loadDriveStorageQuota(false);
   const list = $('driveGrid');
   list.innerHTML = '<p class="ui-empty">กำลังเปิดโฟลเดอร์</p>';
   try {

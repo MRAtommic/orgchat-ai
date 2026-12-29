@@ -381,6 +381,21 @@ def download_file(filename):
     return send_from_directory(rag_engine.UPLOAD_DIR, filename, as_attachment=True, download_name=clean_name)
 
 
+@file_bp.route('/api/drive/storage-quota', methods=['GET'])
+@login_required
+def get_drive_storage_quota():
+    """Return Google Drive storage quota & remaining space so users get warned before storage fills up."""
+    username = session.get("user")
+    org_id = get_current_org_id()
+    if not (can_access_financial(org_id, username) or can_edit_knowledge_base()):
+        return jsonify({"ok": False, "error": "เฉพาะผู้มีสิทธิ์การเงิน คลังความรู้ หรือผู้ดูแลองค์กรเท่านั้น"}), 403
+    force_refresh = request.args.get("refresh") in ("1", "true", "yes")
+    quota = google_drive_service.get_storage_quota(
+        org_id=org_id, username=username, force_refresh=force_refresh
+    )
+    return jsonify({"ok": True, **quota})
+
+
 @file_bp.route('/api/drive/contents', methods=['GET'])
 @login_required
 def get_drive_contents():
@@ -464,6 +479,7 @@ def delete_drive_file():
     org_id = session.get("org_id")
     google_manager.set_context(username, org_id)
     if google_drive_service.delete_file(file_id):
+        google_drive_service.invalidate_storage_quota_cache(get_current_org_id())
         database.log_event(f"Deleted Drive file {file_id}", user=session.get("user"), org_id=get_current_org_id())
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": "Failed to delete"}), 500
@@ -506,7 +522,38 @@ def web_drive_upload():
     
     if not files or not files[0].filename:
         return jsonify({"ok": False, "error": "ไม่พบไฟล์ที่ต้องการอัปโหลดค่ะ"}), 400
-        
+
+    # Pre-upload Google Drive storage quota check — warn/block before failing mid-upload
+    drive_quota_warning = None
+    try:
+        quota = google_drive_service.get_storage_quota(org_id=org_id, username=username)
+        if quota.get("connected") and quota.get("limit_bytes") is not None:
+            total_bytes = 0
+            for _f in files:
+                try:
+                    _f.seek(0, os.SEEK_END)
+                    total_bytes += _f.tell()
+                    _f.seek(0)
+                except Exception:
+                    pass
+            rem = quota.get("remaining_bytes")
+            if quota.get("status") == "full" or (rem is not None and total_bytes > 0 and total_bytes > rem):
+                return jsonify({
+                    "ok": False,
+                    "error": "drive_storage_full",
+                    "message": (
+                        f"พื้นที่ Google Drive ไม่พอสำหรับอัปโหลดไฟล์นี้ "
+                        f"(เหลือ {quota.get('remaining_human', '0 B')} แต่ไฟล์มีขนาด "
+                        f"{google_drive_service._fmt_bytes_th(total_bytes)}) "
+                        f"กรุณาลบไฟล์ที่ไม่ใช้หรือล้างถังขยะใน Google Drive ก่อนค่ะ"
+                    ),
+                    "storage_quota": quota,
+                }), 507
+            if quota.get("status") in ("warning", "critical"):
+                drive_quota_warning = quota.get("warning_message")
+    except Exception as _q_err:
+        logger.debug(f"Drive quota pre-check skipped: {_q_err}")
+
     google_manager.set_context(username=username, org_id=org_id)
     
     results = []
@@ -693,6 +740,7 @@ def web_drive_upload():
     # Run async reconciliation in background
     _has_success = any(r and r.get("status") in ("success", "duplicate") for r in results)
     if _has_success:
+        google_drive_service.invalidate_storage_quota_cache(org_id)
         def run_reconciliation_async(user, oid):
             try:
                 google_manager.set_context(username=user, org_id=oid)
@@ -706,6 +754,9 @@ def web_drive_upload():
         threading.Thread(target=run_reconciliation_async, args=(username, org_id), daemon=True).start()
         
     google_manager.clear_context()
-    return jsonify({"ok": True, "results": results})
+    payload = {"ok": True, "results": results}
+    if drive_quota_warning:
+        payload["drive_quota_warning"] = drive_quota_warning
+    return jsonify(payload)
 
 

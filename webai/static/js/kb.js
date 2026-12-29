@@ -546,6 +546,26 @@ async function handleFiles(files) {
   if (cat && KB_MONEY.test(cat.name) && files.some(f => KB_IMAGES.includes(ext(f)))
     && await showConfirm('บันทึกเป็นรายจ่ายแทนไหม', 'รูปนี้อาจเป็นสลิปหรือใบเสร็จ', { confirmText: 'ไปหน้ารายจ่าย', cancelText: 'เก็บเป็นไฟล์' })) return showView('dashboard');
 
+  // ตรวจพื้นที่ Google Drive คงเหลือก่อนอัปโหลดเพื่อเตือนผู้ใช้ล่วงหน้า
+  try {
+    const dq = state._driveQuota || (typeof loadDriveStorageQuota === 'function' ? await loadDriveStorageQuota(false) : null);
+    if (dq && dq.connected && dq.limit_bytes != null) {
+      const totalSize = files.reduce((sum, f) => sum + (f.size || 0), 0);
+      const rem = Number(dq.remaining_bytes ?? 0);
+      const fmt = typeof formatBytesTH === 'function' ? formatBytesTH : (n => `${(n / 1048576).toFixed(1)} MB`);
+      if (dq.status === 'full' || (totalSize > 0 && totalSize > rem)) {
+        const go = await showConfirm(
+          'พื้นที่ Google Drive ไม่พอสำหรับสำรองไฟล์',
+          `Google Drive เหลือเพียง ${dq.remaining_human || fmt(rem)} แต่ไฟล์ที่เลือกมีขนาดรวม ${fmt(totalSize)} — ไฟล์ยังนำเข้าคลังความรู้ได้ปกติ แต่จะไม่สามารถสำรองขึ้น Google Drive ได้ (แนะนำให้ลบไฟล์หรือล้างถังขยะใน Drive ก่อน)`,
+          { confirmText: 'อัปโหลดเข้าคลังความรู้ต่อ', cancelText: 'ยกเลิก' }
+        );
+        if (!go) return;
+      } else if (dq.status === 'critical' || dq.status === 'warning') {
+        toast(dq.warning_message || `พื้นที่ Google Drive ใกล้เต็ม (เหลือ ${dq.remaining_human || fmt(rem)})`, 'warning');
+      }
+    }
+  } catch { /* ข้ามถ้าตรวจโควต้าไม่ได้ */ }
+
   const form = new FormData(), label = files.length > 1 ? `${files.length} ไฟล์` : files[0].name;
   files.forEach(f => form.append('files', f));
   if (cat) form.append('category_id', cat.id);

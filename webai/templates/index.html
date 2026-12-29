@@ -228,7 +228,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20261229u2" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20261229u3" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
@@ -719,11 +719,11 @@
 
             <section class="ui-card kpis" aria-label="ภาพรวมองค์กร">
               <div class="kp"><span class="kp-ic g-main"><i data-lucide="users"></i></span><span class="kp-t">สมาชิก</span><span class="kp-v"><b id="dashStatUsers">0</b><small>คน</small></span></div>
-              <button type="button" class="kp" onclick="showView('kanban')"><span class="kp-ic g-work"><i data-lucide="list-checks"></i></span><span class="kp-t">งานเสร็จแล้ว</span><span class="kp-v"><b id="dashStatCompletion">-</b><small id="dashStatCompletionOf"></small></span></button>
+              <button type="button" class="kp" id="homeKanbanKpi" onclick="showView('kanban')"><span class="kp-ic g-work"><i data-lucide="list-checks"></i></span><span class="kp-t">งานเสร็จแล้ว</span><span class="kp-v"><b id="dashStatCompletion">-</b><small id="dashStatCompletionOf"></small></span></button>
               <button type="button" class="kp" onclick="showView('chat')"><span class="kp-ic g-know"><i data-lucide="sparkles"></i></span><span class="kp-t">ถาม AI ไปแล้ว</span><span class="kp-v"><b id="dashStatQueries">0</b><small>ครั้ง</small></span></button>
-              <button type="button" class="kp" onclick="showView('kb')"><span class="kp-ic g-know"><i data-lucide="library"></i></span><span class="kp-t">เอกสารในคลัง</span><span class="kp-v"><b id="dashStatFiles">0</b><small>ไฟล์</small></span></button>
-              <div class="kp" id="dashDriveKpi"><span class="kp-ic g-know"><i data-lucide="hard-drive"></i></span><span class="kp-t">ไฟล์ใน Drive</span><span class="kp-v"><b id="dashStatDriveFiles">0</b><small>ไฟล์</small></span><span id="dashDriveCategoryStats" hidden></span></div>
-              <div class="kp"><span class="kp-ic g-money"><i data-lucide="wallet"></i></span><span class="kp-t">ยอดการเงิน</span><span class="kp-v"><b id="dashStatTotalAmount">฿0</b></span></div>
+              <button type="button" class="kp" id="homeKbKpi" onclick="showView('kb')"><span class="kp-ic g-know"><i data-lucide="library"></i></span><span class="kp-t">เอกสารในคลัง</span><span class="kp-v"><b id="dashStatFiles">0</b><small>ไฟล์</small></span></button>
+              <div class="kp" id="dashDriveKpi"><span class="kp-ic g-money"><i data-lucide="hard-drive"></i></span><span class="kp-t">ไฟล์ใน Drive</span><span class="kp-v"><b id="dashStatDriveFiles">0</b><small>ไฟล์</small></span><span id="dashDriveCategoryStats" hidden></span></div>
+              <div class="kp" id="homeFinanceKpi"><span class="kp-ic g-money"><i data-lucide="wallet"></i></span><span class="kp-t">ยอดการเงิน</span><span class="kp-v"><b id="dashStatTotalAmount">฿0</b></span></div>
             </section>
 
             <section class="ui-card note hidden" id="dashLatestAnnouncement">
@@ -737,11 +737,11 @@
                 <header><h2>7 วันข้างหน้า</h2><span class="wk-key" aria-hidden="true"><span><i class="g-main"></i>ประชุม</span><span><i class="g-work"></i>งาน</span><span><i class="g-know"></i>กิจกรรม</span><span><i class="hol"></i>วันหยุด</span></span><button type="button" class="ui-link" onclick="showView('calendar')">เปิดปฏิทิน</button></header>
                 <div id="dashWeek"></div>
               </section>
-              <section class="ui-card">
+              <section class="ui-card" id="homeTasksCard">
                 <header><h2>งานที่ยังไม่เสร็จ</h2><button type="button" class="ui-link" onclick="showView('kanban')">เปิดกระดานงาน</button></header>
                 <div id="dashTaskList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
               </section>
-              <section class="ui-card">
+              <section class="ui-card" id="homeRecentFilesCard">
                 <header><h2>เอกสารล่าสุด</h2><button type="button" class="ui-link" onclick="showView('kb')">เปิดคลังความรู้</button></header>
                 <div id="dashRecentFiles" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
               </section>
@@ -767,6 +767,7 @@
               <button type="button" data-tab="search" onclick="switchKBSubTab('search')">ค้นหาทุกที่</button>
               <button type="button" data-tab="summary" onclick="switchKBSubTab('summary')">สรุปด้วย AI</button>
             </div>
+            <div id="kbDriveQuotaAlert" class="ui-card drive-quota-card hidden" role="status"></div>
 
             <div id="kb-files" class="kb-cols">
               <nav id="kbCategorySidebar" class="ui-tabs" aria-label="หมวดหมู่"></nav>
@@ -838,8 +839,9 @@
                 <button type="button" onclick="showView('wht')">ออกหนังสือ 50 ทวิ</button>
                 <button type="button" class="active" aria-current="page">Drive เอกสารการเงิน</button>
               </div>
-              <button type="button" class="ui-icon" onclick="loadDriveContents(state.drive.currentFolderId)" title="โหลดใหม่" aria-label="โหลดใหม่"><i data-lucide="refresh-cw"></i></button>
+              <button type="button" class="ui-icon" onclick="loadDriveContents(state.drive.currentFolderId); if (typeof loadDriveStorageQuota === 'function') loadDriveStorageQuota(true);" title="โหลดใหม่" aria-label="โหลดใหม่"><i data-lucide="refresh-cw"></i></button>
             </header>
+            <div id="driveQuotaCard" class="ui-card drive-quota-card hidden"></div>
             <div class="ui-card">
               <nav id="driveBreadcrumbs" class="ui-bar" aria-label="ตำแหน่งโฟลเดอร์"></nav>
               <div id="driveGrid" class="ui-list"></div>
@@ -2914,16 +2916,16 @@
   <script src="/static/js/core.js?v=20261228fix1"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20261229u6"></script>
-  <script src="/static/js/teamwork.js?v=20261229u3"></script>
+  <script src="/static/js/chat.js?v=20261229u7"></script>
+  <script src="/static/js/teamwork.js?v=20261229u4"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=20261229u3"></script>
   <script src="/static/js/org.js?v=20261229u5"></script>
-  <script src="/static/js/org_company.js?v=20261229u5"></script>
+  <script src="/static/js/org_company.js?v=20261229u6"></script>
   <script src="/static/js/line-oa.js?v=20261229u3"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>
-  <script src="/static/js/kb.js?v=20261229u3"></script>
+  <script src="/static/js/kb.js?v=20261229u4"></script>
   <script src="/static/js/admin.js?v=6a559398"></script>
   <script src="/static/js/attendance.js?v=20261229u3"></script>
   <script src="/static/js/plans-modal.js?v=20261228fix1"></script>
