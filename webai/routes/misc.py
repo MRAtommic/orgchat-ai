@@ -395,6 +395,16 @@ def terms_page():
     return render_template("terms.html")
 
 
+def _get_disabled_modules_safe(org_id):
+    if not org_id:
+        return []
+    try:
+        from db import org_security
+        return org_security.get_disabled_modules(org_id)
+    except Exception:
+        return []
+
+
 @misc_bp.route("/api/status")
 @login_required
 def status():
@@ -464,6 +474,7 @@ def status():
         "has_org": org_id is not None,
         "org_plan": billing.get_effective_plan(org_id) if org_id else None,
         "org_features": billing.get_plan_config(billing.get_effective_plan(org_id)).get("features", {}) if org_id else {},
+        "disabled_modules": _get_disabled_modules_safe(org_id),
         **stats
     })
 

@@ -385,10 +385,63 @@ if (_loginBlocked) {
   history.replaceState({}, '', '/');
 }
 
+// ───────────────────────── โมดูลที่เปิดใช้ในองค์กร ─────────────────────────
+async function loadOrgModules() {
+  return fillBox(orgPane('modules'), '/api/org/modules', ({ disabled_modules = [], catalog = [] }) => {
+    const disabled = new Set(disabled_modules);
+    const groups = [];
+    const byGroup = new Map();
+    for (const item of catalog) {
+      if (!byGroup.has(item.group)) {
+        const arr = [];
+        byGroup.set(item.group, arr);
+        groups.push([item.group, arr]);
+      }
+      byGroup.get(item.group).push(item);
+    }
+    return `
+      <form class="ui-card ui-form" id="orgModulesForm" onsubmit="saveOrgModules(event)">
+        <header>
+          <div>
+            <h2>โมดูลที่เปิดใช้ในองค์กร</h2>
+            <small>ปิดโมดูลที่บริษัทไม่ได้ใช้เพื่อให้เมนูสะอาดขึ้น — ไม่ลบข้อมูลเดิม และเปิดกลับมาใช้ได้ทุกเมื่อ (มีผลทันทีกับสมาชิกทุกคนในองค์กร)</small>
+          </div>
+        </header>
+        ${groups.map(([grp, items]) => `
+          <fieldset class="om-sec">
+            <legend>${escHtml(grp)}</legend>
+            <div class="ui-list">
+              ${items.map(m => `
+                <label class="ui-row" style="cursor:pointer">
+                  <input type="checkbox" name="enabled_module" value="${escHtml(m.id)}"${disabled.has(m.id) ? '' : ' checked'}>
+                  <span class="grow"><b>${escHtml(m.label)}</b><small>${escHtml(m.desc)}</small></span>
+                </label>
+              `).join('')}
+            </div>
+          </fieldset>
+        `).join('')}
+        <div class="ui-actions">
+          <button type="button" class="ui-btn" onclick="orgModulesForm.querySelectorAll('input[name=enabled_module]').forEach(c => c.checked = true)">เปิดทั้งหมด</button>
+          <button type="submit" class="ui-btn main">บันทึกการตั้งค่าโมดูล</button>
+        </div>
+      </form>`;
+  });
+}
+
+async function saveOrgModules(e) {
+  e.preventDefault();
+  const boxes = [...e.target.querySelectorAll('input[name="enabled_module"]')];
+  const disabled_modules = boxes.filter(b => !b.checked).map(b => b.value);
+  if (await doAction('/api/org/modules', 'POST', { disabled_modules }, 'บันทึกการตั้งค่าโมดูลแล้ว')) {
+    if (typeof loadStatus === 'function') await loadStatus();
+    loadOrgModules();
+  }
+}
+
 Object.entries({
   members: loadOrgMembers, departments: loadOrgDepartments, tree: openOrgTree, leave: refreshAdminLeaves,
   attendance: loadAttendanceSettings,
-  approvals: loadOrgApprovals, business: loadOrgBusinessProfile, announcements: loadOrgAnnouncements,
+  approvals: loadOrgApprovals, business: loadOrgBusinessProfile, modules: loadOrgModules, announcements: loadOrgAnnouncements,
   categories: loadCustomCategoriesAndRules, access: loadOrgAccess, connect: loadOrgConnections,
   overview: loadOrgOverview, security: loadOrgSecurity, logs: loadOrgAudit,
 }).forEach(([name, load]) => { paneLoaders[`orgTabContent-${name}`] = load; });

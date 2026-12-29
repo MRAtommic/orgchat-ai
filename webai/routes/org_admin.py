@@ -462,3 +462,39 @@ def richmenu_setup():
     _audit("LINE_RICHMENU_SETUP", f"ok={res['ok']} roles={','.join(res['menus'])}")
     return jsonify(res), (200 if res["menus"] else 502)
 
+
+# ───────────────────────── Per-Organization Module Toggle ─────────────────────────
+@org_admin_bp.route("/api/org/modules", methods=["GET"])
+@org_admin_required
+def get_org_modules():
+    org_id = get_current_org_id()
+    return jsonify({
+        "ok": True,
+        "disabled_modules": org_security.get_disabled_modules(org_id),
+        "catalog": org_security.MODULE_CATALOG,
+    })
+
+
+@org_admin_bp.route("/api/org/modules", methods=["POST"])
+@org_admin_required
+def save_org_modules():
+    from routes.shared import notify_user_permissions_updated
+    org_id = get_current_org_id()
+    data = request.get_json(silent=True) or {}
+    disabled = data.get("disabled_modules", [])
+    saved, err = org_security.set_disabled_modules(org_id, disabled, session.get("user"))
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    _audit("ORG_MODULES_UPDATED", f"disabled={','.join(saved) or 'none'}")
+    try:
+        members = org_security.get_org_member_usernames(org_id)
+        if members:
+            notify_user_permissions_updated(members, org_id, reason="org_modules_updated")
+    except Exception:
+        pass
+    return jsonify({
+        "ok": True,
+        "disabled_modules": saved,
+        "message": "บันทึกการเปิด-ปิดโมดูลขององค์กรเรียบร้อยแล้ว",
+    })
+

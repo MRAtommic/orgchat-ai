@@ -602,6 +602,7 @@ async function loadStatus() {
     state.isOrgOwner = !!data.is_org_owner;
     state.orgPlan = data.org_plan || 'free';
     state.orgFeatures = data.org_features || {};
+    state.disabledModules = new Set(Array.isArray(data.disabled_modules) ? data.disabled_modules : []);
 
     const noOrgEl = document.getElementById('noOrgOverlay');
     if (noOrgEl) noOrgEl.classList.toggle('hidden', state.hasOrg);
@@ -682,16 +683,20 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     if (d) d.classList.toggle('hidden', !show);
     if (m) m.classList.toggle('hidden', !show);
   };
+  const _modOn = mod => !(state.disabledModules && state.disabledModules.has(mod));
+  _toggleBoth('nav-kanban', _modOn('kanban'));
+  _toggleBoth('nav-meetings', _modOn('meetings'));
+  _toggleBoth('nav-whiteboard', _modOn('whiteboard'));
   _toggleBoth('nav-kb', canKbView);
-  _toggleBoth('nav-viz', canKbView);
-  _toggleBoth('nav-reply-assistant', canReplyAst);
-  _toggleBoth('nav-dashboard', canFinancial);
-  _toggleBoth('nav-quotation', canSales);
-  _toggleBoth('nav-crm', canSales);
-  _toggleBoth('nav-receipt-replacement', canReceiptRepl);
+  _toggleBoth('nav-viz', canKbView && _modOn('viz'));
+  _toggleBoth('nav-reply-assistant', canReplyAst && _modOn('reply-assistant'));
+  _toggleBoth('nav-dashboard', canFinancial && _modOn('dashboard'));
+  _toggleBoth('nav-quotation', canSales && _modOn('quotation'));
+  _toggleBoth('nav-crm', canSales && _modOn('crm'));
+  _toggleBoth('nav-receipt-replacement', canReceiptRepl && _modOn('receipt-replacement'));
   _toggleBoth('nav-plan', isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
 
-  const showSalesGroup = canSales || canReplyAst || isSuperAdmin;
+  const showSalesGroup = (canSales && (_modOn('crm') || _modOn('quotation'))) || (canReplyAst && _modOn('reply-assistant'));
   const navSalesGroup = $('nav-group-sales');
   if (navSalesGroup) navSalesGroup.classList.toggle('hidden', !showSalesGroup);
   if ($('mobile-group-sales-title')) $('mobile-group-sales-title').classList.toggle('hidden', !showSalesGroup);
@@ -707,7 +712,7 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   const wikiEditBtn = $('wikiEditBtn');
   if (wikiEditBtn) wikiEditBtn.classList.toggle('hidden', !canKbEdit);
 
-  const showMoneyGroup = canFinancial || canReceiptRepl || isSuperAdmin;
+  const showMoneyGroup = (canFinancial && _modOn('dashboard')) || (canReceiptRepl && _modOn('receipt-replacement'));
   const navMoneyGroup = $('nav-group-money');
   if (navMoneyGroup) navMoneyGroup.classList.toggle('hidden', !showMoneyGroup);
   const mobMoneyTitle = $('mobile-group-money-title');
@@ -880,6 +885,11 @@ function switchView(viewId) {
   }
   if (viewId === 'line-groups' && !state.isOrgAdmin && !state.isAdmin && !state.canBroadcastLine) {
     toast('เฉพาะ Admin องค์กรหรือผู้มีสิทธิ์ส่งประกาศ LINE เท่านั้น', 'error');
+    return;
+  }
+  if (_isModuleDisabled(viewId)) {
+    toast('โมดูลนี้ถูกปิดใช้งานในองค์กรนี้ (ผู้ดูแลสามารถเปิดได้ในจัดการองค์กร → โมดูลที่เปิดใช้)', 'warning');
+    if (viewId !== 'home') switchView('home');
     return;
   }
   const _hasFin = !!(state.isSuperAdmin || state.isOrgOwner || state.canViewFinancial);
@@ -4190,9 +4200,22 @@ function initSocket() {
 
 }
 
+const _VIEW_TO_MODULE = {
+  kanban: 'kanban', meetings: 'meetings', whiteboard: 'whiteboard',
+  crm: 'crm', quotation: 'quotation', 'reply-assistant': 'reply-assistant',
+  dashboard: 'dashboard', wht: 'dashboard', drive: 'dashboard',
+  'receipt-replacement': 'receipt-replacement',
+  viz: 'viz', 'csv-explorer': 'viz',
+};
+function _isModuleDisabled(viewId) {
+  const mod = _VIEW_TO_MODULE[viewId];
+  return !!(mod && state.disabledModules && state.disabledModules.has(mod));
+}
+
 function _isCurrentViewStillAllowed() {
   const v = state.currentView;
   if (!v) return true;
+  if (_isModuleDisabled(v)) return false;
   const full = !!(state.isSuperAdmin || state.isOrgOwner);
   if (v === 'dashboard' || v === 'wht' || v === 'drive') return full || !!state.canViewFinancial;
   if (v === 'quotation' || v === 'crm') return full || !!state.canManageSales;

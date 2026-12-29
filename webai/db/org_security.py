@@ -23,7 +23,32 @@ DEFAULT_POLICY = {
 }
 
 _CACHE: dict = {}
+_MOD_CACHE: dict = {}
 _CACHE_TTL = 30
+
+TOGGLEABLE_MODULES = (
+    "kanban",
+    "meetings",
+    "whiteboard",
+    "crm",
+    "quotation",
+    "reply-assistant",
+    "dashboard",
+    "receipt-replacement",
+    "viz",
+)
+
+MODULE_CATALOG = [
+    {"id": "kanban", "group": "งานและทีม", "label": "กระดานงาน (Kanban)", "desc": "ติดตามงานเป็นบอร์ดและมอบหมายงานในทีม"},
+    {"id": "meetings", "group": "งานและทีม", "label": "บันทึกประชุม AI", "desc": "ถอดเสียงและสรุปรายงานการประชุมอัตโนมัติ"},
+    {"id": "whiteboard", "group": "งานและทีม", "label": "ไวท์บอร์ด", "desc": "กระดานวาดผังและระดมสมองร่วมกัน"},
+    {"id": "crm", "group": "ขายและลูกค้า", "label": "ลูกค้า (CRM)", "desc": "ฐานข้อมูลลูกค้าและติดตามดีลการขาย"},
+    {"id": "quotation", "group": "ขายและลูกค้า", "label": "ใบเสนอราคา", "desc": "สร้างและออกเอกสารใบเสนอราคา PDF"},
+    {"id": "reply-assistant", "group": "ขายและลูกค้า", "label": "ช่วยตอบแชทลูกค้า", "desc": "ให้ AI ช่วยร่างคำตอบลูกค้าจากคลังความรู้"},
+    {"id": "dashboard", "group": "การเงินและบัญชี", "label": "การเงินองค์กร (รายจ่าย / 50 ทวิ / Drive)", "desc": "บันทึกรายจ่าย อนุมัติเบิกเงิน ออก 50 ทวิ และเชื่อมต่อ Drive การเงิน"},
+    {"id": "receipt-replacement", "group": "การเงินและบัญชี", "label": "ใบแทนใบเสร็จ", "desc": "ออกใบแทนใบเสร็จรับเงินสำหรับค่าใช้จ่ายหน้างาน"},
+    {"id": "viz", "group": "ความรู้และข้อมูล", "label": "วิเคราะห์ข้อมูล (CSV / กราฟ)", "desc": "สร้างกราฟและวิเคราะห์ตารางข้อมูลจากไฟล์ CSV"},
+]
 
 
 def _ensure(conn):
@@ -43,8 +68,10 @@ def _ensure(conn):
 def invalidate(org_id=None):
     if org_id is None:
         _CACHE.clear()
+        _MOD_CACHE.clear()
     else:
         _CACHE.pop(int(org_id), None)
+        _MOD_CACHE.pop(int(org_id), None)
 
 
 def get_policy(org_id: int) -> dict:
@@ -390,3 +417,98 @@ def overview(org_id: int) -> dict:
         "policy": pol,
         "alerts": alerts,
     }
+
+
+def _ensure_modules(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS org_module_settings (
+            org_id INTEGER PRIMARY KEY,
+            disabled_modules TEXT DEFAULT '[]',
+            updated_by TEXT,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
+def get_disabled_modules(org_id: int) -> list[str]:
+    if not org_id:
+        return []
+    org_id = int(org_id)
+    hit = _MOD_CACHE.get(org_id)
+    if hit and time.time() - hit[0] < _CACHE_TTL:
+        return list(hit[1])
+    disabled: list[str] = []
+    conn = _get_conn()
+    try:
+        _ensure_modules(conn)
+        row = conn.execute(
+            "SELECT disabled_modules FROM org_module_settings WHERE org_id = ?",
+            (org_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row and row[0]:
+        try:
+            raw = json.loads(row[0])
+            if isinstance(raw, list):
+                allowed = set(TOGGLEABLE_MODULES)
+                disabled = [m for m in TOGGLEABLE_MODULES if m in raw and m in allowed]
+        except Exception:
+            disabled = []
+    _MOD_CACHE[org_id] = (time.time(), list(disabled))
+    return disabled
+
+
+def set_disabled_modules(org_id: int, modules, updated_by: str) -> tuple[list[str] | None, str]:
+    if not isinstance(modules, list):
+        return None, "ข้อมูล disabled_modules ต้องเป็นรายการ (list)"
+    allowed = set(TOGGLEABLE_MODULES)
+    cleaned_set = set()
+    for item in modules:
+        m = str(item or "").strip()
+        if not m:
+            continue
+        if m not in allowed:
+            return None, f"ไม่สามารถปิดโมดูล '{m}' ได้ (เป็นโมดูลหลักหรือไม่รองรับ)"
+        cleaned_set.add(m)
+    ordered = [m for m in TOGGLEABLE_MODULES if m in cleaned_set]
+    conn = _get_conn()
+    try:
+        _ensure_modules(conn)
+        conn.execute(
+            """
+            INSERT INTO org_module_settings (org_id, disabled_modules, updated_by, updated_at)
+            VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(org_id) DO UPDATE SET
+                disabled_modules = excluded.disabled_modules,
+                updated_by = excluded.updated_by,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (int(org_id), json.dumps(ordered), updated_by),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _MOD_CACHE[int(org_id)] = (time.time(), list(ordered))
+    return ordered, ""
+
+
+def get_org_member_usernames(org_id: int) -> list[str]:
+    if not org_id:
+        return []
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT username FROM organization_members WHERE organization_id = ?",
+            (int(org_id),),
+        ).fetchall()
+        owner = conn.execute(
+            "SELECT owner_username FROM organizations WHERE id = ?",
+            (int(org_id),),
+        ).fetchone()
+    finally:
+        conn.close()
+    users = [r[0] for r in rows if r and r[0]]
+    if owner and owner[0] and owner[0] not in users:
+        users.append(owner[0])
+    return users
