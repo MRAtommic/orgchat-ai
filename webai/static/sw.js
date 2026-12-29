@@ -1,9 +1,10 @@
-const CACHE_NAME = 'orgchat-offline-v20261224i';
+const CACHE_NAME = 'orgchat-offline-v20261229a';
 const OFFLINE_URL = '/static/offline.html';
 
 const ASSETS_TO_CACHE = [
     '/static/style.css',
-    '/static/icon-192.png',
+    '/static/favicon.svg?v=2',
+    '/static/icon-192.png?v=2',
     '/static/offline.html'
 ];
 
