@@ -228,7 +228,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20261229u3" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20261229u4" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
@@ -2346,13 +2346,13 @@
 
     <!-- 👑 SUPER ADMIN VIEW -->
     <section id="view-super-admin"
-      class="view hidden flex-1 flex flex-col overflow-hidden animate-in fade-in duration-300 w-full h-full">
+      class="view g-admin hidden flex-1 flex flex-col overflow-hidden animate-in fade-in duration-300 w-full h-full">
       <div class="sa-hub-bar" role="tablist" aria-label="หมวด Super Admin">
         <button type="button" class="active" aria-current="page">จัดการแพลตฟอร์ม</button>
         <button type="button" onclick="showView('admin')">สถิติ & ความปลอดภัย (7 วัน)</button>
       </div>
-      <iframe id="super-admin-iframe" src="about:blank" class="w-full flex-1 border-none bg-[#070c16]"
-        style="min-height: calc(100vh - 6.5rem);"></iframe>
+      <iframe id="super-admin-iframe" src="about:blank" class="w-full flex-1 border-none"
+        style="min-height: calc(100vh - 6.5rem); background: var(--page);"></iframe>
     </section>
 
     <!-- 💳 PLAN MANAGEMENT VIEW -->
