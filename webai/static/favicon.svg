@@ -1,20 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="ocBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1E40AF"/>
-      <stop offset="55%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#1D4ED8"/>
+    <linearGradient id="bg" x1="12%" y1="92%" x2="92%" y2="8%">
+      <stop offset="0%" stop-color="#172554"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
     </linearGradient>
-    <radialGradient id="ocGlow" cx="0.25" cy="0.15" r="0.75">
-      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.34"/>
-      <stop offset="100%" stop-color="#2563EB" stop-opacity="0"/>
-    </radialGradient>
+    <linearGradient id="cubeTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.30"/>
+    </linearGradient>
+    <linearGradient id="cubeLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#DBEAFE" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="cubeRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1D4ED8" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="foldShade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E3A8A" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0"/>
+    </linearGradient>
   </defs>
-  <rect x="0" y="0" width="512" height="512" rx="114" fill="url(#ocBg)"/>
-  <rect x="0" y="0" width="512" height="512" rx="114" fill="url(#ocGlow)"/>
-  <rect x="3" y="3" width="506" height="506" rx="111" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
-  <g>
-    <path d="M 278 112 H 376 A 24 24 0 0 1 400 136 V 222 A 60 60 0 0 1 340 282 H 278 A 60 60 0 0 1 218 222 V 172 A 60 60 0 0 1 278 112 Z" fill="#BFDBFE" fill-opacity="0.38"/>
-    <path d="M 228 168 A 116 116 0 1 1 228 400 H 138 A 26 26 0 0 1 112 374 V 284 A 116 116 0 0 1 228 168 Z M 228 228 A 56 56 0 1 0 228 340 A 56 56 0 1 0 228 228 Z" fill="#FFFFFF" fill-rule="evenodd"/>
-  </g>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- Inner frosted isometric cube (All-in-One Workspace Core) -->
+  <polygon points="256,158 332,202 256,246 180,202" fill="url(#cubeTop)"/>
+  <polygon points="180,202 256,246 256,334 180,290" fill="url(#cubeLeft)"/>
+  <polygon points="332,202 332,290 256,334 256,246" fill="url(#cubeRight)"/>
+  <path d="M180,202 L256,246 L332,202 M256,246 L256,334" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- White Origami Hexagonal Speech-Bubble Frame -->
+  <path fill="#FFFFFF" fill-rule="evenodd" d="
+    M 236 100
+    Q 256 88 276 100
+    L 372 155
+    Q 392 167 392 190
+    L 392 302
+    Q 392 325 372 337
+    L 276 392
+    Q 256 404 236 392
+    L 214 379
+    L 164 422
+    Q 156 429 158 418
+    L 168 353
+    L 140 337
+    Q 120 325 120 302
+    L 120 190
+    Q 120 167 140 155
+    Z
+    M 256 154
+    L 176 200
+    L 176 292
+    L 256 338
+    L 336 292
+    L 336 200
+    Z"/>
+  <!-- Subtle origami crease accents -->
+  <path d="M 256 154 L 314 121 L 348 141 L 256 154 Z" fill="url(#foldShade)"/>
+  <path d="M 336 292 L 336 358 L 304 376 L 336 292 Z" fill="url(#foldShade)"/>
 </svg>

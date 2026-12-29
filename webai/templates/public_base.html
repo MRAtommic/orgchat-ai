@@ -6,10 +6,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{% endblock %} · OrgChat</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
-  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=2">
-  <link rel="shortcut icon" href="/static/favicon.ico?v=2">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=3">
+  <link rel="shortcut icon" href="/static/favicon.ico?v=3">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3">
   <link rel="preload" href="/static/fonts/prompt-thai-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/prompt-latin-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/fonts.css?v=04d9ceab">
@@ -20,13 +20,13 @@
 <body class="{{ 'px-wide' if wide else 'px-center' }}">
   <header class="px-top">
     {% if wide %}
-    <a href="/" class="px-logo"><span><svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><path d="M 278 112 H 376 A 24 24 0 0 1 400 136 V 222 A 60 60 0 0 1 340 282 H 278 A 60 60 0 0 1 218 222 V 172 A 60 60 0 0 1 278 112 Z" fill="currentColor" opacity="0.38"/><path d="M 228 168 A 116 116 0 1 1 228 400 H 138 A 26 26 0 0 1 112 374 V 284 A 116 116 0 0 1 228 168 Z M 228 228 A 56 56 0 1 0 228 340 A 56 56 0 1 0 228 228 Z" fill="currentColor" fill-rule="evenodd"/></svg></span> OrgChat</a>
+    <a href="/" class="px-logo"><span><svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><polygon points="256,162 328,204 256,246 184,204" fill="currentColor" opacity="0.52"/><polygon points="184,204 256,246 256,330 184,288" fill="currentColor" opacity="0.30"/><polygon points="328,204 328,288 256,330 256,246" fill="currentColor" opacity="0.18"/><path fill="currentColor" fill-rule="evenodd" d="M 234 94 Q 256 81 278 94 L 378 152 Q 400 165 400 190 L 400 302 Q 400 327 378 340 L 278 398 Q 256 411 234 398 L 212 385 L 158 430 Q 149 438 152 426 L 163 356 L 134 340 Q 112 327 112 302 L 112 190 Q 112 165 134 152 Z M 256 154 L 176 200 L 176 292 L 256 338 L 336 292 L 336 200 Z"/></svg></span> OrgChat</a>
     <nav>{% block nav %}<a href="/">เข้าสู่ระบบ</a>{% endblock %}</nav>
     {% endif %}
     {{ theme_switch('icons') }}
   </header>
   <main>
-    {% if not wide %}<a href="/" class="px-logo"><span><svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><path d="M 278 112 H 376 A 24 24 0 0 1 400 136 V 222 A 60 60 0 0 1 340 282 H 278 A 60 60 0 0 1 218 222 V 172 A 60 60 0 0 1 278 112 Z" fill="currentColor" opacity="0.38"/><path d="M 228 168 A 116 116 0 1 1 228 400 H 138 A 26 26 0 0 1 112 374 V 284 A 116 116 0 0 1 228 168 Z M 228 228 A 56 56 0 1 0 228 340 A 56 56 0 1 0 228 228 Z" fill="currentColor" fill-rule="evenodd"/></svg></span> OrgChat</a>{% endif %}
+    {% if not wide %}<a href="/" class="px-logo"><span><svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><polygon points="256,162 328,204 256,246 184,204" fill="currentColor" opacity="0.52"/><polygon points="184,204 256,246 256,330 184,288" fill="currentColor" opacity="0.30"/><polygon points="328,204 328,288 256,330 256,246" fill="currentColor" opacity="0.18"/><path fill="currentColor" fill-rule="evenodd" d="M 234 94 Q 256 81 278 94 L 378 152 Q 400 165 400 190 L 400 302 Q 400 327 378 340 L 278 398 Q 256 411 234 398 L 212 385 L 158 430 Q 149 438 152 426 L 163 356 L 134 340 Q 112 327 112 302 L 112 190 Q 112 165 134 152 Z M 256 154 L 176 200 L 176 292 L 256 338 L 336 292 L 336 200 Z"/></svg></span> OrgChat</a>{% endif %}
     {% block page %}{% endblock %}
   </main>
   <footer class="px-foot">

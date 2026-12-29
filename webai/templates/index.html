@@ -137,18 +137,18 @@
       window.initGoogleSignIn();
     });
   </script>
-  <link rel="manifest" href="/manifest.json?v=2" />
+  <link rel="manifest" href="/manifest.json?v=3" />
   <meta name="theme-color" content="#2563eb" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=2" />
-  <link rel="shortcut icon" href="/static/favicon.ico?v=2" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=3" />
+  <link rel="shortcut icon" href="/static/favicon.ico?v=3" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3" />
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=14')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=15')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -244,7 +244,7 @@
   <div id="loginOverlay" class="{% if session.get('user') %}hidden{% endif %}">
     <div id="loginCardContainer" class="lx-shell">
       <div class="lx-top">
-        <div class="lx-logo"><span><svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><path d="M 278 112 H 376 A 24 24 0 0 1 400 136 V 222 A 60 60 0 0 1 340 282 H 278 A 60 60 0 0 1 218 222 V 172 A 60 60 0 0 1 278 112 Z" fill="currentColor" opacity="0.38"/><path d="M 228 168 A 116 116 0 1 1 228 400 H 138 A 26 26 0 0 1 112 374 V 284 A 116 116 0 0 1 228 168 Z M 228 228 A 56 56 0 1 0 228 340 A 56 56 0 1 0 228 228 Z" fill="currentColor" fill-rule="evenodd"/></svg></span> OrgChat</div>
+        <div class="lx-logo"><span><svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><polygon points="256,162 328,204 256,246 184,204" fill="currentColor" opacity="0.52"/><polygon points="184,204 256,246 256,330 184,288" fill="currentColor" opacity="0.30"/><polygon points="328,204 328,288 256,330 256,246" fill="currentColor" opacity="0.18"/><path fill="currentColor" fill-rule="evenodd" d="M 234 94 Q 256 81 278 94 L 378 152 Q 400 165 400 190 L 400 302 Q 400 327 378 340 L 278 398 Q 256 411 234 398 L 212 385 L 158 430 Q 149 438 152 426 L 163 356 L 134 340 Q 112 327 112 302 L 112 190 Q 112 165 134 152 Z M 256 154 L 176 200 L 176 292 L 256 338 L 336 292 L 336 200 Z"/></svg></span> OrgChat</div>
         {{ theme_switch('icons') }}
       </div>
       <div id="loginLeftCol" class="lx-main">
@@ -480,7 +480,7 @@
     <aside id="navSidebar">
       <div class="sb-head">
         <button type="button" id="orgSwitcherBtn" class="sb-org-btn" popovertarget="orgSwitcherMenu" title="สลับหรือสร้างองค์กร">
-          <span class="sb-logo" aria-hidden="true"><svg viewBox="0 0 512 512" width="22" height="22"><path d="M 278 112 H 376 A 24 24 0 0 1 400 136 V 222 A 60 60 0 0 1 340 282 H 278 A 60 60 0 0 1 218 222 V 172 A 60 60 0 0 1 278 112 Z" fill="currentColor" opacity="0.38"/><path d="M 228 168 A 116 116 0 1 1 228 400 H 138 A 26 26 0 0 1 112 374 V 284 A 116 116 0 0 1 228 168 Z M 228 228 A 56 56 0 1 0 228 340 A 56 56 0 1 0 228 228 Z" fill="currentColor" fill-rule="evenodd"/></svg></span>
+          <span class="sb-logo" aria-hidden="true"><svg viewBox="0 0 512 512" width="22" height="22"><polygon points="256,162 328,204 256,246 184,204" fill="currentColor" opacity="0.52"/><polygon points="184,204 256,246 256,330 184,288" fill="currentColor" opacity="0.30"/><polygon points="328,204 328,288 256,330 256,246" fill="currentColor" opacity="0.18"/><path fill="currentColor" fill-rule="evenodd" d="M 234 94 Q 256 81 278 94 L 378 152 Q 400 165 400 190 L 400 302 Q 400 327 378 340 L 278 398 Q 256 411 234 398 L 212 385 L 158 430 Q 149 438 152 426 L 163 356 L 134 340 Q 112 327 112 302 L 112 190 Q 112 165 134 152 Z M 256 154 L 176 200 L 176 292 L 256 338 L 336 292 L 336 200 Z"/></svg></span>
           <b id="sidebarOrgName">OrgChat</b>
           <i data-lucide="chevrons-up-down" class="sb-org-chev"></i>
         </button>
