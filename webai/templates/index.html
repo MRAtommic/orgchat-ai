@@ -141,14 +141,15 @@
   <meta name="theme-color" content="#2563eb" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png?v=4" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-64.png?v=4" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=3" />
   <link rel="shortcut icon" href="/static/favicon.ico?v=3" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3" />
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=15')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=16')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -232,8 +233,8 @@
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
   <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
-  <link rel="stylesheet" href="/static/css/shell.css?v=sc2026c" />
-  <link rel="stylesheet" href="/static/css/login.css?v=multi2026a" />
+  <link rel="stylesheet" href="/static/css/shell.css?v=sc2026d" />
+  <link rel="stylesheet" href="/static/css/login.css?v=multi2026b" />
   <link rel="stylesheet" href="/static/css/help.css?v=guide2026g" />
   <link rel="stylesheet" href="/static/css/consent.css?v=a92d23ee" />
 </head>
@@ -244,7 +245,7 @@
   <div id="loginOverlay" class="{% if session.get('user') %}hidden{% endif %}">
     <div id="loginCardContainer" class="lx-shell">
       <div class="lx-top">
-        <div class="lx-logo"><span><svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><polygon points="256,162 328,204 256,246 184,204" fill="currentColor" opacity="0.52"/><polygon points="184,204 256,246 256,330 184,288" fill="currentColor" opacity="0.30"/><polygon points="328,204 328,288 256,330 256,246" fill="currentColor" opacity="0.18"/><path fill="currentColor" fill-rule="evenodd" d="M 234 94 Q 256 81 278 94 L 378 152 Q 400 165 400 190 L 400 302 Q 400 327 378 340 L 278 398 Q 256 411 234 398 L 212 385 L 158 430 Q 149 438 152 426 L 163 356 L 134 340 Q 112 327 112 302 L 112 190 Q 112 165 134 152 Z M 256 154 L 176 200 L 176 292 L 256 338 L 336 292 L 336 200 Z"/></svg></span> OrgChat</div>
+        <div class="lx-logo"><span><img src="/static/icon-192.png?v=3" alt="" width="36" height="36" decoding="async" /></span> OrgChat</div>
         {{ theme_switch('icons') }}
       </div>
       <div id="loginLeftCol" class="lx-main">
@@ -480,7 +481,7 @@
     <aside id="navSidebar">
       <div class="sb-head">
         <button type="button" id="orgSwitcherBtn" class="sb-org-btn" popovertarget="orgSwitcherMenu" title="สลับหรือสร้างองค์กร">
-          <span class="sb-logo" aria-hidden="true"><svg viewBox="0 0 512 512" width="22" height="22"><polygon points="256,162 328,204 256,246 184,204" fill="currentColor" opacity="0.52"/><polygon points="184,204 256,246 256,330 184,288" fill="currentColor" opacity="0.30"/><polygon points="328,204 328,288 256,330 256,246" fill="currentColor" opacity="0.18"/><path fill="currentColor" fill-rule="evenodd" d="M 234 94 Q 256 81 278 94 L 378 152 Q 400 165 400 190 L 400 302 Q 400 327 378 340 L 278 398 Q 256 411 234 398 L 212 385 L 158 430 Q 149 438 152 426 L 163 356 L 134 340 Q 112 327 112 302 L 112 190 Q 112 165 134 152 Z M 256 154 L 176 200 L 176 292 L 256 338 L 336 292 L 336 200 Z"/></svg></span>
+          <span class="sb-logo" aria-hidden="true"><img src="/static/icon-192.png?v=3" alt="" width="32" height="32" decoding="async" /></span>
           <b id="sidebarOrgName">OrgChat</b>
           <i data-lucide="chevrons-up-down" class="sb-org-chev"></i>
         </button>

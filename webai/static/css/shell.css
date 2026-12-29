@@ -64,7 +64,8 @@
 .sb-org-btn:hover { background: var(--fill); }
 .sb-org-btn b { flex: 1; min-width: 0; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .sb-org-btn .sb-org-chev { width: 15px; height: 15px; color: var(--muted); flex: none; }
-.sb-logo { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: #fff; }
+.sb-logo { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: transparent; overflow: hidden; }
+.sb-logo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 #navSidebar .sb-icon { position: relative; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 8px; color: var(--muted); flex: none; }
 
 #orgSwitcherMenu {
