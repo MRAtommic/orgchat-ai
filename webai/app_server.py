@@ -146,8 +146,8 @@ else:
 # Background Startup Tasks
 # ═══════════════════════════════════════════════════════════════
 
-def cleanup_old_exports(max_age_downloads_sec: int = 3600, max_age_exports_sec: int = 7 * 86400):
-    """Delete stale exported/temporary files so unattended 24/7 servers never fill the disk."""
+def cleanup_old_exports(max_age_downloads_sec: int = 30 * 86400, max_age_exports_sec: int = 14 * 86400):
+    """Delete stale exported/temporary files (downloads >30d, exports >14d) so unattended 24/7 servers never fill the disk without breaking recent PDF links."""
     import time
     from pathlib import Path
     now = time.time()
@@ -1162,10 +1162,10 @@ try:
 
     _scheduler.add_job(_scheduled_offline_queue_sync, 'interval', minutes=5, id='offline_queue_sync')
 
-    # 🧹 ล้างไฟล์ exports/downloads/supervisor.log ประจำวัน 04:00 (กันดิสก์เต็มเมื่อปล่อยรันยาว 24/7)
+    # 🧹 ล้างไฟล์ exports (>14 วัน) / downloads (>30 วัน) / supervisor.log (>10 MB) ประจำวัน 04:00
     def _scheduled_disk_cleanup():
         try:
-            cleanup_old_exports(max_age_downloads_sec=24 * 3600, max_age_exports_sec=7 * 86400)
+            cleanup_old_exports(max_age_downloads_sec=30 * 86400, max_age_exports_sec=14 * 86400)
         except Exception as _dc_e:
             logger.warning(f"[DiskCleanup] scheduled error: {_dc_e}")
 

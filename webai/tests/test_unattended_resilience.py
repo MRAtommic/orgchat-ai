@@ -112,13 +112,18 @@ def test_cleanup_old_exports_removes_only_stale_files(cloud_data_dir):
     exports_dir = cloud_data_dir["vol"] / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
     old_f = exports_dir / "stale_export.csv"
+    ten_day_f = exports_dir / "ten_day_export.csv"
     fresh_f = exports_dir / "fresh_export.csv"
     old_f.write_text("old", encoding="utf-8")
+    ten_day_f.write_text("keep10d", encoding="utf-8")
     fresh_f.write_text("new", encoding="utf-8")
-    ten_days_ago = time.time() - 10 * 86400
-    os.utime(old_f, (ten_days_ago, ten_days_ago))
 
-    app_server.cleanup_old_exports(max_age_downloads_sec=3600, max_age_exports_sec=7 * 86400)
+    # 16 days old (>14d default) should be removed; 10 days old & fresh should be kept
+    os.utime(old_f, (time.time() - 16 * 86400, time.time() - 16 * 86400))
+    os.utime(ten_day_f, (time.time() - 10 * 86400, time.time() - 10 * 86400))
+
+    app_server.cleanup_old_exports()
 
     assert not old_f.exists()
+    assert ten_day_f.exists()
     assert fresh_f.exists()
