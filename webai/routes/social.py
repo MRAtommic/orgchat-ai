@@ -57,8 +57,23 @@ def check_post_access(pid, org_id):
     """Verify if a post belongs to the current user's organization with fast indexed lookup."""
     return database.check_post_access(pid, org_id=org_id)
 
-def check_card_access(card_id, org_id):
-    """Verify if a Kanban card belongs to the current organization."""
+def _check_column_board_access(col, org_id, user=None, is_admin_override=None):
+    """Verify column belongs to org_id and its board is visible to user."""
+    if not col or int(col.get("org_id") or 0) != int(org_id or 0):
+        return False
+    bid = col.get("board_id")
+    if not bid:
+        return True
+    board = database.kanban_get_board_meta(bid, org_id=org_id)
+    if not board:
+        return False
+    u = user if user is not None else session.get("user")
+    adm = _is_kanban_board_admin(org_id, u) if is_admin_override is None else bool(is_admin_override)
+    return database.kanban_can_view_board(board, u, is_admin_override=adm)
+
+
+def check_card_access(card_id, org_id, user=None, is_admin_override=None):
+    """Verify if a Kanban card belongs to the current organization AND its board is visible to the user."""
     card = database.kanban_get_card(card_id)
     if not card:
         return False
@@ -66,7 +81,7 @@ def check_card_access(card_id, org_id):
     if not column_id:
         return False
     col = database.kanban_get_column(column_id, org_id=org_id)
-    return col is not None
+    return _check_column_board_access(col, org_id, user=user, is_admin_override=is_admin_override)
 
 # ─── Google Maps Geocoding & Search Proxies ────────────────
 _MAPS_SEARCH_CACHE = {}
@@ -1557,13 +1572,31 @@ def kanban_set_permissions_route():
     if not isinstance(raw_users, list):
         return jsonify({"ok": False, "error": "รายชื่อผู้ใช้ไม่ถูกต้อง"}), 400
 
-    # Restrict allowed_users to valid members of this organization
+    delete_mode = data.get("delete_mode")
+    if delete_mode is not None:
+        delete_mode = str(delete_mode or "admin").strip().lower()
+        if delete_mode not in database.KANBAN_DELETE_MODES:
+            return jsonify({"ok": False, "error": "รูปแบบสิทธิ์ลบงานไม่ถูกต้อง"}), 400
+
+    raw_del_users = data.get("delete_allowed_users")
+    if raw_del_users is not None and not isinstance(raw_del_users, list):
+        return jsonify({"ok": False, "error": "รายชื่อผู้มีสิทธิ์ลบงานไม่ถูกต้อง"}), 400
+
+    # Restrict allowed_users & delete_allowed_users to valid members of this organization
     org_members = {str(m.get("username", "")).strip().lower(): m.get("username") for m in (database.get_org_members(org_id) or [])}
     valid_users = []
     for u in raw_users:
         key = str(u or "").strip().lower()
         if key in org_members:
             valid_users.append(org_members[key])
+
+    valid_del_users = None
+    if raw_del_users is not None:
+        valid_del_users = []
+        for u in raw_del_users:
+            key = str(u or "").strip().lower()
+            if key in org_members:
+                valid_del_users.append(org_members[key])
 
     allow_member_create = bool(data.get("allow_member_create", True))
     saved = database.kanban_set_permissions(
@@ -1572,12 +1605,15 @@ def kanban_set_permissions_route():
         allowed_users=valid_users,
         allow_member_create=allow_member_create,
         updated_by=user,
+        delete_mode=delete_mode,
+        delete_allowed_users=valid_del_users,
     )
     try:
         database.log_audit_event(
             user,
             "KANBAN_PERMISSIONS_UPDATED",
-            f"mode={edit_mode} users={','.join(valid_users)} allow_create={allow_member_create}",
+            f"mode={edit_mode} users={','.join(valid_users)} allow_create={allow_member_create} "
+            f"delete_mode={saved.get('delete_mode')} del_users={','.join(saved.get('delete_allowed_users') or [])}",
             get_client_ip(),
             org_id,
         )
@@ -1587,23 +1623,221 @@ def kanban_set_permissions_route():
     return jsonify({"ok": True, "permissions": saved})
 
 
+def _notify_kanban_board_members(members, org_id, creator, board_title, is_new=True):
+    """Notify newly invited members of a Kanban project board via in-app bell + Web Push + LINE."""
+    if not members or not org_id:
+        return
+    org_members = {
+        str(m.get("username") or "").strip().lower(): m.get("username")
+        for m in (database.get_org_members(org_id) or [])
+    }
+    creator_low = (creator or "").strip().lower()
+    prof = database.get_user_profile(creator, org_id=org_id) or {}
+    creator_name = prof.get("display_name") or creator or "ผู้ดูแล"
+    n_title = "คุณถูกเพิ่มเข้าโปรเจกต์ใหม่ (Kanban)" if is_new else "คุณถูกเพิ่มเข้าโปรเจกต์ในกระดานงาน"
+    n_body = f"โปรเจกต์ '{board_title}' · โดย {creator_name}"
+    seen = set()
+    for raw_u in members:
+        key = str(raw_u or "").strip().lower()
+        if not key or key == creator_low or key in seen:
+            continue
+        target = org_members.get(key)
+        if not target:
+            continue
+        seen.add(key)
+        try:
+            notification_db.add_notification(target, "kanban", n_title, n_body, link="#kanban", org_id=org_id)
+            batch_send_push_notification([target], n_title, n_body, url="/#kanban")
+            threading.Thread(
+                target=send_line_push_notification,
+                args=(target, "📋 เพิ่มคุณเข้าโปรเจกต์ใหม่ (Kanban)", f"{creator_name} เพิ่มคุณเข้าโปรเจกต์ '{board_title}'"),
+                kwargs={
+                    "fields": {"โปรเจกต์": board_title, "ผู้สร้าง/ผู้เชิญ": creator_name, "เปิดดูได้ที่": "เมนู กระดานงาน (Kanban)"},
+                    "org_id": org_id,
+                },
+                daemon=True,
+            ).start()
+        except Exception as e:
+            logger.debug(f"kanban board member notify skipped for {target}: {e}")
+
+
+def _can_manage_kanban_board(board, org_id, user, is_admin_override=False):
+    if not board or not user:
+        return False
+    if is_admin_override:
+        return True
+    return (board.get("created_by") or "").strip().lower() == user.strip().lower()
+
+
+def _can_delete_kanban_board(board, org_id, user, policy=None, is_admin_override=False):
+    if not board or board.get("is_default"):
+        return False
+    return database.kanban_can_delete_card(
+        org_id, user, {"created_by": board.get("created_by") or ""}, policy=policy, is_admin_override=is_admin_override
+    )
+
+
+@social_bp.route("/api/kanban/boards", methods=["GET"])
+@login_required
+def kanban_list_boards_route():
+    org_id = get_current_org_id()
+    user = session.get("user")
+    if not org_id:
+        return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 403
+    is_board_admin = _is_kanban_board_admin(org_id, user)
+    policy = database.kanban_get_permissions(org_id)
+    boards = database.kanban_list_boards(org_id, username=user, is_admin_override=is_board_admin)
+    for b in boards:
+        b["can_manage"] = _can_manage_kanban_board(b, org_id, user, is_admin_override=is_board_admin)
+        b["can_delete"] = _can_delete_kanban_board(b, org_id, user, policy=policy, is_admin_override=is_board_admin)
+    return jsonify({
+        "ok": True,
+        "boards": boards,
+        "can_create_board": database.kanban_can_create_card(org_id, user, policy=policy, is_admin_override=is_board_admin),
+    })
+
+
+@social_bp.route("/api/kanban/boards", methods=["POST"])
+@login_required
+def kanban_create_board_route():
+    org_id = get_current_org_id()
+    user = session.get("user")
+    if not org_id or not user:
+        return jsonify({"ok": False, "error": "กรุณาเข้าสู่ระบบก่อน"}), 401
+    is_board_admin = _is_kanban_board_admin(org_id, user)
+    policy = database.kanban_get_permissions(org_id)
+    if not database.kanban_can_create_card(org_id, user, policy=policy, is_admin_override=is_board_admin):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างโปรเจกต์ใหม่ในกระดานงาน"}), 403
+
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()[:120]
+    description = str(data.get("description") or "").strip()[:400]
+    visibility = str(data.get("visibility") or "org").strip().lower()
+    if not title:
+        return jsonify({"ok": False, "error": "กรุณาระบุชื่อโปรเจกต์หรือกระดาน"}), 400
+    if visibility not in database.KANBAN_BOARD_VISIBILITIES:
+        return jsonify({"ok": False, "error": "รูปแบบการมองเห็นไม่ถูกต้อง"}), 400
+
+    raw_members = data.get("members") or []
+    if not isinstance(raw_members, list):
+        return jsonify({"ok": False, "error": "รายชื่อสมาชิกไม่ถูกต้อง"}), 400
+    org_members = {str(m.get("username") or "").strip().lower(): m.get("username") for m in (database.get_org_members(org_id) or [])}
+    valid_members = [org_members[str(u).strip().lower()] for u in raw_members if str(u or "").strip().lower() in org_members]
+
+    board = database.kanban_create_board(
+        org_id=org_id,
+        title=title,
+        description=description,
+        visibility=visibility,
+        members=valid_members if visibility == "members" else [],
+        created_by=user,
+    )
+    if visibility == "members" and board.get("members"):
+        _notify_kanban_board_members(board["members"], org_id, user, title, is_new=True)
+    socketio.emit("kanban_update", {}, room="kanban_board")
+    return jsonify({"ok": True, "board": board}), 201
+
+
+@social_bp.route("/api/kanban/boards/<int:board_id>", methods=["PUT"])
+@login_required
+def kanban_update_board_route(board_id):
+    org_id = get_current_org_id()
+    user = session.get("user")
+    board = database.kanban_get_board_meta(board_id, org_id=org_id)
+    if not board:
+        return jsonify({"ok": False, "error": "ไม่พบโปรเจกต์นี้ในองค์กรของคุณ"}), 404
+    is_board_admin = _is_kanban_board_admin(org_id, user)
+    if not _can_manage_kanban_board(board, org_id, user, is_admin_override=is_board_admin):
+        return jsonify({"ok": False, "error": "เฉพาะผู้สร้างโปรเจกต์หรือผู้ดูแลองค์กรเท่านั้นที่แก้ไขได้"}), 403
+
+    data = request.get_json(silent=True) or {}
+    visibility = data.get("visibility")
+    if visibility is not None and str(visibility).strip().lower() not in database.KANBAN_BOARD_VISIBILITIES:
+        return jsonify({"ok": False, "error": "รูปแบบการมองเห็นไม่ถูกต้อง"}), 400
+
+    valid_members = None
+    if "members" in data:
+        if not isinstance(data.get("members"), list):
+            return jsonify({"ok": False, "error": "รายชื่อสมาชิกไม่ถูกต้อง"}), 400
+        org_members = {str(m.get("username") or "").strip().lower(): m.get("username") for m in (database.get_org_members(org_id) or [])}
+        valid_members = [org_members[str(u).strip().lower()] for u in data["members"] if str(u or "").strip().lower() in org_members]
+
+    old_members_low = {str(m).strip().lower() for m in (board.get("members") or [])}
+    updated = database.kanban_update_board(
+        board_id,
+        org_id,
+        title=data.get("title"),
+        description=data.get("description"),
+        visibility=visibility,
+        members=valid_members,
+    )
+    if updated and updated.get("visibility") == "members":
+        newly_added = [m for m in (updated.get("members") or []) if m.lower() not in old_members_low]
+        if newly_added:
+            _notify_kanban_board_members(newly_added, org_id, user, updated["title"], is_new=False)
+    socketio.emit("kanban_update", {}, room="kanban_board")
+    return jsonify({"ok": True, "board": updated})
+
+
+@social_bp.route("/api/kanban/boards/<int:board_id>", methods=["DELETE"])
+@login_required
+def kanban_delete_board_route(board_id):
+    org_id = get_current_org_id()
+    user = session.get("user")
+    board = database.kanban_get_board_meta(board_id, org_id=org_id)
+    if not board:
+        return jsonify({"ok": False, "error": "ไม่พบโปรเจกต์นี้ในองค์กรของคุณ"}), 404
+    if board.get("is_default"):
+        return jsonify({"ok": False, "error": "ไม่สามารถลบกระดานหลักขององค์กรได้"}), 400
+    is_board_admin = _is_kanban_board_admin(org_id, user)
+    policy = database.kanban_get_permissions(org_id)
+    if not _can_delete_kanban_board(board, org_id, user, policy=policy, is_admin_override=is_board_admin):
+        return jsonify({"ok": False, "error": "คุณยังไม่ได้รับสิทธิ์ลบโปรเจกต์นี้ (ต้องได้รับสิทธิ์จากผู้ดูแลองค์กรก่อน)"}), 403
+    ok = database.kanban_delete_board(board_id, org_id)
+    socketio.emit("kanban_update", {}, room="kanban_board")
+    return jsonify({"ok": ok})
+
+
 @social_bp.route("/api/kanban/board", methods=["GET"])
 @login_required
 def kanban_get_board():
     org_id = get_current_org_id()
     user = session.get("user")
-    columns = database.kanban_get_board(org_id)
     policy = database.kanban_get_permissions(org_id)
     is_board_admin = _is_kanban_board_admin(org_id, user)
+
+    visible_boards = database.kanban_list_boards(org_id, username=user, is_admin_override=is_board_admin)
+    for b in visible_boards:
+        b["can_manage"] = _can_manage_kanban_board(b, org_id, user, is_admin_override=is_board_admin)
+        b["can_delete"] = _can_delete_kanban_board(b, org_id, user, policy=policy, is_admin_override=is_board_admin)
+
+    req_board_id = request.args.get("board_id", type=int)
+    active_board = None
+    if req_board_id is not None:
+        meta = database.kanban_get_board_meta(req_board_id, org_id=org_id)
+        if not meta:
+            return jsonify({"ok": False, "error": "ไม่พบโปรเจกต์นี้ในองค์กรของคุณ"}), 404
+        if not database.kanban_can_view_board(meta, user, is_admin_override=is_board_admin):
+            return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงโปรเจกต์นี้ (จำกัดเฉพาะสมาชิกที่ได้รับเชิญ)"}), 403
+        active_board = next((b for b in visible_boards if int(b["id"]) == int(req_board_id)), meta)
+    elif visible_boards:
+        active_board = visible_boards[0]
+
+    target_bid = active_board["id"] if active_board else None
+    columns = database.kanban_get_board(org_id, board_id=target_bid)
     for col in columns:
         col["can_manage"] = _can_manage_kanban(col, org_id)
         for card in col.get("cards") or []:
             card["can_edit"] = database.kanban_can_edit_card(
                 org_id, user, card, policy=policy, is_admin_override=is_board_admin
             )
-            card["can_delete"] = _can_manage_kanban(card, org_id)
+            card["can_delete"] = database.kanban_can_delete_card(
+                org_id, user, card, policy=policy, is_admin_override=is_board_admin
+            )
     return jsonify({
         "ok": True,
+        "board": active_board,
+        "boards": visible_boards,
         "columns": columns,
         "permissions": policy,
         "can_manage_permissions": is_board_admin,
@@ -1623,9 +1857,18 @@ def kanban_add_column():
     data = request.json or {}
     title = data.get("title", "").strip()
     color = data.get("color", "#6366f1")
+    board_id = data.get("board_id")
+    if board_id is not None:
+        try:
+            board_id = int(board_id)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "board_id ไม่ถูกต้อง"}), 400
+        meta = database.kanban_get_board_meta(board_id, org_id=org_id)
+        if not meta or not database.kanban_can_view_board(meta, user, is_admin_override=is_board_admin):
+            return jsonify({"ok": False, "error": "ไม่พบโปรเจกต์หรือไม่มีสิทธิ์"}), 403
     if not title:
         return jsonify({"ok": False, "error": "กรุณาระบุชื่อคอลัมน์"}), 400
-    col_id = database.kanban_add_column(title, color, created_by=user or "System", org_id=org_id)
+    col_id = database.kanban_add_column(title, color, created_by=user or "System", org_id=org_id, board_id=board_id)
     return jsonify({"ok": True, "id": col_id})
 
 
@@ -1681,6 +1924,79 @@ def kanban_reorder_columns():
     return jsonify({"ok": True})
 
 
+def _notify_kanban_assignees(
+    assignees,
+    org_id,
+    assigner,
+    title,
+    column_title="รอทำ",
+    due_date="",
+    priority="medium",
+    is_new=True,
+):
+    """Send in-app notification + Web Push + LINE Push to org members newly assigned a Kanban task."""
+    if not assignees or not org_id:
+        return
+    org_members = {
+        str(m.get("username") or "").strip().lower(): m.get("username")
+        for m in (database.get_org_members(org_id) or [])
+    }
+    assigner_low = (assigner or "").strip().lower()
+    assigner_prof = database.get_user_profile(assigner, org_id=org_id) or {}
+    assigner_name = assigner_prof.get("display_name") or assigner or "สมาชิกทีม"
+    prio_th = {"high": "สำคัญมาก", "medium": "ปกติ", "low": "น้อย"}.get(str(priority or "medium").lower(), "ปกติ")
+    due_clean = str(due_date or "").strip()
+    col_label = str(column_title or "รอทำ").strip()
+
+    n_title = "คุณได้รับมอบหมายงานใหม่ในกระดานงาน" if is_new else "เพิ่มคุณในงานบนกระดานงาน"
+    meta_parts = [f"'{title}'", f"สถานะ: {col_label}"]
+    if due_clean:
+        meta_parts.append(f"กำหนดส่ง: {due_clean}")
+    meta_parts.append(f"โดย {assigner_name}")
+    n_body = " · ".join(meta_parts)
+
+    notified = set()
+    for raw_a in assignees:
+        key = str(raw_a or "").strip().lower()
+        if not key or key == assigner_low or key in notified:
+            continue
+        target = org_members.get(key)
+        if not target:
+            continue
+        notified.add(key)
+        try:
+            notification_db.add_notification(
+                target,
+                "kanban",
+                n_title,
+                n_body,
+                link="#kanban",
+                org_id=org_id,
+            )
+            batch_send_push_notification([target], n_title, f"{title} · โดย {assigner_name}", url="/#kanban")
+            threading.Thread(
+                target=send_line_push_notification,
+                args=(
+                    target,
+                    "📋 งานใหม่ในกระดานงาน (Kanban)" if is_new else "📋 อัปเดตงานในกระดานงาน (Kanban)",
+                    f"{assigner_name} มอบหมายงาน '{title}' ให้คุณในกระดานงาน",
+                ),
+                kwargs={
+                    "fields": {
+                        "ชื่องาน": title,
+                        "สถานะ": col_label,
+                        "ความสำคัญ": prio_th,
+                        "กำหนดส่ง": due_clean or "-",
+                        "ผู้มอบหมาย": assigner_name,
+                    },
+                    "org_id": org_id,
+                },
+                daemon=True,
+            ).start()
+        except Exception as e:
+            logger.error(f"Error sending kanban notification to {target}: {e}")
+
+
 @social_bp.route("/api/kanban/cards", methods=["POST"])
 @login_required
 @_limiter.limit("30 per minute")
@@ -1698,9 +2014,10 @@ def kanban_add_card():
         column_id_int = int(column_id)
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "column_id ไม่ถูกต้อง"}), 400
-    # ตรวจว่า column นั้นเป็นของ org นี้
-    if not database.kanban_get_column(column_id_int, org_id=org_id):
-        return jsonify({"ok": False, "error": "ไม่พบ column หรือไม่มีสิทธิ์"}), 403
+    # ตรวจว่า column นั้นเป็นของ org นี้ และผู้ใช้มีสิทธิ์เข้าถึงบอร์ดของคอลัมน์นี้
+    col_obj = database.kanban_get_column(column_id_int, org_id=org_id)
+    if not _check_column_board_access(col_obj, org_id, user=current_user):
+        return jsonify({"ok": False, "error": "ไม่พบ column หรือไม่มีสิทธิ์เข้าถึงโปรเจกต์นี้"}), 403
     assignees_raw = data.get("assignee", "")
     if assignees_raw and isinstance(assignees_raw, str):
         assignee_list = [a.strip() for a in assignees_raw.split(',') if a.strip()]
@@ -1717,38 +2034,22 @@ def kanban_add_card():
         labels=data.get("labels", ""),
         color=data.get("color", ""),
         created_by=current_user,
-        is_done=int(data.get("is_done", 0))
+        is_done=int(data.get("is_done", 0)),
+        checklist=data.get("checklist"),
     )
     
     if assignee_list:
-        for a in assignee_list:
-            if a != current_user:
-                try:
-                    notification_db.add_notification(
-                        a,
-                        "kanban",
-                        "มอบหมายงานใหม่ / Kanban",
-                        f"{current_user} ได้มอบหมายงาน '{title}' ให้กับคุณ",
-                        link="#view=kanban",
-                        org_id=org_id,
-                    )
-                    batch_send_push_notification([a], "มอบหมายงานใหม่ / Kanban", f"{current_user}: {title}", url="#view=kanban")
-                    # --- Send to LINE ---
-                    threading.Thread(target=send_line_push_notification, args=(
-                        a, 
-                        "งานใหม่ (Kanban)", 
-                        f"{current_user} ได้มอบหมายงาน '{title}' ให้กับคุณ"
-                    ), kwargs={
-                        "fields": {
-                            "งาน": title,
-                            "ผู้มอบหมาย": current_user,
-                            "สถานะ": "รอดำเนินการ (To Do)"
-                        },
-                        "org_id": org_id,
-                    }).start()
-                except Exception as e:
-                    logger.error(f"Error sending kanban notification to {a}: {e}")
-            
+        _notify_kanban_assignees(
+            assignee_list,
+            org_id=org_id,
+            assigner=current_user,
+            title=title,
+            column_title=col_obj.get("title") or "รอทำ",
+            due_date=data.get("due_date", ""),
+            priority=data.get("priority", "medium"),
+            is_new=True,
+        )
+    socketio.emit("kanban_update", {}, room="kanban_board")
     return jsonify({"ok": True, "id": card_id})
 
 
@@ -1768,56 +2069,41 @@ def kanban_update_card(card_id):
     if not database.kanban_can_edit_card(org_id, current_user, old_card, is_admin_override=_is_kanban_board_admin(org_id, current_user)):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แก้ไขการ์ดงานนี้"}), 403
         
+    target_col_obj = None
     if data.get("column_id") is not None:
         try:
             _target_col = int(data["column_id"])
         except (TypeError, ValueError):
             return jsonify({"ok": False, "error": "column_id ไม่ถูกต้อง"}), 400
-        if not database.kanban_get_column(_target_col, org_id=org_id):
+        target_col_obj = database.kanban_get_column(_target_col, org_id=org_id)
+        if not _check_column_board_access(target_col_obj, org_id, user=current_user):
             return jsonify({"ok": False, "error": "ไม่พบ column ปลายทางในองค์กรของคุณ"}), 403
+    else:
+        target_col_obj = database.kanban_get_column(old_card.get("column_id"), org_id=org_id)
 
     database.kanban_update_card(card_id, **data)
 
-    current_user = session.get("user", "System")
     assignees_raw = data.get("assignee", "")
     if isinstance(assignees_raw, str):
         new_assignee_list = [a.strip() for a in assignees_raw.split(',') if a.strip()]
     else:
         new_assignee_list = []
         
-    old_assignee_list = (old_card.get("assignee") or "").split(',')
-    old_assignee_list = [a.strip() for a in old_assignee_list if a.strip()]
-    
-    # Notify ONLY newly added assignees
-    added_assignees = [a for a in new_assignee_list if a not in old_assignee_list and a != current_user]
-    
-    for a in added_assignees:
-        try:
-            notification_db.add_notification(
-                a,
-                "kanban",
-                "มอบหมายงาน / Kanban",
-                f"{current_user} ได้มอบหมายงาน '{data.get('title', old_card['title'])}' ให้กับคุณ",
-                link="#view=kanban",
-                org_id=org_id,
-            )
-            batch_send_push_notification([a], "มอบหมายงาน / Kanban", f"{current_user}: {data.get('title', old_card['title'])}", url="#view=kanban")
-            # --- Send to LINE ---
-            threading.Thread(target=send_line_push_notification, args=(
-                a, 
-                "อัปเดตงาน (Kanban)", 
-                f"{current_user} ได้เพิ่มคุณในงาน '{data.get('title', old_card['title'])}'"
-            ), kwargs={
-                "fields": {
-                    "งาน": data.get('title', old_card['title']),
-                    "แจ้งเตือน": f"{current_user} มอบหมายงานให้คุณ",
-                    "ดูที่หน้าเว็บ": "เมนู Kanban"
-                },
-                "org_id": org_id,
-            }).start()
-        except Exception as e:
-            logger.error(f"Error sending kanban update notification to {a}: {e}")
-            
+    old_assignee_low = {a.strip().lower() for a in (old_card.get("assignee") or "").split(',') if a.strip()}
+    # Notify ONLY newly added assignees (case-insensitive)
+    added_assignees = [a for a in new_assignee_list if a.lower() not in old_assignee_low and a.lower() != current_user.lower()]
+    if added_assignees:
+        _notify_kanban_assignees(
+            added_assignees,
+            org_id=org_id,
+            assigner=current_user,
+            title=data.get("title") or old_card.get("title") or "งานในกระดาน",
+            column_title=(target_col_obj or {}).get("title") or "กระดานงาน",
+            due_date=data.get("due_date", old_card.get("due_date", "")),
+            priority=data.get("priority", old_card.get("priority", "medium")),
+            is_new=False,
+        )
+    socketio.emit("kanban_update", {}, room="kanban_board")
     return jsonify({"ok": True})
 
 
@@ -1832,9 +2118,12 @@ def kanban_delete_card(card_id):
     card = database.kanban_get_card(card_id)
     if not card:
         return jsonify({"ok": False, "error": "ไม่พบงานนี้"}), 404
-    if not _can_manage_kanban(card, org_id):
-        return jsonify({"ok": False, "error": "ลบงานนี้ได้เฉพาะคนที่สร้างหรือผู้ดูแลองค์กร"}), 403
+    if not database.kanban_can_delete_card(
+        org_id, user, card, is_admin_override=_is_kanban_board_admin(org_id, user)
+    ):
+        return jsonify({"ok": False, "error": "คุณยังไม่ได้รับสิทธิ์ลบงานในกระดานนี้ (ต้องได้รับสิทธิ์จากผู้ดูแลองค์กรก่อน)"}), 403
     ok = database.kanban_delete_card(card_id)
+    socketio.emit("kanban_update", {}, room="kanban_board")
     return jsonify({"ok": ok})
 
 
@@ -1855,8 +2144,9 @@ def kanban_move_card(card_id):
     new_position = data.get("position", 0)
     if new_column_id is None:
         return jsonify({"ok": False, "error": "Missing column_id"}), 400
-    # column ปลายทางต้องเป็นของ org เดียวกัน — กันย้ายการ์ดข้ามองค์กร
-    if not database.kanban_get_column(int(new_column_id), org_id=org_id):
+    # column ปลายทางต้องเป็นของ org เดียวกันและผู้ใช้มีสิทธิ์เข้าถึงบอร์ดนั้น — กันย้ายการ์ดข้ามองค์กร/ข้ามโปรเจกต์ลับ
+    dest_col = database.kanban_get_column(int(new_column_id), org_id=org_id)
+    if not _check_column_board_access(dest_col, org_id, user=user):
         return jsonify({"ok": False, "error": "ไม่พบ column ปลายทางในองค์กรของคุณ"}), 403
     ok = database.kanban_move_card(card_id, int(new_column_id), int(new_position))
     
@@ -1868,6 +2158,75 @@ def kanban_move_card(card_id):
     # Broadcast board update via socketio
     socketio.emit("kanban_update", {}, room="kanban_board")
     return jsonify({"ok": ok})
+
+
+@social_bp.route("/api/kanban/cards/<int:card_id>/comments", methods=["GET"])
+@login_required
+def kanban_get_card_comments_route(card_id):
+    org_id = get_current_org_id()
+    if not check_card_access(card_id, org_id):
+        return jsonify({"ok": False, "error": "ไม่พบการ์ดงานนี้หรือไม่มีสิทธิ์เข้าถึง"}), 404
+    comments = database.kanban_get_card_comments(card_id, org_id)
+    return jsonify({"ok": True, "comments": comments})
+
+
+@social_bp.route("/api/kanban/cards/<int:card_id>/comments", methods=["POST"])
+@login_required
+@_limiter.limit("40 per minute")
+def kanban_add_card_comment_route(card_id):
+    org_id = get_current_org_id()
+    user = session.get("user")
+    if not check_card_access(card_id, org_id, user=user):
+        return jsonify({"ok": False, "error": "ไม่พบการ์ดงานนี้หรือไม่มีสิทธิ์เข้าถึง"}), 404
+    data = request.get_json(silent=True) or {}
+    content = str(data.get("content") or "").strip()
+    if not content:
+        return jsonify({"ok": False, "error": "กรุณากรอกข้อความอัปเดตความคืบหน้า"}), 400
+    if len(content) > 1000:
+        return jsonify({"ok": False, "error": "ข้อความยาวเกินไป (สูงสุด 1,000 ตัวอักษร)"}), 400
+
+    card = database.kanban_get_card(card_id)
+    comment = database.kanban_add_card_comment(card_id, org_id, user, content)
+
+    # Notify card assignees & creator (except commenter) via in-app bell + LINE
+    try:
+        targets = set()
+        for a in (card.get("assignee") or "").split(","):
+            if a.strip():
+                targets.add(a.strip())
+        if card.get("created_by") and card["created_by"] != "System":
+            targets.add(card["created_by"].strip())
+        org_members = {str(m.get("username") or "").strip().lower(): m.get("username") for m in (database.get_org_members(org_id) or [])}
+        prof = database.get_user_profile(user, org_id=org_id) or {}
+        sender_name = prof.get("display_name") or user
+        snippet = content if len(content) <= 90 else content[:90] + "..."
+        notified = set()
+        for raw_t in targets:
+            key = raw_t.lower()
+            if key == (user or "").lower() or key in notified:
+                continue
+            resolved = org_members.get(key)
+            if not resolved:
+                continue
+            notified.add(key)
+            n_title = f"อัปเดตความคืบหน้างาน: {card.get('title') or 'Kanban'}"
+            n_body = f"{sender_name}: {snippet}"
+            notification_db.add_notification(resolved, "kanban", n_title, n_body, link="#kanban", org_id=org_id)
+            batch_send_push_notification([resolved], n_title, n_body, url="/#kanban")
+            threading.Thread(
+                target=send_line_push_notification,
+                args=(resolved, "💬 อัปเดตความคืบหน้า (Kanban)", f"{sender_name} อัปเดตงาน '{card.get('title')}': {snippet}"),
+                kwargs={
+                    "fields": {"ชื่องาน": card.get("title") or "-", "โดย": sender_name, "ข้อความ": snippet},
+                    "org_id": org_id,
+                },
+                daemon=True,
+            ).start()
+    except Exception as _ce:
+        logger.debug(f"kanban comment notify skipped: {_ce}")
+
+    socketio.emit("kanban_update", {}, room="kanban_board")
+    return jsonify({"ok": True, "comment": comment}), 201
 
 
 @social_bp.route("/api/wiki/pages", methods=["GET"])

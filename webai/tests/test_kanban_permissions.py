@@ -85,8 +85,14 @@ class TestKanbanPermissions(BaseTestCase):
         return fn(path, json=body, headers=hdrs) if body is not None else fn(path, headers=hdrs)
 
     def setUp(self):
-        database.kanban_set_permissions(self.org_a, "all", [], allow_member_create=True, updated_by="test")
-        database.kanban_set_permissions(self.org_b, "all", [], allow_member_create=True, updated_by="test")
+        database.kanban_set_permissions(
+            self.org_a, "all", [], allow_member_create=True, updated_by="test",
+            delete_mode="admin", delete_allowed_users=[],
+        )
+        database.kanban_set_permissions(
+            self.org_b, "all", [], allow_member_create=True, updated_by="test",
+            delete_mode="admin", delete_allowed_users=[],
+        )
 
     def test_permissions_validation_and_org_isolation(self):
         with self.assertRaises(ValueError):
@@ -222,6 +228,117 @@ class TestKanbanPermissions(BaseTestCase):
 
         # Clean up created card as admin
         self.assertEqual(self._req(owner_a, "DELETE", f"/api/kanban/cards/{new_id}").status_code, 200)
+
+    def test_delete_permission_requires_explicit_grant(self):
+        owner_a = self._login("ownerA")
+        alice = self._login("alice")
+        bob = self._login("bob")
+
+        # Create a disposable card by bob
+        r_new = self._req(bob, "POST", "/api/kanban/cards", {"column_id": self.col1_id, "title": "Bob Delete Test"})
+        self.assertEqual(r_new.status_code, 200)
+        cid = r_new.get_json()["id"]
+
+        # Default delete_mode='admin': even card creator (bob) and alice cannot delete
+        self.assertEqual(self._req(bob, "DELETE", f"/api/kanban/cards/{cid}").status_code, 403)
+        self.assertEqual(self._req(alice, "DELETE", f"/api/kanban/cards/{cid}").status_code, 403)
+
+        # Grant delete right explicitly to alice via delete_mode='selected'
+        r_perm = self._req(owner_a, "PUT", "/api/kanban/permissions", {
+            "edit_mode": "all",
+            "allow_member_create": True,
+            "delete_mode": "selected",
+            "delete_allowed_users": ["alice"],
+        })
+        self.assertEqual(r_perm.status_code, 200)
+        self.assertEqual(self._req(bob, "DELETE", f"/api/kanban/cards/{cid}").status_code, 403)
+        self.assertEqual(self._req(alice, "DELETE", f"/api/kanban/cards/{cid}").status_code, 200)
+
+        # Switch to delete_mode='creator': bob can delete his own card, alice cannot
+        r_new2 = self._req(bob, "POST", "/api/kanban/cards", {"column_id": self.col1_id, "title": "Bob Creator Delete"})
+        cid2 = r_new2.get_json()["id"]
+        self._req(owner_a, "PUT", "/api/kanban/permissions", {
+            "edit_mode": "all", "delete_mode": "creator", "delete_allowed_users": [],
+        })
+        self.assertEqual(self._req(alice, "DELETE", f"/api/kanban/cards/{cid2}").status_code, 403)
+        self.assertEqual(self._req(bob, "DELETE", f"/api/kanban/cards/{cid2}").status_code, 200)
+
+    def test_private_project_board_isolation_checklists_comments_and_notifications(self):
+        owner_a = self._login("ownerA")
+        alice = self._login("alice")
+        bob = self._login("bob")
+        charlie = self._login("charlie")
+
+        # 1. Alice creates a private 2-person project board for Alice + Bob
+        r_b = self._req(alice, "POST", "/api/kanban/boards", {
+            "title": "โปรเจกต์ลับ 2 คน",
+            "description": "อัปเดตงานเฉพาะ Alice กับ Bob",
+            "visibility": "members",
+            "members": ["alice", "bob"],
+        })
+        self.assertEqual(r_b.status_code, 201, r_b.get_data(as_text=True))
+        board = r_b.get_json()["board"]
+        bid = board["id"]
+        self.assertEqual(board["visibility"], "members")
+
+        # Bob received in-app notification for being added to the project
+        bob_notifs = self._req(bob, "GET", "/api/notifications").get_json()["notifications"]
+        self.assertTrue(any("โปรเจกต์ลับ 2 คน" in (n.get("message") or "") for n in bob_notifs))
+
+        # 2. Alice, Bob, and Org Admin see the board; Charlie does NOT
+        alice_boards = self._req(alice, "GET", "/api/kanban/boards").get_json()["boards"]
+        bob_boards = self._req(bob, "GET", "/api/kanban/boards").get_json()["boards"]
+        owner_boards = self._req(owner_a, "GET", "/api/kanban/boards").get_json()["boards"]
+        charlie_boards = self._req(charlie, "GET", "/api/kanban/boards").get_json()["boards"]
+        self.assertTrue(any(b["id"] == bid for b in alice_boards))
+        self.assertTrue(any(b["id"] == bid for b in bob_boards))
+        self.assertTrue(any(b["id"] == bid for b in owner_boards))
+        self.assertFalse(any(b["id"] == bid for b in charlie_boards))
+        self.assertEqual(self._req(charlie, "GET", f"/api/kanban/board?board_id={bid}").status_code, 403)
+
+        # 3. Create card inside private board with checklist & assignee=bob
+        b_view = self._req(alice, "GET", f"/api/kanban/board?board_id={bid}").get_json()
+        p_col_id = b_view["columns"][0]["id"]
+        r_card = self._req(alice, "POST", "/api/kanban/cards", {
+            "column_id": p_col_id,
+            "title": "SecretLaunchTask999",
+            "assignee": "bob",
+            "priority": "high",
+            "checklist": [
+                {"text": "เตรียมสไลด์", "done": True},
+                {"text": "ส่งให้ลูกค้า", "done": False},
+            ],
+        })
+        self.assertEqual(r_card.status_code, 200)
+        cid = r_card.get_json()["id"]
+
+        # Bob received Kanban task assignment notification
+        bob_notifs2 = self._req(bob, "GET", "/api/notifications").get_json()["notifications"]
+        self.assertTrue(any("SecretLaunchTask999" in (n.get("message") or "") for n in bob_notifs2))
+
+        # 4. Charlie cannot create card in private column, view/post comments, or find card in Global Search
+        self.assertEqual(self._req(charlie, "POST", "/api/kanban/cards", {"column_id": p_col_id, "title": "Hack"}).status_code, 403)
+        self.assertEqual(self._req(charlie, "GET", f"/api/kanban/cards/{cid}/comments").status_code, 404)
+        self.assertEqual(self._req(charlie, "POST", f"/api/kanban/cards/{cid}/comments", {"content": "Spy"}).status_code, 404)
+        c_search = self._req(charlie, "GET", "/api/command-search?q=SecretLaunchTask999").get_json()
+        self.assertEqual(c_search["kanban"], [])
+        b_search = self._req(bob, "GET", "/api/command-search?q=SecretLaunchTask999").get_json()
+        self.assertTrue(any(k["id"] == cid for k in b_search["kanban"]))
+
+        # 5. Bob posts progress update comment -> Alice gets notified & comment_count == 1
+        r_cmt = self._req(bob, "POST", f"/api/kanban/cards/{cid}/comments", {"content": "ส่งไฟล์ร่างแรกแล้วครับ"})
+        self.assertEqual(r_cmt.status_code, 201)
+        b_view2 = self._req(alice, "GET", f"/api/kanban/board?board_id={bid}").get_json()
+        card_out = b_view2["columns"][0]["cards"][0]
+        self.assertEqual(card_out["checklist_total"], 2)
+        self.assertEqual(card_out["checklist_done"], 1)
+        self.assertEqual(card_out["comment_count"], 1)
+        alice_notifs = self._req(alice, "GET", "/api/notifications").get_json()["notifications"]
+        self.assertTrue(any("ส่งไฟล์ร่างแรกแล้วครับ" in (n.get("message") or "") for n in alice_notifs))
+
+        # 6. Alice cannot delete board without delete permission; ownerA can
+        self.assertEqual(self._req(alice, "DELETE", f"/api/kanban/boards/{bid}").status_code, 403)
+        self.assertEqual(self._req(owner_a, "DELETE", f"/api/kanban/boards/{bid}").status_code, 200)
 
 
 if __name__ == "__main__":

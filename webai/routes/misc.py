@@ -762,13 +762,19 @@ def home_my_tasks():
         return jsonify({"ok": True, "kanban_cards": []})
 
     cards_out = []
+    is_board_adm = bool(is_platform_superadmin(username) or database.is_org_admin(org_id, username))
+    visible_boards = database.kanban_list_boards(org_id, username=username, is_admin_override=is_board_adm)
+    visible_board_ids = {int(b["id"]) for b in visible_boards}
+    board_title_map = {int(b["id"]): (b.get("title") or "") for b in visible_boards}
+
     conn = database._get_conn()
     try:
         cols = conn.execute(
-            "SELECT id, title, position FROM kanban_columns WHERE org_id = ? ORDER BY position ASC, id ASC",
+            "SELECT id, title, position, board_id FROM kanban_columns WHERE org_id = ? ORDER BY position ASC, id ASC",
             (org_id,),
         ).fetchall()
         col_map = {r[0]: (r[1] or "") for r in cols}
+        col_board_map = {r[0]: r[3] for r in cols}
         done_keywords = ("เสร็จ", "done", "complete", "closed", "finished")
         done_col_ids = {
             r[0] for r in cols
@@ -793,12 +799,17 @@ def home_my_tasks():
             cid, col_id, title, due_date, priority, raw_assignees, col_title = r
             if col_id in done_col_ids:
                 continue
+            bid = col_board_map.get(col_id)
+            if bid is not None and int(bid) not in visible_board_ids:
+                continue
             assigned_list = [a.strip().lower() for a in str(raw_assignees or "").split(",") if a.strip()]
             if me_lower not in assigned_list:
                 continue
             cards_out.append({
                 "id": cid,
                 "column_id": col_id,
+                "board_id": bid,
+                "board_title": board_title_map.get(int(bid), "") if bid is not None else "",
                 "column_name": col_title or col_map.get(col_id, "Kanban"),
                 "title": (title or "")[:120],
                 "due_date": due_date or "",
@@ -884,19 +895,25 @@ def global_command_search():
         # 3. Kanban cards
         if "kanban" not in disabled:
             try:
+                is_kb_adm = bool(is_platform_superadmin(username) or database.is_org_admin(org_id, username))
+                vis_boards = database.kanban_list_boards(org_id, username=username, is_admin_override=is_kb_adm)
+                vis_bids = {int(b["id"]) for b in vis_boards}
                 rows = conn.execute(
                     """
-                    SELECT id, title, assignee, priority, is_done
-                    FROM kanban_cards
-                    WHERE org_id = ? AND (title LIKE ? COLLATE NOCASE OR description LIKE ? COLLATE NOCASE OR assignee LIKE ? COLLATE NOCASE)
-                    ORDER BY is_done ASC, id DESC LIMIT 6
+                    SELECT c.id, c.title, c.assignee, c.priority, c.is_done, col.board_id
+                    FROM kanban_cards c
+                    JOIN kanban_columns col ON col.id = c.column_id
+                    WHERE col.org_id = ?
+                      AND (c.title LIKE ? COLLATE NOCASE OR c.description LIKE ? COLLATE NOCASE OR c.assignee LIKE ? COLLATE NOCASE)
+                    ORDER BY c.is_done ASC, c.id DESC LIMIT 20
                     """,
                     (org_id, like, like, like),
                 ).fetchall()
                 kanban_out = [
                     {"id": r[0], "title": r[1], "assignee": r[2] or "", "priority": r[3] or "normal", "is_done": bool(r[4])}
                     for r in rows
-                ]
+                    if r[5] is None or int(r[5]) in vis_bids
+                ][:6]
             except Exception as e:
                 logger.debug(f"global_search kanban error: {e}")
 

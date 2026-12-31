@@ -324,6 +324,7 @@ def kanban_init_db():
             color TEXT,
             labels TEXT,
             is_done INTEGER DEFAULT 0,
+            checklist TEXT DEFAULT '[]',
             created_by TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -335,18 +336,64 @@ def kanban_init_db():
     except sqlite3.OperationalError: pass
     try: cursor.execute("ALTER TABLE kanban_cards ADD COLUMN is_done INTEGER DEFAULT 0")
     except sqlite3.OperationalError: pass
+    try: cursor.execute("ALTER TABLE kanban_cards ADD COLUMN checklist TEXT DEFAULT '[]'")
+    except sqlite3.OperationalError: pass
     try: cursor.execute("ALTER TABLE kanban_columns ADD COLUMN org_id INTEGER NOT NULL DEFAULT 1")
+    except sqlite3.OperationalError: pass
+    try: cursor.execute("ALTER TABLE kanban_columns ADD COLUMN board_id INTEGER")
     except sqlite3.OperationalError: pass
     # คอลัมน์เริ่มต้นเดิมเป็นภาษาอังกฤษ เปลี่ยนเฉพาะชุดที่ระบบสร้างและยังไม่มีใครแก้ชื่อ
     for old, new in (("To Do", "รอทำ"), ("In Progress", "กำลังทำ"), ("Done", "เสร็จแล้ว")):
         cursor.execute("UPDATE kanban_columns SET title=? WHERE title=? AND created_by='System'", (new, old))
 
+    _ensure_kanban_boards_and_comments(cursor)
     _ensure_kanban_permissions_table(cursor)
     conn.commit()
     conn.close()
 
-def _kanban_seed_defaults(cursor, org_id: int):
-    """Seed 3 default columns for an org that has none."""
+
+KANBAN_BOARD_VISIBILITIES = ("org", "members")
+
+
+def _ensure_kanban_boards_and_comments(cursor):
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS kanban_boards (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            visibility TEXT NOT NULL DEFAULT 'org',
+            members TEXT DEFAULT '[]',
+            is_default INTEGER NOT NULL DEFAULT 0,
+            created_by TEXT DEFAULT 'System',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_kanban_boards_org ON kanban_boards(org_id)")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS kanban_card_comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            card_id INTEGER NOT NULL,
+            org_id INTEGER NOT NULL,
+            username TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(card_id) REFERENCES kanban_cards(id) ON DELETE CASCADE
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_kanban_comments_card ON kanban_card_comments(card_id, id)")
+    try:
+        cursor.execute("ALTER TABLE kanban_columns ADD COLUMN board_id INTEGER")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE kanban_cards ADD COLUMN checklist TEXT DEFAULT '[]'")
+    except Exception:
+        pass
+
+
+def _kanban_seed_defaults(cursor, org_id: int, board_id: int = None):
+    """Seed 3 default columns for a board (or org default board)."""
     defaults = [
         ("รอทำ", 0, "#6366f1"),
         ("กำลังทำ", 1, "#f59e0b"),
@@ -354,57 +401,368 @@ def _kanban_seed_defaults(cursor, org_id: int):
     ]
     for title, pos, color in defaults:
         cursor.execute(
-            "INSERT INTO kanban_columns (org_id, title, position, color, created_by) VALUES (?, ?, ?, ?, ?)",
-            (org_id, title, pos, color, "System")
+            "INSERT INTO kanban_columns (org_id, board_id, title, position, color, created_by) VALUES (?, ?, ?, ?, ?, ?)",
+            (org_id, board_id, title, pos, color, "System")
         )
 
-def kanban_get_board(org_id: int):
-    """Return all columns with their cards for a specific org."""
+
+def _ensure_default_board(cursor, org_id: int) -> int:
+    """Guarantee that org_id has a default board and all legacy columns are attached to it."""
+    _ensure_kanban_boards_and_comments(cursor)
+    oid = int(org_id or 1)
+    row = cursor.execute(
+        "SELECT id FROM kanban_boards WHERE org_id = ? AND is_default = 1 ORDER BY id ASC LIMIT 1",
+        (oid,),
+    ).fetchone()
+    if row:
+        default_id = int(row[0])
+    else:
+        cursor.execute(
+            """
+            INSERT INTO kanban_boards (org_id, title, description, visibility, members, is_default, created_by)
+            VALUES (?, ?, '', 'org', '[]', 1, 'System')
+            """,
+            (oid, "งานทั่วไป"),
+        )
+        default_id = int(cursor.lastrowid)
+    # Attach any legacy columns without board_id to the org's default board
+    cursor.execute(
+        "UPDATE kanban_columns SET board_id = ? WHERE org_id = ? AND board_id IS NULL",
+        (default_id, oid),
+    )
+    return default_id
+
+
+def _row_to_board(row) -> dict:
+    d = dict(row)
+    d["visibility"] = d.get("visibility") if d.get("visibility") in KANBAN_BOARD_VISIBILITIES else "org"
+    d["members"] = _parse_user_list_json(d.get("members"))
+    d["is_default"] = bool(d.get("is_default"))
+    return d
+
+
+def kanban_can_view_board(board: dict, username: str, is_admin_override: bool = False) -> bool:
+    """Return True if username is allowed to view this Kanban board."""
+    if not board:
+        return False
+    if is_admin_override:
+        return True
+    vis = board.get("visibility") or "org"
+    if vis == "org":
+        return True
+    if not username:
+        return False
+    u_low = username.strip().lower()
+    if (board.get("created_by") or "").strip().lower() == u_low:
+        return True
+    members_low = {str(m).strip().lower() for m in (board.get("members") or [])}
+    return u_low in members_low
+
+
+def kanban_list_boards(org_id: int, username: str = None, is_admin_override: bool = False) -> list[dict]:
+    """List Kanban boards for an organization (filtered to boards visible to username if provided)."""
+    oid = int(org_id or 1)
     conn = _get_conn()
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM kanban_columns WHERE org_id=? ORDER BY position ASC, id ASC", (org_id,))
-    columns = [dict(row) for row in cursor.fetchall()]
-    if not columns:
-        _kanban_seed_defaults(cursor, org_id)
+    try:
+        default_id = _ensure_default_board(cursor, oid)
+        # Ensure default board has starter columns if completely empty
+        col_cnt = cursor.execute(
+            "SELECT COUNT(*) FROM kanban_columns WHERE org_id = ? AND board_id = ?",
+            (oid, default_id),
+        ).fetchone()[0]
+        if col_cnt == 0:
+            _kanban_seed_defaults(cursor, oid, board_id=default_id)
         conn.commit()
-        cursor.execute("SELECT * FROM kanban_columns WHERE org_id=? ORDER BY position ASC, id ASC", (org_id,))
-        columns = [dict(row) for row in cursor.fetchall()]
-    for col in columns:
+
+        rows = cursor.execute(
+            "SELECT * FROM kanban_boards WHERE org_id = ? ORDER BY is_default DESC, id ASC",
+            (oid,),
+        ).fetchall()
+        boards = []
+        for r in rows:
+            b = _row_to_board(r)
+            if username is not None and not kanban_can_view_board(b, username, is_admin_override=is_admin_override):
+                continue
+            stats = cursor.execute(
+                """
+                SELECT COUNT(c.id),
+                       SUM(CASE WHEN COALESCE(c.is_done, 0) = 1
+                                  OR LOWER(col.title) LIKE '%done%'
+                                  OR col.title LIKE '%เสร็จ%'
+                                  OR col.title LIKE '%สำเร็จ%'
+                           THEN 1 ELSE 0 END)
+                FROM kanban_columns col
+                LEFT JOIN kanban_cards c ON c.column_id = col.id
+                WHERE col.org_id = ? AND col.board_id = ?
+                """,
+                (oid, b["id"]),
+            ).fetchone()
+            b["total_cards"] = int(stats[0] or 0) if stats else 0
+            b["done_cards"] = int(stats[1] or 0) if stats else 0
+            boards.append(b)
+        return boards
+    finally:
+        conn.close()
+
+
+def kanban_get_board_meta(board_id: int, org_id: int = None) -> dict | None:
+    conn = _get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        if org_id is not None:
+            row = cursor.execute(
+                "SELECT * FROM kanban_boards WHERE id = ? AND org_id = ?",
+                (int(board_id), int(org_id)),
+            ).fetchone()
+        else:
+            row = cursor.execute("SELECT * FROM kanban_boards WHERE id = ?", (int(board_id),)).fetchone()
+        return _row_to_board(row) if row else None
+    finally:
+        conn.close()
+
+
+def kanban_create_board(
+    org_id: int,
+    title: str,
+    description: str = "",
+    visibility: str = "org",
+    members: list = None,
+    created_by: str = "System",
+) -> dict:
+    oid = int(org_id or 1)
+    vis = str(visibility or "org").strip().lower()
+    if vis not in KANBAN_BOARD_VISIBILITIES:
+        vis = "org"
+    clean_members = _dedupe_users(members)
+    if vis == "members" and created_by and created_by.lower() not in {m.lower() for m in clean_members}:
+        clean_members.insert(0, created_by)
+    conn = _get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        _ensure_default_board(cursor, oid)
         cursor.execute(
-            "SELECT * FROM kanban_cards WHERE column_id=? ORDER BY position ASC, id ASC",
-            (col["id"],)
+            """
+            INSERT INTO kanban_boards (org_id, title, description, visibility, members, is_default, created_by)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            """,
+            (oid, str(title).strip()[:120], str(description or "").strip()[:400], vis,
+             json.dumps(clean_members, ensure_ascii=False), created_by or "System"),
         )
-        col["cards"] = [dict(r) for r in cursor.fetchall()]
-    conn.close()
-    return columns
+        bid = int(cursor.lastrowid)
+        _kanban_seed_defaults(cursor, oid, board_id=bid)
+        conn.commit()
+        row = cursor.execute("SELECT * FROM kanban_boards WHERE id = ?", (bid,)).fetchone()
+        return _row_to_board(row)
+    finally:
+        conn.close()
+
+
+def kanban_update_board(
+    board_id: int,
+    org_id: int,
+    title: str = None,
+    description: str = None,
+    visibility: str = None,
+    members: list = None,
+) -> dict | None:
+    conn = _get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        existing = cursor.execute(
+            "SELECT * FROM kanban_boards WHERE id = ? AND org_id = ?",
+            (int(board_id), int(org_id)),
+        ).fetchone()
+        if not existing:
+            return None
+        b = _row_to_board(existing)
+        new_title = str(title).strip()[:120] if (title is not None and str(title).strip()) else b["title"]
+        new_desc = str(description).strip()[:400] if description is not None else (b.get("description") or "")
+        # Default board stays org-wide so no one is locked out of the main board
+        if b["is_default"]:
+            new_vis = "org"
+            new_members = []
+        else:
+            new_vis = str(visibility).strip().lower() if visibility is not None else b["visibility"]
+            if new_vis not in KANBAN_BOARD_VISIBILITIES:
+                new_vis = b["visibility"]
+            new_members = _dedupe_users(members) if members is not None else (b.get("members") or [])
+            creator = b.get("created_by") or ""
+            if new_vis == "members" and creator and creator.lower() not in {m.lower() for m in new_members}:
+                new_members.insert(0, creator)
+        cursor.execute(
+            "UPDATE kanban_boards SET title = ?, description = ?, visibility = ?, members = ? WHERE id = ? AND org_id = ?",
+            (new_title, new_desc, new_vis, json.dumps(new_members, ensure_ascii=False), int(board_id), int(org_id)),
+        )
+        conn.commit()
+        row = cursor.execute("SELECT * FROM kanban_boards WHERE id = ?", (int(board_id),)).fetchone()
+        return _row_to_board(row) if row else None
+    finally:
+        conn.close()
+
+
+def kanban_delete_board(board_id: int, org_id: int) -> bool:
+    conn = _get_conn()
+    cursor = conn.cursor()
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        row = cursor.execute(
+            "SELECT is_default FROM kanban_boards WHERE id = ? AND org_id = ?",
+            (int(board_id), int(org_id)),
+        ).fetchone()
+        if not row or int(row[0] or 0) == 1:
+            return False
+        cursor.execute("PRAGMA foreign_keys = ON")
+        # Delete columns (and cascade cards/comments) belonging to this board
+        col_ids = [r[0] for r in cursor.execute(
+            "SELECT id FROM kanban_columns WHERE org_id = ? AND board_id = ?",
+            (int(org_id), int(board_id)),
+        ).fetchall()]
+        if col_ids:
+            ph = ",".join(["?"] * len(col_ids))
+            cursor.execute(f"DELETE FROM kanban_card_comments WHERE card_id IN (SELECT id FROM kanban_cards WHERE column_id IN ({ph}))", col_ids)
+            cursor.execute(f"DELETE FROM kanban_cards WHERE column_id IN ({ph})", col_ids)
+            cursor.execute(f"DELETE FROM kanban_columns WHERE id IN ({ph})", col_ids)
+        cursor.execute("DELETE FROM kanban_boards WHERE id = ? AND org_id = ?", (int(board_id), int(org_id)))
+        ok = cursor.rowcount > 0
+        conn.commit()
+        return ok
+    finally:
+        conn.close()
+
+
+def _parse_checklist_json(raw) -> list:
+    if isinstance(raw, list):
+        items = raw
+    else:
+        try:
+            items = json.loads(raw) if raw else []
+            if not isinstance(items, list):
+                items = []
+        except Exception:
+            items = []
+    clean = []
+    for idx, it in enumerate(items[:40]):
+        if not isinstance(it, dict):
+            continue
+        text = str(it.get("text") or "").strip()[:200]
+        if not text:
+            continue
+        clean.append({
+            "id": str(it.get("id") or f"s{idx + 1}")[:40],
+            "text": text,
+            "done": bool(it.get("done")),
+        })
+    return clean
+
+
+def kanban_get_board(org_id: int, board_id: int = None):
+    """Return all columns with their cards for a specific org (and optional board_id; defaults to org's default board)."""
+    oid = int(org_id or 1)
+    conn = _get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        default_id = _ensure_default_board(cursor, oid)
+        target_board_id = int(board_id) if board_id is not None else default_id
+        cursor.execute(
+            "SELECT * FROM kanban_columns WHERE org_id=? AND board_id=? ORDER BY position ASC, id ASC",
+            (oid, target_board_id),
+        )
+        columns = [dict(row) for row in cursor.fetchall()]
+        if not columns and target_board_id == default_id:
+            _kanban_seed_defaults(cursor, oid, board_id=default_id)
+            conn.commit()
+            cursor.execute(
+                "SELECT * FROM kanban_columns WHERE org_id=? AND board_id=? ORDER BY position ASC, id ASC",
+                (oid, target_board_id),
+            )
+            columns = [dict(row) for row in cursor.fetchall()]
+        else:
+            conn.commit()
+
+        # Preload comment counts for all cards on this board
+        comment_counts = {}
+        col_ids = [c["id"] for c in columns]
+        if col_ids:
+            ph = ",".join(["?"] * len(col_ids))
+            for r in cursor.execute(
+                f"""
+                SELECT cc.card_id, COUNT(*)
+                FROM kanban_card_comments cc
+                JOIN kanban_cards kc ON kc.id = cc.card_id
+                WHERE kc.column_id IN ({ph})
+                GROUP BY cc.card_id
+                """,
+                col_ids,
+            ).fetchall():
+                comment_counts[int(r[0])] = int(r[1])
+
+        for col in columns:
+            cursor.execute(
+                "SELECT * FROM kanban_cards WHERE column_id=? ORDER BY position ASC, id ASC",
+                (col["id"],),
+            )
+            cards = []
+            for r in cursor.fetchall():
+                card = dict(r)
+                cl = _parse_checklist_json(card.get("checklist"))
+                card["checklist"] = cl
+                card["checklist_total"] = len(cl)
+                card["checklist_done"] = sum(1 for x in cl if x["done"])
+                card["comment_count"] = comment_counts.get(int(card["id"]), 0)
+                cards.append(card)
+            col["cards"] = cards
+        return columns
+    finally:
+        conn.close()
+
 
 kanban_get_or_create_board = kanban_get_board
 
-def kanban_add_column(title, color="#6366f1", created_by="System", org_id: int = 1):
+
+def kanban_add_column(title, color="#6366f1", created_by="System", org_id: int = 1, board_id: int = None):
+    oid = int(org_id or 1)
     conn = _get_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT COALESCE(MAX(position),0)+1 FROM kanban_columns WHERE org_id=?", (org_id,))
-    pos = cursor.fetchone()[0]
-    cursor.execute(
-        "INSERT INTO kanban_columns (org_id, title, position, color, created_by) VALUES (?, ?, ?, ?, ?)",
-        (org_id, title, pos, color, created_by)
-    )
-    col_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return col_id
+    try:
+        default_id = _ensure_default_board(cursor, oid)
+        target_bid = int(board_id) if board_id is not None else default_id
+        cursor.execute(
+            "SELECT COALESCE(MAX(position),0)+1 FROM kanban_columns WHERE org_id=? AND board_id=?",
+            (oid, target_bid),
+        )
+        pos = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO kanban_columns (org_id, board_id, title, position, color, created_by) VALUES (?, ?, ?, ?, ?, ?)",
+            (oid, target_bid, title, pos, color, created_by),
+        )
+        col_id = cursor.lastrowid
+        conn.commit()
+        return col_id
+    finally:
+        conn.close()
+
 
 def kanban_get_column(col_id: int, org_id: int = None) -> dict | None:
     """ดึงข้อมูล column เดียว — ถ้าระบุ org_id จะตรวจ ownership ด้วย"""
     conn = _get_conn()
     conn.row_factory = sqlite3.Row
-    if org_id is not None:
-        row = conn.execute("SELECT * FROM kanban_columns WHERE id=? AND org_id=?", (col_id, org_id)).fetchone()
-    else:
-        row = conn.execute("SELECT * FROM kanban_columns WHERE id=?", (col_id,)).fetchone()
-    conn.close()
-    return dict(row) if row else None
+    try:
+        if org_id is not None:
+            row = conn.execute("SELECT * FROM kanban_columns WHERE id=? AND org_id=?", (col_id, org_id)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM kanban_columns WHERE id=?", (col_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
 
 def kanban_update_column(col_id, title=None, color=None):
     conn = _get_conn()
@@ -416,6 +774,7 @@ def kanban_update_column(col_id, title=None, color=None):
     conn.commit()
     conn.close()
 
+
 def kanban_delete_column(col_id):
     conn = _get_conn()
     cursor = conn.cursor()
@@ -426,53 +785,134 @@ def kanban_delete_column(col_id):
     conn.close()
     return ok
 
-def kanban_add_card(column_id, title, description="", priority="medium", assignee="", due_date="", labels="", color="", created_by="System", is_done=0):
+
+def kanban_add_card(column_id, title, description="", priority="medium", assignee="", due_date="", labels="", color="", created_by="System", is_done=0, checklist=None):
     conn = _get_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT COALESCE(MAX(position),0)+1 FROM kanban_cards WHERE column_id=?", (column_id,))
-    pos = cursor.fetchone()[0]
-    cursor.execute(
-        """INSERT INTO kanban_cards (column_id, title, description, priority, assignee, due_date, position, labels, color, created_by, is_done)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (column_id, title, description, priority, assignee, due_date, pos, labels, color, created_by, int(is_done))
-    )
-    card_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return card_id
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        cl_json = json.dumps(_parse_checklist_json(checklist), ensure_ascii=False)
+        cursor.execute("SELECT COALESCE(MAX(position),0)+1 FROM kanban_cards WHERE column_id=?", (column_id,))
+        pos = cursor.fetchone()[0]
+        cursor.execute(
+            """INSERT INTO kanban_cards (column_id, title, description, priority, assignee, due_date, position, labels, color, created_by, is_done, checklist)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (column_id, title, description, priority, assignee, due_date, pos, labels, color, created_by, int(is_done), cl_json),
+        )
+        card_id = cursor.lastrowid
+        conn.commit()
+        return card_id
+    finally:
+        conn.close()
+
 
 def kanban_update_card(card_id, **kwargs):
-    allowed = {"title", "description", "priority", "assignee", "due_date", "labels", "color", "column_id", "position", "is_done"}
-    updates = {k: v for k, v in kwargs.items() if k in allowed}
+    allowed = {"title", "description", "priority", "assignee", "due_date", "labels", "color", "column_id", "position", "is_done", "checklist"}
+    updates = {}
+    for k, v in kwargs.items():
+        if k not in allowed:
+            continue
+        if k == "checklist":
+            updates[k] = json.dumps(_parse_checklist_json(v), ensure_ascii=False)
+        else:
+            updates[k] = v
     if not updates:
         return False
     conn = _get_conn()
     cursor = conn.cursor()
-    set_clause = ", ".join(f"{k}=?" for k in updates)
-    values = list(updates.values()) + [card_id]
-    cursor.execute(f"UPDATE kanban_cards SET {set_clause}, updated_at=CURRENT_TIMESTAMP WHERE id=?", values)
-    ok = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
-    return ok
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        set_clause = ", ".join(f"{k}=?" for k in updates)
+        values = list(updates.values()) + [card_id]
+        cursor.execute(f"UPDATE kanban_cards SET {set_clause}, updated_at=CURRENT_TIMESTAMP WHERE id=?", values)
+        ok = cursor.rowcount > 0
+        conn.commit()
+        return ok
+    finally:
+        conn.close()
+
 
 def kanban_delete_card(card_id):
     conn = _get_conn()
     cursor = conn.cursor()
+    cursor.execute("DELETE FROM kanban_card_comments WHERE card_id=?", (card_id,))
     cursor.execute("DELETE FROM kanban_cards WHERE id=?", (card_id,))
     ok = cursor.rowcount > 0
     conn.commit()
     conn.close()
     return ok
 
+
 def kanban_get_card(card_id):
     conn = _get_conn()
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM kanban_cards WHERE id=?", (card_id,))
-    row = cursor.fetchone()
-    conn.close()
-    return dict(row) if row else None
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        cursor.execute("SELECT * FROM kanban_cards WHERE id=?", (card_id,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+        card = dict(row)
+        cl = _parse_checklist_json(card.get("checklist"))
+        card["checklist"] = cl
+        card["checklist_total"] = len(cl)
+        card["checklist_done"] = sum(1 for x in cl if x["done"])
+        return card
+    finally:
+        conn.close()
+
+
+def kanban_get_card_comments(card_id: int, org_id: int) -> list[dict]:
+    conn = _get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        rows = cursor.execute(
+            """
+            SELECT cc.id, cc.card_id, cc.username, cc.content, cc.created_at,
+                   COALESCE(up.display_name, cc.username) AS display_name,
+                   COALESCE(up.avatar_url, '') AS avatar_url
+            FROM kanban_card_comments cc
+            LEFT JOIN user_profiles up ON LOWER(up.username) = LOWER(cc.username)
+            WHERE cc.card_id = ? AND cc.org_id = ?
+            ORDER BY cc.id ASC
+            LIMIT 100
+            """,
+            (int(card_id), int(org_id)),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def kanban_add_card_comment(card_id: int, org_id: int, username: str, content: str) -> dict:
+    conn = _get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        _ensure_kanban_boards_and_comments(cursor)
+        cursor.execute(
+            "INSERT INTO kanban_card_comments (card_id, org_id, username, content) VALUES (?, ?, ?, ?)",
+            (int(card_id), int(org_id), username, str(content).strip()[:1000]),
+        )
+        cid = cursor.lastrowid
+        conn.commit()
+        row = cursor.execute(
+            """
+            SELECT cc.id, cc.card_id, cc.username, cc.content, cc.created_at,
+                   COALESCE(up.display_name, cc.username) AS display_name,
+                   COALESCE(up.avatar_url, '') AS avatar_url
+            FROM kanban_card_comments cc
+            LEFT JOIN user_profiles up ON LOWER(up.username) = LOWER(cc.username)
+            WHERE cc.id = ?
+            """,
+            (cid,),
+        ).fetchone()
+        return dict(row) if row else {"id": cid, "card_id": card_id, "username": username, "content": content}
+    finally:
+        conn.close()
 
 def kanban_move_card(card_id, new_column_id, new_position):
     """Move card and perform full re-index of affected columns to prevent gaps/duplicates."""
@@ -532,6 +972,7 @@ def kanban_reorder_columns(order_list, org_id=None):
 
 
 KANBAN_EDIT_MODES = ("all", "assignee", "selected", "admin")
+KANBAN_DELETE_MODES = ("admin", "selected", "creator")
 
 
 def _ensure_kanban_permissions_table(conn):
@@ -541,20 +982,40 @@ def _ensure_kanban_permissions_table(conn):
             edit_mode TEXT NOT NULL DEFAULT 'all',
             allowed_users TEXT DEFAULT '[]',
             allow_member_create INTEGER NOT NULL DEFAULT 1,
+            delete_mode TEXT NOT NULL DEFAULT 'admin',
+            delete_allowed_users TEXT DEFAULT '[]',
             updated_by TEXT,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    for ddl in (
+        "ALTER TABLE kanban_permissions ADD COLUMN delete_mode TEXT NOT NULL DEFAULT 'admin'",
+        "ALTER TABLE kanban_permissions ADD COLUMN delete_allowed_users TEXT DEFAULT '[]'",
+    ):
+        try:
+            conn.execute(ddl)
+        except Exception:
+            pass
+
+
+def _parse_user_list_json(raw) -> list:
+    try:
+        items = json.loads(raw) if raw else []
+        if not isinstance(items, list):
+            return []
+    except Exception:
+        return []
+    return [str(u).strip() for u in items if str(u).strip()]
 
 
 def kanban_get_permissions(org_id: int) -> dict:
-    """Return Kanban edit/drag permission settings for an organization."""
+    """Return Kanban edit/drag/delete permission settings for an organization."""
     oid = int(org_id or 1)
     conn = _get_conn()
     try:
         _ensure_kanban_permissions_table(conn)
         row = conn.execute(
-            "SELECT edit_mode, allowed_users, allow_member_create, updated_by, updated_at "
+            "SELECT edit_mode, allowed_users, allow_member_create, delete_mode, delete_allowed_users, updated_by, updated_at "
             "FROM kanban_permissions WHERE org_id = ?",
             (oid,),
         ).fetchone()
@@ -567,26 +1028,37 @@ def kanban_get_permissions(org_id: int) -> dict:
             "edit_mode": "all",
             "allowed_users": [],
             "allow_member_create": True,
+            "delete_mode": "admin",
+            "delete_allowed_users": [],
             "updated_by": None,
             "updated_at": None,
         }
 
     mode = row[0] if row[0] in KANBAN_EDIT_MODES else "all"
-    try:
-        users = json.loads(row[1]) if row[1] else []
-        if not isinstance(users, list):
-            users = []
-    except Exception:
-        users = []
-    users = [str(u).strip() for u in users if str(u).strip()]
+    users = _parse_user_list_json(row[1])
+    del_mode = row[3] if row[3] in KANBAN_DELETE_MODES else "admin"
+    del_users = _parse_user_list_json(row[4])
     return {
         "org_id": oid,
         "edit_mode": mode,
         "allowed_users": users,
         "allow_member_create": bool(row[2]) if row[2] is not None else True,
-        "updated_by": row[3],
-        "updated_at": row[4],
+        "delete_mode": del_mode,
+        "delete_allowed_users": del_users,
+        "updated_by": row[5],
+        "updated_at": row[6],
     }
+
+
+def _dedupe_users(raw_users) -> list:
+    seen = set()
+    clean = []
+    for u in (raw_users or []):
+        name = str(u).strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            clean.append(name)
+    return clean
 
 
 def kanban_set_permissions(
@@ -595,41 +1067,87 @@ def kanban_set_permissions(
     allowed_users: list = None,
     allow_member_create: bool = True,
     updated_by: str = None,
+    delete_mode: str = None,
+    delete_allowed_users: list = None,
 ) -> dict:
-    """Save Kanban edit/drag permission settings for an organization."""
+    """Save Kanban edit/drag/delete permission settings for an organization."""
     oid = int(org_id or 1)
     mode = str(edit_mode or "all").strip().lower()
     if mode not in KANBAN_EDIT_MODES:
         raise ValueError(f"Invalid Kanban edit_mode: {mode}")
 
-    seen = set()
-    clean_users = []
-    for u in (allowed_users or []):
-        name = str(u).strip()
-        if name and name.lower() not in seen:
-            seen.add(name.lower())
-            clean_users.append(name)
+    existing = kanban_get_permissions(oid)
+    del_mode = str(delete_mode if delete_mode is not None else existing.get("delete_mode", "admin")).strip().lower()
+    if del_mode not in KANBAN_DELETE_MODES:
+        raise ValueError(f"Invalid Kanban delete_mode: {del_mode}")
+
+    clean_users = _dedupe_users(allowed_users)
+    clean_del_users = _dedupe_users(
+        delete_allowed_users if delete_allowed_users is not None else existing.get("delete_allowed_users", [])
+    )
 
     conn = _get_conn()
     try:
         _ensure_kanban_permissions_table(conn)
         conn.execute(
             """
-            INSERT INTO kanban_permissions (org_id, edit_mode, allowed_users, allow_member_create, updated_by, updated_at)
-            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            INSERT INTO kanban_permissions (
+                org_id, edit_mode, allowed_users, allow_member_create,
+                delete_mode, delete_allowed_users, updated_by, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             ON CONFLICT(org_id) DO UPDATE SET
                 edit_mode = excluded.edit_mode,
                 allowed_users = excluded.allowed_users,
                 allow_member_create = excluded.allow_member_create,
+                delete_mode = excluded.delete_mode,
+                delete_allowed_users = excluded.delete_allowed_users,
                 updated_by = excluded.updated_by,
                 updated_at = CURRENT_TIMESTAMP
             """,
-            (oid, mode, json.dumps(clean_users, ensure_ascii=False), 1 if allow_member_create else 0, updated_by),
+            (
+                oid,
+                mode,
+                json.dumps(clean_users, ensure_ascii=False),
+                1 if allow_member_create else 0,
+                del_mode,
+                json.dumps(clean_del_users, ensure_ascii=False),
+                updated_by,
+            ),
         )
         conn.commit()
     finally:
         conn.close()
     return kanban_get_permissions(oid)
+
+
+def kanban_can_delete_card(
+    org_id: int,
+    username: str,
+    card: dict,
+    policy: dict = None,
+    is_admin_override: bool = False,
+) -> bool:
+    """Check whether username has permission to delete a Kanban card.
+    Safe default: delete_mode='admin' means ONLY org admins/owners can delete
+    until an org admin explicitly grants delete rights via Kanban permissions."""
+    if is_admin_override:
+        return True
+    if not username or not card:
+        return False
+    pol = policy or kanban_get_permissions(org_id)
+    del_mode = pol.get("delete_mode", "admin")
+    u_low = username.strip().lower()
+    allowed = {str(x).strip().lower() for x in (pol.get("delete_allowed_users") or [])}
+
+    if del_mode == "admin":
+        return False
+    if del_mode == "selected":
+        return u_low in allowed
+    if del_mode == "creator":
+        creator = (card.get("created_by") or "").strip().lower()
+        return (bool(creator) and creator == u_low) or (u_low in allowed)
+    return False
 
 
 def kanban_can_edit_card(
