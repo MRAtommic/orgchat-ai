@@ -10220,11 +10220,12 @@ function renderLunchList() {
 }
 
 async function rollLunch() {
-  const btn = $('lunchRollBtn'), card = $('lunchCard'), name = $('dashLunchPlaceName');
+  const btn = $('lunchRollBtn'), card = $('lunchCard'), name = $('dashLunchPlaceName'), placeType = $('dashLunchPlaceType');
+  if (!btn || !card || !name) return;
   btn.disabled = true;
   card.classList.remove('landed');
   card.classList.add('rolling');
-  $('dashLunchPlaceType').textContent = '';
+  if (placeType) placeType.textContent = '';
   let timer;
   try {
     if (!state.lunchPlaces) await loadLunchPlaces();
@@ -10235,7 +10236,7 @@ async function rollLunch() {
     if (!data.ok || !data.place) throw new Error('no place');
     clearInterval(timer);
     name.textContent = data.place.name;
-    $('dashLunchPlaceType').textContent = [data.place.type, data.place.location].filter(Boolean).join(' · ');
+    if (placeType) placeType.textContent = [data.place.type, data.place.location].filter(Boolean).join(' · ');
     btn.textContent = 'สุ่มใหม่';
     card.classList.add('landed');
   } catch (e) {

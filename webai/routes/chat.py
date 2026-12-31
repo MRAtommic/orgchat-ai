@@ -1269,11 +1269,12 @@ def send_unified_message():
                         (reply_to_id, int(cid)),
                     )
                 else:
+                    _dm_org_id = get_current_org_id()
                     cur.execute(
                         "SELECT sender, text FROM private_messages WHERE id = ? AND organization_id = ? "
                         "AND ((lower(sender) = lower(?) AND lower(recipient) = lower(?)) "
                         "OR (lower(sender) = lower(?) AND lower(recipient) = lower(?)))",
-                        (reply_to_id, org_id, user, str(cid), str(cid), user),
+                        (reply_to_id, _dm_org_id, user, str(cid), str(cid), user),
                     )
                 row = cur.fetchone()
                 if row:
