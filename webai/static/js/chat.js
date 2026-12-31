@@ -4288,7 +4288,7 @@ async function loadHomePendingApprovals() {
       const parts = [];
       if (d.leave_count > 0) parts.push(`ลางาน ${d.leave_count}`);
       if (d.expense_count > 0) parts.push(`เบิกเงิน ${d.expense_count}`);
-      badge.textContent = parts.join(' · ');
+      badge.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
     }
     const canOpenOrg = !!(state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || state.isAdmin);
     const rows = [];
@@ -4311,7 +4311,7 @@ async function loadHomePendingApprovals() {
       const amt = '฿' + new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(ex.amount || 0);
       rows.push(`
         <button type="button" class="ui-row" onclick="showView('dashboard'); if (typeof switchTab === 'function') switchTab('approvals');">
-          <span class="kp-ic g-money"><i data-lucide="receipt"></i></span>
+          <span class="kp-ic g-money"><i data-lucide="wallet"></i></span>
           <span class="grow">
             <b>${escHtml(ex.title)} (${escHtml(amt)})</b>
             <small>ขอเบิกโดย ${escHtml(ex.requester)}</small>
@@ -4343,13 +4343,7 @@ async function loadHomeMyRequests() {
     }
     card.classList.remove('hidden');
     if (badge) {
-      if (d.pending_count > 0) {
-        badge.textContent = `รออนุมัติ ${d.pending_count}`;
-        badge.className = 'ui-tag warn';
-      } else {
-        badge.textContent = `ล่าสุด ${items.length} รายการ`;
-        badge.className = 'ui-tag';
-      }
+      badge.textContent = d.pending_count > 0 ? `· รออนุมัติ ${d.pending_count}` : `· ${items.length} รายการ`;
     }
     const STATUS_MAP = {
       pending: ['warn', 'รออนุมัติ'],
@@ -4382,7 +4376,7 @@ async function loadHomeMyRequests() {
       if (it.status !== 'pending' && it.approver_name) metaParts.push(`โดย ${it.approver_name}`);
       if (it.note) metaParts.push(it.note);
       const inner = `
-        <span class="kp-ic g-money"><i data-lucide="receipt"></i></span>
+        <span class="kp-ic g-money"><i data-lucide="wallet"></i></span>
         <span class="grow">
           <b>${escHtml(it.title)} (${escHtml(amt)})</b>
           <small>${escHtml(metaParts.filter(Boolean).join(' · '))}</small>

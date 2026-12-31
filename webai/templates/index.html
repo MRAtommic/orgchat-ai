@@ -146,7 +146,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=18')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=19')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -225,7 +225,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20261231a" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270101c" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
@@ -709,7 +709,7 @@
               </div>
               <div class="punch" id="homeAttendanceWidget">
                 <button type="button" id="homeAttActionBtn" class="ui-btn main" onclick="showView('attendance')"><i data-lucide="clock"></i><span id="homeAttActionBtnText">ลงเวลาเข้างาน</span></button>
-                <button type="button" id="homeQuickExpenseBtn" class="ui-btn hidden" onclick="openExpenseClaimModal()"><i data-lucide="receipt"></i>ขอเบิกเงิน</button>
+                <button type="button" id="homeQuickExpenseBtn" class="ui-btn hidden" onclick="openExpenseClaimModal()"><i data-lucide="wallet"></i>ขอเบิกเงิน</button>
                 <span><b id="homeAttStatusTitle">ยังไม่ได้ลงเวลาเข้างานวันนี้</b> <span id="homeAttStatusSub"></span></span>
               </div>
               <button type="button" class="wx" onclick="showWeatherDetail()" title="ดูพยากรณ์อากาศ">
@@ -735,29 +735,27 @@
               <button type="button" class="ui-link" onclick="showView('notifications'); if (typeof setNotificationFilter === 'function') setNotificationFilter('system');">ดูทั้งหมด</button>
             </section>
 
+            <section class="ui-card week">
+              <header><h2>7 วันข้างหน้า</h2><span class="wk-key" aria-hidden="true"><span><i class="g-main"></i>ประชุม</span><span><i class="g-work"></i>งาน</span><span><i class="g-know"></i>กิจกรรม</span><span><i class="hol"></i>วันหยุด</span></span><button type="button" class="ui-link" onclick="showView('calendar')">เปิดปฏิทิน</button></header>
+              <div id="dashWeek"></div>
+            </section>
+
             <section class="ui-card hidden" id="homePendingApprovalsCard" aria-label="รายการรออนุมัติ">
               <header>
-                <h2><i data-lucide="inbox"></i>รายการรออนุมัติ</h2>
-                <span class="ui-tag warn" id="homePendingApprovalsBadge"></span>
+                <h2>รายการรออนุมัติ <small id="homePendingApprovalsBadge" style="font-weight:400;color:var(--muted);margin-left:6px"></small></h2>
               </header>
               <div id="homePendingApprovalsList" class="ui-list"></div>
             </section>
 
             <section class="ui-card hidden" id="homeMyRequestsCard" aria-label="คำขอของฉัน">
               <header>
-                <h2><i data-lucide="clipboard-list"></i>คำขอของฉัน</h2>
-                <span class="ui-tag" id="homeMyRequestsBadge"></span>
-                <button type="button" id="homeClaimExpenseBtn" class="ui-btn hidden" onclick="openExpenseClaimModal()"><i data-lucide="receipt"></i>ขอเบิกเงิน</button>
-                <button type="button" class="ui-link" onclick="showView('leave')">ดูใบลาทั้งหมด</button>
+                <h2>คำขอของฉัน <small id="homeMyRequestsBadge" style="font-weight:400;color:var(--muted);margin-left:6px"></small></h2>
+                <button type="button" class="ui-link" onclick="showView('leave')">ดูทั้งหมด</button>
               </header>
               <div id="homeMyRequestsList" class="ui-list"></div>
             </section>
 
             <div class="home-grid">
-              <section class="ui-card week">
-                <header><h2>7 วันข้างหน้า</h2><span class="wk-key" aria-hidden="true"><span><i class="g-main"></i>ประชุม</span><span><i class="g-work"></i>งาน</span><span><i class="g-know"></i>กิจกรรม</span><span><i class="hol"></i>วันหยุด</span></span><button type="button" class="ui-link" onclick="showView('calendar')">เปิดปฏิทิน</button></header>
-                <div id="dashWeek"></div>
-              </section>
               <section class="ui-card" id="homeTasksCard">
                 <header><h2>งานที่ยังไม่เสร็จ</h2><button type="button" class="ui-link" onclick="showView('kanban')">เปิดกระดานงาน</button></header>
                 <div id="dashTaskList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
@@ -2956,7 +2954,7 @@
   <script src="/static/js/core.js?v=20270101b"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20270101b"></script>
+  <script src="/static/js/chat.js?v=20270101c"></script>
   <script src="/static/js/teamwork.js?v=20270101b"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>

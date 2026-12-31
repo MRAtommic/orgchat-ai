@@ -495,7 +495,7 @@ button.kp:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; 
 /* พอดีจอ: แถวล่างยืดเต็มที่เหลือ รายการเลื่อนในการ์ด */
 @media (min-width: 1024px) and (min-height: 600px) { .fit:has(> .home-grid) { height: auto; min-height: 100%; } }
 @media (min-width: 1240px) and (min-height: 600px) {
-  .fit > .home-grid { flex: 1 0 auto; grid-template-rows: auto minmax(220px, 1fr); }
+  .fit > .home-grid { flex: 1 0 auto; grid-template-rows: minmax(220px, 1fr); }
   #dashWeek .day { min-height: clamp(92px, 100dvh - 740px, 150px); }
   .fit .home-grid > .ui-card > .ui-list { flex: 1 1 0; contain: size; }   /* รายการยาวแค่ไหนก็ไม่ดันหน้าให้สูงขึ้น */
   .home-side .lunch { flex: 1; }
