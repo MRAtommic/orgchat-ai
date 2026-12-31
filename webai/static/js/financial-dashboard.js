@@ -867,10 +867,11 @@ async function openMeetingDetail(mid) {
       loadMeetings();
     };
   }
+  const canKanban = typeof _isModuleDisabled === 'function' ? !_isModuleDisabled('kanban') : true;
   const form = openFormModal(m.title, `
     <small>${escHtml([m.meeting_date && shortDate(m.meeting_date), m.participants, `การมองเห็น: ${visLabel}`].filter(Boolean).join(' · '))}</small>
     ${part('สรุป', m.summary && `<div class="doc-text">${escHtml(m.summary)}</div>`)}
-    ${part('งานที่ต้องทำต่อ', (m.action_items || []).map(a => `<div class="ui-row"><span class="grow"><b>${escHtml(a.task)}</b><small>${escHtml([a.assignee, a.due && `กำหนด ${a.due}`].filter(Boolean).join(' · '))}</small></span></div>`).join(''))}
+    ${part('งานที่ต้องทำต่อ', (m.action_items || []).map(a => `<div class="ui-row wrap"><span class="grow"><b>${escHtml(a.task)}</b><small>${escHtml([a.assignee, a.due && `กำหนด ${a.due}`].filter(Boolean).join(' · '))}</small></span>${canKanban ? `<button type="button" class="ui-btn" onclick="sendMeetingActionToKanban(this, '${_jsq(a.task)}', '${_jsq(a.assignee || '')}', '${_jsq(a.due || '')}')"><i data-lucide="kanban"></i>ส่งเข้า Kanban</button>` : ''}</div>`).join(''))}
     ${m.transcript ? `<details><summary><b>คำพูดทั้งหมด</b></summary><div class="doc-text">${escHtml(m.transcript)}</div></details>` : ''}`,
   async () => {
     if (m.wiki_page_id && (state.isSuperAdmin || state.isOrgOwner || state.canViewKB)) {
@@ -881,6 +882,63 @@ async function openMeetingDetail(mid) {
     }
   }, opts);
   return form;
+}
+
+async function sendMeetingActionToKanban(btn, task, assignee, due) {
+  if (!task) return;
+  btn.disabled = true;
+  const prev = btn.textContent;
+  btn.textContent = 'กำลังส่ง...';
+  try {
+    const board = await apiFetch('/api/kanban');
+    const cols = (board && board.columns) || [];
+    if (!cols.length) throw new Error('ยังไม่มีคอลัมน์ในกระดานงาน');
+    await apiSend('/api/kanban/cards', 'POST', {
+      column_id: cols[0].id,
+      title: task,
+      assignee: assignee || '',
+      due_date: /^\d{4}-\d{2}-\d{2}$/.test(due || '') ? due : '',
+    });
+    btn.textContent = 'ส่งแล้ว ✓';
+    toast('เพิ่มงานเข้ากระดาน Kanban แล้ว', 'success');
+    if (typeof loadHomeMyKanbanTasks === 'function') loadHomeMyKanbanTasks();
+  } catch (e) {
+    toast(e.message || 'ส่งเข้า Kanban ไม่สำเร็จ', 'error');
+    btn.textContent = prev;
+    btn.disabled = false;
+  }
+}
+
+function openManualMeetingModal() {
+  const isAdm = !!(state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin);
+  openFormModal('จดบันทึกการประชุม', `
+    <label>หัวข้อการประชุม<input class="ui-input" name="title" required maxlength="160" placeholder="เช่น ประชุมแผนงานประจำสัปดาห์"></label>
+    <div class="ui-form half">
+      <label>วันที่ประชุม<input class="ui-input" type="date" name="meeting_date" value="${localDateStr()}"></label>
+      <label>ผู้เข้าร่วม<input class="ui-input" name="participants" maxlength="300" placeholder="เช่น ทีมขาย, HR"></label>
+    </div>
+    <label>ใครเห็นบันทึกนี้ได้บ้าง
+      <select class="ui-input" name="visibility">
+        <option value="org">ทุกคนในองค์กร</option>
+        ${isAdm ? '<option value="admins">เฉพาะผู้ดูแล / ผู้บริหาร</option>' : ''}
+        <option value="private">เฉพาะฉัน (ส่วนตัว)</option>
+      </select>
+    </label>
+    <label>สรุปประเด็นสำคัญ<textarea class="ui-input" name="summary" rows="5" required placeholder="พิมพ์ประเด็นสำคัญ มติที่ประชุม หรือรายละเอียด..."></textarea></label>
+    <label>งานที่ต้องทำต่อ / Action Items (บรรทัดละ 1 รายการ — ไม่บังคับ)<textarea class="ui-input" name="action_items" rows="3" placeholder="เช่น&#10;สรุปงบประมาณส่งฝ่ายบัญชี&#10;นัดลูกค้าเดโมระบบวันศุกร์"></textarea></label>`,
+  async f => {
+    const v = Object.fromEntries(new FormData(f));
+    await apiSend('/api/meetings/manual', 'POST', {
+      title: (v.title || '').trim(),
+      meeting_date: v.meeting_date || localDateStr(),
+      participants: (v.participants || '').trim(),
+      visibility: v.visibility || 'org',
+      summary: (v.summary || '').trim(),
+      action_items: v.action_items || '',
+    });
+    toast('บันทึกการประชุมแล้ว', 'success');
+    loadMeetings();
+  }, { ok: 'บันทึก', wide: true });
 }
 
 function openMeetingUploadModal() {

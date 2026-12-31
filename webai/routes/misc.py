@@ -706,6 +706,75 @@ def home_my_requests():
     })
 
 
+@misc_bp.route("/api/home/my-tasks", methods=["GET"])
+@login_required
+def home_my_tasks():
+    """Return open Kanban cards assigned to the current user in the current org
+    so the Home 'งานที่ยังไม่เสร็จ' card unifies Calendar Tasks + Kanban Cards."""
+    from db import org_security
+
+    username = (session.get("user") or "").strip()
+    org_id = get_current_org_id()
+    if not username or not org_id:
+        return jsonify({"ok": True, "kanban_cards": []})
+
+    disabled = set(org_security.get_disabled_modules(org_id))
+    if "kanban" in disabled:
+        return jsonify({"ok": True, "kanban_cards": []})
+
+    cards_out = []
+    conn = database._get_conn()
+    try:
+        cols = conn.execute(
+            "SELECT id, title, position FROM kanban_columns WHERE org_id = ? ORDER BY position ASC, id ASC",
+            (org_id,),
+        ).fetchall()
+        col_map = {r[0]: (r[1] or "") for r in cols}
+        done_keywords = ("เสร็จ", "done", "complete", "closed", "finished")
+        done_col_ids = {
+            r[0] for r in cols
+            if any(k in (r[1] or "").lower() for k in done_keywords)
+        }
+        rows = conn.execute(
+            """
+            SELECT c.id, c.column_id, c.title, c.due_date, c.priority, c.assignee, col.title AS col_title
+            FROM kanban_cards c
+            JOIN kanban_columns col ON col.id = c.column_id
+            WHERE col.org_id = ?
+              AND COALESCE(c.is_done, 0) = 0
+              AND c.assignee IS NOT NULL AND TRIM(c.assignee) != ''
+            ORDER BY CASE WHEN c.due_date IS NULL OR c.due_date = '' THEN 1 ELSE 0 END,
+                     c.due_date ASC, c.id DESC
+            LIMIT 100
+            """,
+            (org_id,),
+        ).fetchall()
+        me_lower = username.lower()
+        for r in rows:
+            cid, col_id, title, due_date, priority, raw_assignees, col_title = r
+            if col_id in done_col_ids:
+                continue
+            assigned_list = [a.strip().lower() for a in str(raw_assignees or "").split(",") if a.strip()]
+            if me_lower not in assigned_list:
+                continue
+            cards_out.append({
+                "id": cid,
+                "column_id": col_id,
+                "column_name": col_title or col_map.get(col_id, "Kanban"),
+                "title": (title or "")[:120],
+                "due_date": due_date or "",
+                "priority": priority or "normal",
+            })
+            if len(cards_out) >= 8:
+                break
+    except Exception as e:
+        logger.debug(f"home_my_tasks skipped: {e}")
+    finally:
+        conn.close()
+
+    return jsonify({"ok": True, "kanban_cards": cards_out})
+
+
 @misc_bp.route("/api/command-search", methods=["GET"])
 @login_required
 def global_command_search():

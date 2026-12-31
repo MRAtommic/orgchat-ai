@@ -624,6 +624,63 @@ def meeting_list():
     return jsonify({"ok": True, "meetings": rows})
 
 
+@features_bp.route("/api/meetings/manual", methods=["POST"])
+@login_required
+def meeting_create_manual():
+    """สร้างบันทึกการประชุมแบบพิมพ์ข้อความเอง (ไม่ต้องอัปโหลดไฟล์เสียง)"""
+    org_id = _org()
+    me, is_adm, _ = _meeting_viewer_flags(org_id)
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()[:160]
+    summary = str(data.get("summary") or "").strip()[:8000]
+    if not title:
+        return jsonify({"ok": False, "error": "กรุณาระบุหัวข้อการประชุม"}), 400
+    if not summary:
+        return jsonify({"ok": False, "error": "กรุณากรอกสรุปประเด็นสำคัญ"}), 400
+
+    meeting_date = str(data.get("meeting_date") or date.today().isoformat()).strip()[:20]
+    participants = str(data.get("participants") or "").strip()[:300]
+    visibility = str(data.get("visibility") or "org").strip().lower()
+    if visibility not in ("org", "admins", "private"):
+        visibility = "org"
+    if visibility == "admins" and not is_adm:
+        visibility = "private"
+
+    raw_actions = data.get("action_items") or []
+    action_items = []
+    if isinstance(raw_actions, str):
+        for line in raw_actions.splitlines():
+            task = line.strip().lstrip("-•* ").strip()
+            if task:
+                action_items.append({"task": task[:200], "assignee": "", "due": ""})
+    elif isinstance(raw_actions, list):
+        for item in raw_actions[:50]:
+            if isinstance(item, str) and item.strip():
+                action_items.append({"task": item.strip()[:200], "assignee": "", "due": ""})
+            elif isinstance(item, dict) and str(item.get("task") or "").strip():
+                action_items.append({
+                    "task": str(item.get("task")).strip()[:200],
+                    "assignee": str(item.get("assignee") or "").strip()[:80],
+                    "due": str(item.get("due") or "").strip()[:30],
+                })
+
+    mid = database.meeting_note_create(org_id, {
+        "title": title,
+        "audio_filename": "",
+        "transcript": "",
+        "summary": summary,
+        "action_items": action_items,
+        "participants": participants,
+        "meeting_date": meeting_date,
+        "created_by": me,
+        "visibility": visibility,
+    })
+    rec = database.meeting_note_get(mid, org_id)
+    if rec:
+        rec["can_edit"] = True
+    return jsonify({"ok": True, "id": mid, "meeting": rec}), 201
+
+
 @features_bp.route("/api/meetings/<int:mid>", methods=["GET"])
 @login_required
 def meeting_get(mid):

@@ -382,6 +382,60 @@ def list_approvals():
     return jsonify({"ok": True, "requests": org_features.list_requests(org_id, status)})
 
 
+@org_admin_bp.route("/api/org/approvals", methods=["POST"])
+@login_required
+def create_approval_request():
+    """Allow any org member with can_claim_expense permission to submit an expense claim from web/mobile."""
+    from db import org_security
+    from routes.shared import is_effective_org_admin
+    org_id = get_current_org_id()
+    me = session.get("user")
+    if not org_id or not me:
+        return jsonify({"ok": False, "error": "กรุณาเข้าสู่ระบบก่อน"}), 401
+    if "dashboard" in set(org_security.get_disabled_modules(org_id)):
+        return jsonify({"ok": False, "error": "องค์กรนี้ปิดใช้งานโมดูลการเงินและเบิกเงิน"}), 403
+    if not is_effective_org_admin(org_id, me):
+        perms = database.get_user_setting(me, org_id=org_id) or {}
+        if perms.get("can_claim_expense") is False or perms.get("can_claim_expense") == 0:
+            return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ยื่นคำขอเบิกเงินในองค์กรนี้"}), 403
+
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()[:120]
+    detail = str(data.get("detail") or "").strip()[:500]
+    raw_amount = data.get("amount")
+    if not title:
+        return jsonify({"ok": False, "error": "กรุณาระบุรายการที่ขอเบิก"}), 400
+    try:
+        amount = round(float(raw_amount), 2)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "กรุณาระบุจำนวนเงินเป็นตัวเลข"}), 400
+    if not (0 < amount <= 10_000_000):
+        return jsonify({"ok": False, "error": "จำนวนเงินต้องมากกว่า 0 และไม่เกิน 10,000,000 บาท"}), 400
+
+    req_id = org_features.create_request(org_id, me, title, amount, detail=detail, kind="expense")
+    req_obj = org_features.get_request(req_id)
+
+    # Notify approvers (in-app + background LINE push) without blocking response
+    try:
+        import notification_db
+        approvers = org_features.find_approvers(org_id, me) or []
+        amt_fmt = f"{amount:,.2f}"
+        for ap in approvers[:10]:
+            if ap.lower() != me.lower():
+                notification_db.add_notification(
+                    ap, "system",
+                    "คำขอเบิกเงินใหม่",
+                    f"{me} ขอเบิกเงิน {amt_fmt} บาท — {title}",
+                    link="#dashboard",
+                    org_id=org_id,
+                )
+    except Exception as _ne:
+        logger.debug(f"create_approval_request notify skipped: {_ne}")
+
+    _audit("EXPENSE_CLAIM_CREATED", f"request={req_id} amount={amount:.2f}")
+    return jsonify({"ok": True, "id": req_id, "request": req_obj}), 201
+
+
 @org_admin_bp.route("/api/org/approvals/<int:req_id>/decide", methods=["POST"])
 @login_required
 def decide_approval(req_id):

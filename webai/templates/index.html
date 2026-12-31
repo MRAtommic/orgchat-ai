@@ -12,11 +12,11 @@
   <link rel="dns-prefetch" href="https://accounts.google.com">
   <title>OrgChat — Corporate AI Assistant</title>
   <!-- Tailwind: คอมไพล์ล่วงหน้าเป็น /static/css/tailwind.css (ลิงก์ท้าย <head>) — วิธี build/ย้อนกลับ ดู tools/tailwind/README.md -->
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  <script src="/static/vendor/lucide.min.js?v=0.460.0"></script>
+  <script src="/static/vendor/Sortable.min.js?v=1.15.2"></script>
+  <script src="/static/vendor/qrcode.min.js?v=1.0.0" defer></script>
+  <script src="/static/vendor/html5-qrcode.min.js?v=2.3.8" defer></script>
+  <script src="/static/vendor/html2pdf.bundle.min.js?v=0.10.1" defer></script>
   <script>
     window.onerror = function (m, u, l) { console.error("Early Error:", m, u, l); };
     function togglePasswordVisibility(inputId, btn) {
@@ -61,10 +61,10 @@
   <link rel="preload" href="/static/fonts/prompt-thai-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/prompt-latin-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/fonts.css?v=04d9ceab">
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+  <script src="/static/vendor/marked.min.js?v=12.0.2"></script>
+  <script defer src="/static/vendor/chart.umd.min.js?v=4.4.4"></script>
+  <link rel="stylesheet" href="/static/vendor/prism-tomorrow.min.css?v=1.29.0" />
+  <script src="/static/vendor/prism.min.js?v=1.29.0"></script>
   <script src="https://accounts.google.com/gsi/client"
     onload="if(typeof initGoogleSignIn === 'function') initGoogleSignIn()" async defer></script>
   <script>
@@ -146,14 +146,14 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=17')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=18')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
     }
   </script>
   <link rel="stylesheet" href="/static/css/components.css?v=9bbc12cc" />
-  <link rel="stylesheet" href="/static/css/mobile.css?v=7b1f401a" />
+  <link rel="stylesheet" href="/static/css/mobile.css?v=20270101b" />
  <link rel="stylesheet" href="/static/css/ui_harmony.css?v=28dd00b2" />
   <script>
     // Immediate Theme & Sidebar Check
@@ -598,6 +598,7 @@
           <div class="tm-head">
             <h1>ข้อความทีม</h1>
             <button type="button" id="openStartDmModal" class="ui-act" title="เริ่มแชทใหม่"><i data-lucide="square-pen"></i>แชทใหม่</button>
+            <button type="button" id="chatCloseSidebarBtn" class="ui-icon" onclick="closeMobileChat()" title="ปิดแชท" aria-label="ปิดแชท"><i data-lucide="x"></i></button>
           </div>
           <div class="ui-search"><i data-lucide="search"></i><input type="search" id="chatSearchInput" class="ui-input" placeholder="ค้นหาแชท" aria-label="ค้นหาแชท"></div>
           <div id="chatRoomList"></div>
@@ -611,6 +612,7 @@
             <button type="button" id="voiceCallBtn" class="ui-icon hidden" title="โทร" aria-label="โทร"><i data-lucide="phone"></i></button>
             <button type="button" id="videoCallBtn" class="ui-icon hidden" title="วิดีโอคอล" aria-label="วิดีโอคอล"><i data-lucide="video"></i></button>
             <button type="button" id="chatMenuBtn" class="ui-icon" popovertarget="chatMenu" title="จัดการกลุ่ม" aria-label="จัดการกลุ่ม"><i data-lucide="ellipsis-vertical"></i></button>
+            <button type="button" id="chatCloseMainBtn" class="ui-icon" onclick="closeMobileChat()" title="ปิดแชท" aria-label="ปิดแชท"><i data-lucide="x"></i></button>
           </div>
           <div id="chatMenu" popover class="ui ui-menu" onclick="this.hidePopover()"
             onbeforetoggle="const r = chatMenuBtn.getBoundingClientRect(); this.style.right = innerWidth - r.right + 'px'; this.style.top = r.bottom + 8 + 'px'">
@@ -707,10 +709,11 @@
               </div>
               <div class="punch" id="homeAttendanceWidget">
                 <button type="button" id="homeAttActionBtn" class="ui-btn main" onclick="showView('attendance')"><i data-lucide="clock"></i><span id="homeAttActionBtnText">ลงเวลาเข้างาน</span></button>
+                <button type="button" id="homeQuickExpenseBtn" class="ui-btn hidden" onclick="openExpenseClaimModal()"><i data-lucide="receipt"></i>ขอเบิกเงิน</button>
                 <span><b id="homeAttStatusTitle">ยังไม่ได้ลงเวลาเข้างานวันนี้</b> <span id="homeAttStatusSub"></span></span>
               </div>
               <button type="button" class="wx" onclick="showWeatherDetail()" title="ดูพยากรณ์อากาศ">
-                <b id="currentTemp"></b><span id="weatherCondition"></span>
+                <b id="currentTemp"></b><span id="weatherCondition"></span><small id="weatherLocLabel" style="opacity:.78;margin-left:4px"></small>
                 <span class="more">รู้สึกเหมือน <i id="dashFeelsLike">--</i> · ฝน <i id="rainChance">--</i> · PM2.5 <i id="dashPM25">--</i> µg/m³</span>
                 <span hidden><i id="dashHumidity">--</i><i id="dashUV">--</i></span>
               </button>
@@ -744,6 +747,7 @@
               <header>
                 <h2><i data-lucide="clipboard-list"></i>คำขอของฉัน</h2>
                 <span class="ui-tag" id="homeMyRequestsBadge"></span>
+                <button type="button" id="homeClaimExpenseBtn" class="ui-btn hidden" onclick="openExpenseClaimModal()"><i data-lucide="receipt"></i>ขอเบิกเงิน</button>
                 <button type="button" class="ui-link" onclick="showView('leave')">ดูใบลาทั้งหมด</button>
               </header>
               <div id="homeMyRequestsList" class="ui-list"></div>
@@ -871,6 +875,7 @@
           <div class="ui-wrap fit">
             <header class="ui-head">
               <h1>วิเคราะห์ข้อมูล</h1>
+              <label class="ui-btn" style="cursor:pointer"><i data-lucide="upload"></i>เปิดไฟล์ CSV จากเครื่อง<input type="file" id="dvLocalFileInput" class="hidden" accept=".csv,.tsv,.txt" onchange="loadDvLocalFile(this)"></label>
               <div><select class="ui-input auto" id="dvFile" aria-label="ไฟล์ข้อมูล" onchange="loadDvFile()"></select></div>
             </header>
             <div class="ui-tabs" id="dvTabs">
@@ -880,8 +885,11 @@
             <div id="dvNone" class="ui-card ui-notice hidden">
               {{ face('lost') }}
               <h2>ยังไม่มีไฟล์ข้อมูล</h2>
-              <p>เพิ่มไฟล์ CSV ในคลังความรู้ แล้วกลับมาดูเป็นกราฟหรือตารางได้ที่นี่</p>
-              <button type="button" class="ui-btn main" onclick="showView('kb')">ไปที่คลังความรู้</button>
+              <p>เลือกเปิดไฟล์ CSV จากเครื่องเพื่อวิเคราะห์ทันที หรือเพิ่มไฟล์ในคลังความรู้</p>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">
+                <label class="ui-btn main" style="cursor:pointer"><i data-lucide="upload"></i>เปิดไฟล์ CSV จากเครื่อง<input type="file" class="hidden" accept=".csv,.tsv,.txt" onchange="loadDvLocalFile(this)"></label>
+                <button type="button" class="ui-btn" onclick="showView('kb')">ไปที่คลังความรู้</button>
+              </div>
             </div>
             <div id="dvBody" class="ui-cols hidden">
               <div>
@@ -2278,6 +2286,7 @@
       <div class="ui-wrap fit">
         <header class="ui-head">
           <h1>บันทึกประชุม</h1>
+          <button type="button" class="ui-btn" onclick="openManualMeetingModal()"><i data-lucide="file-pen-line"></i>จดบันทึกเอง</button>
           <button type="button" class="ui-btn main" onclick="openMeetingUploadModal()"><i data-lucide="plus"></i>เพิ่มไฟล์เสียง</button>
         </header>
         <div id="meetings-list" class="ui-card"></div>
@@ -2909,8 +2918,8 @@
 
 
   <script>console.log("HTML Version: 11.2 loaded (WebRTC Fixed)");</script>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="/static/vendor/leaflet.css?v=1.9.4" />
+  <script defer src="/static/vendor/leaflet.js?v=1.9.4"></script>
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <!-- 📝 Leave Comment Modal -->
   <div id="leaveCommentModal" class="ui ui-modal hidden">
@@ -2944,11 +2953,11 @@
 
 
 
-  <script src="/static/js/core.js?v=20270101a"></script>
+  <script src="/static/js/core.js?v=20270101b"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20270101a"></script>
-  <script src="/static/js/teamwork.js?v=20270101a"></script>
+  <script src="/static/js/chat.js?v=20270101b"></script>
+  <script src="/static/js/teamwork.js?v=20270101b"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=20261229u3"></script>
@@ -2962,7 +2971,7 @@
   <script src="/static/js/attendance.js?v=20261229u3"></script>
   <script src="/static/js/plans-modal.js?v=20261228fix1"></script>
   <script src="/static/js/sheets-reconcile.js?v=20261229u4"></script>
-  <script src="/static/js/financial-dashboard.js?v=20270101a"></script>
+  <script src="/static/js/financial-dashboard.js?v=20270101b"></script>
   <script src="/static/js/salary-cert.js?v=sc2026b"></script>
   <!-- 🌩️ Weather Detail Modal -->
   <div id="weatherDetailModal" class="ui ui-modal hidden">

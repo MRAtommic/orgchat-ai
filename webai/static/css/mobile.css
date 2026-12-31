@@ -98,5 +98,82 @@
   .view:not(#view-chat) {
     padding-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
   }
+
+  /* --------------------------------------------------------------------------
+     M-10: Cards, Headers, Tabs, Modals & Team Chat Polish (Product Coherence)
+     -------------------------------------------------------------------------- */
+  .ui-card > header {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+
+  .ui-head {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+
+  .ui-row .grow {
+    min-width: 0 !important;
+    overflow-wrap: anywhere;
+  }
+
+  .ui-tabs,
+  .hub-pills {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+  .ui-tabs::-webkit-scrollbar,
+  .hub-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .ui-tabs > button,
+  .hub-pills > button {
+    flex-shrink: 0 !important;
+    min-height: 40px !important;
+  }
+
+  /* Modals fit mobile viewport cleanly with internal scroll and always-reachable submit footer */
+  .ui-modal {
+    padding: 8px !important;
+    align-items: end !important;
+  }
+  .ui-modal > * {
+    max-width: 100% !important;
+    max-height: 92dvh !important;
+    border-radius: 16px 16px 12px 12px !important;
+  }
+  .ui-modal > * > .body {
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ui-modal > * > footer {
+    flex-shrink: 0 !important;
+    padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
+  }
+
+  /* Home attendance + quick expense button wrap cleanly */
+  #homeAttendanceWidget {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+}
+
+/* Hide mobile bottom nav while Team Chat overlay is open so input footer is never covered */
+@media (max-width: 1023.98px) {
+  body.team-chat-open #mobileBottomNav {
+    display: none !important;
+  }
+  body.team-chat-open #groupChatModal {
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    padding-bottom: env(safe-area-inset-bottom) !important;
+  }
+  #groupChatModal .tm-head .ui-icon {
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 

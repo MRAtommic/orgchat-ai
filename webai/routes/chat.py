@@ -282,6 +282,21 @@ def dashboard_data():
         from routes.shared import can_access_financial as _can_fin_dash
         _has_fin_dash = _can_fin_dash(org_id, user)
         drive_stats = database.get_drive_stats(org_id=org_id) if _has_fin_dash else {}
+
+        # 11. Organization office coordinates for accurate local weather (read-only)
+        office_location = {"configured": False, "lat": 13.7563, "lng": 100.5018, "label": "กรุงเทพมหานคร"}
+        try:
+            from db import attendance_settings as _att_cfg
+            _cfg = _att_cfg.get_settings(org_id) or {}
+            if _cfg.get("configured") and _cfg.get("office_lat") is not None and _cfg.get("office_lng") is not None:
+                office_location = {
+                    "configured": True,
+                    "lat": float(_cfg["office_lat"]),
+                    "lng": float(_cfg["office_lng"]),
+                    "label": "พื้นที่สำนักงาน",
+                }
+        except Exception:
+            pass
     finally:
         conn.close()
 
@@ -301,6 +316,7 @@ def dashboard_data():
             "total_amount": drive_stats.get("total_amount", 0),
             "recent_drive_uploads": drive_stats.get("recent_count", 0)
         },
+        "office_location": office_location,
         "recent_chats": recent_chats,
         "recent_files": recent_files,
         "upcoming": pending_tasks[:3],

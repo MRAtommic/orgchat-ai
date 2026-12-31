@@ -704,6 +704,10 @@ async function initViz() {
 
 async function loadDvFile() {
   const id = $('dvFile').value;
+  if (id === '__local__' && dv._localData) {
+    _applyDvDataset(dv._localData.headers, dv._localData.rows);
+    return;
+  }
   Object.assign(dv, { headers: [], rows: [], hidden: new Set(), filters: [], sort: null, page: 1 });
   $('dvSearch').value = '';
   $('dvAi').textContent = '';
@@ -716,12 +720,83 @@ async function loadDvFile() {
       toast(`เปิดไฟล์ไม่ได้: ${e.message}`, 'error');
     }
   }
+  _applyDvDataset(dv.headers, dv.rows);
+}
+
+function _applyDvDataset(headers, rows) {
+  Object.assign(dv, { headers: headers || [], rows: rows || [], hidden: new Set(), filters: [], sort: null, page: 1 });
+  $('dvSearch').value = '';
+  $('dvAi').textContent = '';
   const numeric = dv.headers.filter(h => dv.rows.slice(0, 20).some(r => !isNaN(dvNum(r[h]))) && dv.rows.slice(0, 20).every(r => !r[h] || /^[-\d.,\s]+$/.test(r[h])));
   $('dvX').innerHTML = dvOptions(dv.headers.find(h => !numeric.includes(h)));
   $('dvY').innerHTML = dvOptions(numeric[0] || dv.headers[1]);
   $('dvBody').classList.toggle('hidden', !dv.headers.length);
+  if (dv.headers.length) $('dvNone')?.classList.add('hidden');
   renderDvFilters();
   renderDv();
+}
+
+function _parseCsvText(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const firstLine = text.split(/\r?\n/, 1)[0] || '';
+  const delim = (firstLine.split('\t').length > firstLine.split(',').length) ? '\t' : ',';
+  const rows = [];
+  let row = [], cell = '', inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], nxt = text[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && nxt === '"') { cell += '"'; i++; }
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else {
+      if (ch === '"') inQuotes = true;
+      else if (ch === delim) { row.push(cell.trim()); cell = ''; }
+      else if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && nxt === '\n') i++;
+        row.push(cell.trim());
+        if (row.some(v => v !== '')) rows.push(row);
+        row = []; cell = '';
+      } else cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some(v => v !== '')) rows.push(row);
+  if (rows.length < 2) return { headers: [], data: [] };
+  const headers = rows[0].map((h, idx) => h || `Column_${idx + 1}`);
+  const data = rows.slice(1, 5001).map(r => {
+    const obj = {};
+    headers.forEach((h, idx) => { obj[h] = r[idx] ?? ''; });
+    return obj;
+  });
+  return { headers, data };
+}
+
+async function loadDvLocalFile(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const { headers, data } = _parseCsvText(text);
+    if (!headers.length || !data.length) throw new Error('ไม่พบข้อมูลตารางในไฟล์ (ต้องมีหัวตารางอย่างน้อย 1 แถวและข้อมูล 1 แถว)');
+    dv._localData = { name: file.name, headers, rows: data };
+    const select = $('dvFile');
+    if (select) {
+      select.parentElement?.classList.remove('hidden');
+      let opt = select.querySelector('option[value="__local__"]');
+      if (!opt) {
+        opt = document.createElement('option');
+        opt.value = '__local__';
+        select.prepend(opt);
+      }
+      opt.textContent = `ไฟล์จากเครื่อง: ${file.name} (${data.length} แถว)`;
+      select.value = '__local__';
+    }
+    _applyDvDataset(headers, data);
+    toast(`โหลด "${file.name}" (${data.length} แถว) เรียบร้อย`, 'success');
+  } catch (e) {
+    toast(e.message || 'อ่านไฟล์ CSV ไม่สำเร็จ', 'error');
+  }
+  input.value = '';
 }
 
 function showDvTab(tab) {

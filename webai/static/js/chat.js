@@ -865,10 +865,12 @@ async function loadDashboard() {
           <span class="grow"><b class="clip" title="${escHtml(f.name)}">${escHtml(f.name)}</b><small>${[sizeText(f.size), f.timestamp && formatRelativeTime(f.timestamp)].filter(Boolean).join(' · ')}</small></span>
         </button>`), `<i data-lucide="folder-open"></i>ยังไม่มีเอกสารในคลัง<button type="button" class="ui-link" onclick="showView('kb')">อัปโหลดเอกสาร</button>`);
 
+      if (data.office_location) state.officeLocation = data.office_location;
       lucide.createIcons();
     }
     loadHomePendingApprovals();
     loadHomeMyRequests();
+    loadHomeMyKanbanTasks();
   } catch (e) {
     console.error('Dash Error:', e);
   }
@@ -4328,6 +4330,9 @@ async function loadHomeMyRequests() {
   const card = $('homeMyRequestsCard');
   const list = $('homeMyRequestsList');
   const badge = $('homeMyRequestsBadge');
+  const canClaim = !_isModuleDisabled('dashboard') && state.canClaimExpense !== false;
+  if ($('homeQuickExpenseBtn')) $('homeQuickExpenseBtn').classList.toggle('hidden', !canClaim);
+  if ($('homeClaimExpenseBtn')) $('homeClaimExpenseBtn').classList.toggle('hidden', !canClaim);
   if (!card || !list) return;
   try {
     const d = await apiFetch('/api/home/my-requests');
@@ -4346,10 +4351,6 @@ async function loadHomeMyRequests() {
         badge.className = 'ui-tag';
       }
     }
-    const LEAVE_TH = {
-      sick: 'ลาป่วย', personal: 'ลากิจ', annual: 'ลาพักร้อน', vacation: 'ลาพักร้อน',
-      maternity: 'ลาคลอด', ordination: 'ลาบวช', military: 'ลารับราชการทหาร', other: 'ลาอื่นๆ'
-    };
     const STATUS_MAP = {
       pending: ['warn', 'รออนุมัติ'],
       approved: ['ok', 'อนุมัติแล้ว'],
@@ -4360,15 +4361,14 @@ async function loadHomeMyRequests() {
     list.innerHTML = items.map(it => {
       const [tagCls, tagLbl] = STATUS_MAP[it.status] || ['', it.status || ''];
       if (it.kind === 'leave') {
-        const ltKey = String(it.leave_type || '').trim().toLowerCase();
-        const ltLabel = LEAVE_TH[ltKey] || it.leave_type || 'ลางาน';
+        const ltLabel = _leaveTypeTh(it.leave_type);
         const range = it.end_date && it.end_date !== it.start_date ? `${it.start_date} – ${it.end_date}` : (it.start_date || '');
         const metaParts = [range];
         if (it.status !== 'pending' && it.approver_name) metaParts.push(`โดย ${it.approver_name}`);
         if (it.note) metaParts.push(it.note);
         else if (it.reason) metaParts.push(it.reason);
         return `
-          <button type="button" class="ui-row" onclick="showView('leave')">
+          <button type="button" class="ui-row wrap" onclick="showView('leave')">
             <span class="kp-ic g-work"><i data-lucide="calendar-off"></i></span>
             <span class="grow">
               <b>${escHtml(ltLabel)}</b>
@@ -4389,13 +4389,80 @@ async function loadHomeMyRequests() {
         </span>
         <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>`;
       return canOpenFin
-        ? `<button type="button" class="ui-row" onclick="showView('dashboard'); if (typeof switchTab === 'function') switchTab('approvals');">${inner}</button>`
-        : `<div class="ui-row">${inner}</div>`;
+        ? `<button type="button" class="ui-row wrap" onclick="showView('dashboard'); if (typeof switchTab === 'function') switchTab('approvals');">${inner}</button>`
+        : `<div class="ui-row wrap">${inner}</div>`;
     }).join('');
     if (typeof initIcons === 'function') initIcons();
   } catch {
     card.classList.add('hidden');
   }
+}
+
+function openExpenseClaimModal() {
+  if (_isModuleDisabled('dashboard')) {
+    toast('องค์กรนี้ปิดใช้งานโมดูลการเงินและเบิกเงิน', 'warning');
+    return;
+  }
+  openFormModal('ส่งคำขอเบิกเงิน', `
+    <label>รายการที่ขอเบิก<input class="ui-input" name="title" required maxlength="120" placeholder="เช่น ค่าเดินทางพบลูกค้า, ค่าอุปกรณ์สำนักงาน"></label>
+    <label>จำนวนเงิน (บาท)<input class="ui-input" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" max="10000000" required placeholder="0.00"></label>
+    <label>รายละเอียด / เลขที่ใบเสร็จ (ถ้ามี)<textarea class="ui-input" name="detail" rows="3" maxlength="500" placeholder="ระบุวันที่ ชื่อร้าน หรือหมายเหตุเพิ่มเติมให้ฝ่ายการเงินพิจารณา"></textarea></label>`,
+  async f => {
+    const v = Object.fromEntries(new FormData(f));
+    const amount = parseFloat(v.amount);
+    if (!amount || amount <= 0) throw new Error('กรุณาระบุจำนวนเงินมากกว่า 0 บาท');
+    await apiSend('/api/org/approvals', 'POST', {
+      title: (v.title || '').trim(),
+      amount,
+      detail: (v.detail || '').trim(),
+    });
+    toast('ส่งคำขอเบิกเงินแล้ว รอฝ่ายการเงินอนุมัติ', 'success');
+    loadHomeMyRequests();
+    loadHomePendingApprovals();
+  }, { ok: 'ส่งคำขอเบิก' });
+}
+window.openExpenseClaimModal = openExpenseClaimModal;
+
+async function loadHomeMyKanbanTasks() {
+  if (_isModuleDisabled('kanban')) {
+    state.homeKanbanTasks = [];
+    renderHomeTaskList();
+    return;
+  }
+  try {
+    const d = await apiFetch('/api/home/my-tasks');
+    state.homeKanbanTasks = (d && d.ok && Array.isArray(d.kanban_cards)) ? d.kanban_cards : [];
+    renderHomeTaskList();
+  } catch {
+    state.homeKanbanTasks = [];
+  }
+}
+
+function renderHomeTaskList() {
+  const box = $('dashTaskList');
+  if (!box) return;
+  const today = localDateStr();
+  const tasks = (state.calendar.schedules || []).filter(s => s.category === 'Task' && s.date >= today);
+  const openCal = tasks.filter(s => s.status !== 'done');
+  const openKanban = _isModuleDisabled('kanban') ? [] : (state.homeKanbanTasks || []);
+  const calHtml = openCal.map(t => `
+    <div class="ui-row wrap">
+      <label class="ui-check grow"><input type="checkbox" onchange="toggleScheduleStatus(${Number(t.id)})"><span class="grow">${escHtml(t.title)}</span></label>
+      <span class="ui-tag ${t.date < today ? 'bad' : t.date === today ? 'now' : ''}">${t.date < today ? 'เลยกำหนด' : t.date === today ? 'วันนี้' : new Date(t.date + 'T00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span>
+    </div>`);
+  const kbHtml = openKanban.map(k => {
+    const dueTag = k.due_date
+      ? `<span class="ui-tag ${k.due_date < today ? 'bad' : k.due_date === today ? 'now' : ''}">${k.due_date < today ? 'เลยกำหนด' : k.due_date === today ? 'วันนี้' : new Date(k.due_date + 'T00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span>`
+      : '';
+    return `
+      <button type="button" class="ui-row wrap" onclick="showView('kanban')">
+        <span class="kp-ic g-work"><i data-lucide="kanban"></i></span>
+        <span class="grow"><b>${escHtml(k.title)}</b><small>Kanban · ${escHtml(k.column_name)}</small></span>
+        ${dueTag}
+      </button>`;
+  });
+  box.innerHTML = [...calHtml, ...kbHtml].join('') || `<p class="ui-empty"><i data-lucide="list-checks"></i>ไม่มีงานค้าง<button type="button" class="ui-link" onclick="openAddModal(localDateStr()); $('scheduleCategory').value = 'Task'">เพิ่มงาน</button></p>`;
+  initIcons();
 }
 
 async function applyRealtimePermissionSync(showNotice = false) {
@@ -4406,6 +4473,7 @@ async function applyRealtimePermissionSync(showNotice = false) {
     if (state.currentView === 'home') {
       loadHomePendingApprovals();
       loadHomeMyRequests();
+      loadHomeMyKanbanTasks();
     } else if (state.currentView === 'settings' && typeof loadMySettings === 'function') {
       loadMySettings(true);
     } else if (state.currentView === 'attendance' && typeof loadAttendanceOrgSummary === 'function') {
@@ -4629,12 +4697,7 @@ function renderHomeWeek() {
   const tasksDone = tasks.filter(s => s.status === 'done').length;
   $('dashStatCompletion').textContent = tasks.length ? tasksDone : '-';
   $('dashStatCompletionOf').textContent = tasks.length ? `จาก ${tasks.length} งาน` : 'ยังไม่มีงาน';
-  $('dashTaskList').innerHTML = tasks.filter(s => s.status !== 'done').map(t => `
-    <div class="ui-row">
-      <label class="ui-check grow"><input type="checkbox" onchange="toggleScheduleStatus(${Number(t.id)})"><span class="grow">${escHtml(t.title)}</span></label>
-      <span class="ui-tag ${t.date < today ? 'bad' : t.date === today ? 'now' : ''}">${t.date < today ? 'เลยกำหนด' : t.date === today ? 'วันนี้' : new Date(t.date + 'T00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span>
-    </div>`).join('') || `<p class="ui-empty"><i data-lucide="list-checks"></i>ไม่มีงานค้าง<button type="button" class="ui-link" onclick="openAddModal(localDateStr()); $('scheduleCategory').value = 'Task'">เพิ่มงาน</button></p>`;
-  initIcons();
+  renderHomeTaskList();
 }
 
 // เร็วๆ นี้: นัดและกิจกรรมที่ยังไม่ถึง รวมวันหยุดใน 45 วันข้างหน้า แต่ละแถวมีป้ายวันที่
@@ -6386,6 +6449,7 @@ window.resetChatToEmptyState = resetChatToEmptyState;
 function showTeamChat() {
   state.groupChat.isOpen = true;
   groupChatModal.classList.remove('hidden');
+  document.body.classList.add('team-chat-open');
   if (window.location.hash !== '#messages') {
     history.replaceState(null, null, '#messages');
   }
@@ -6411,6 +6475,7 @@ function closeMobileChat() {
   if (groupChatModal.classList.contains('hidden')) return;
   state.groupChat.isOpen = false;
   groupChatModal.classList.add('hidden');
+  document.body.classList.remove('team-chat-open');
   ['nav-messages', 'mobileMessagesBtn'].forEach(id => $(id)?.classList.remove('active'));
   if (window.location.hash === '#messages' || window.location.hash === '#team-chat') {
     history.replaceState(null, null, '#' + (state.currentView || 'home'));
@@ -6418,6 +6483,13 @@ function closeMobileChat() {
   resetChatToEmptyState();
 }
 window.closeMobileChat = closeMobileChat;
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!state.groupChat?.isOpen) return;
+  if (document.querySelector('.ui-modal:not(.hidden), #cmdPaletteOverlay:not(.hidden)')) return;
+  closeMobileChat();
+});
 
 if (attachFileBtn) {
   attachFileBtn.onclick = () => {
@@ -9983,11 +10055,15 @@ async function initAuth() {
 
 // ─── Smart Dashboard Utilities [NEW] ────────────────
 
-// Weather Intelligence
+// Weather Intelligence (uses Organization's pinned office coordinates when configured)
 async function fetchWeather() {
   try {
-    const lat = 13.7563; // Bangkok
-    const lon = 100.5018;
+    const loc = state.officeLocation;
+    const lat = (loc && loc.configured && loc.lat != null) ? Number(loc.lat) : 13.7563;
+    const lon = (loc && loc.configured && loc.lng != null) ? Number(loc.lng) : 100.5018;
+    const locLabel = (loc && loc.configured && loc.label) ? loc.label : 'กรุงเทพมหานคร';
+    if ($('weatherLocLabel')) $('weatherLocLabel').textContent = `· ${locLabel}`;
+    if ($('weatherTitle')) $('weatherTitle').textContent = `พยากรณ์อากาศ ${locLabel}`;
 
     const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,uv_index&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=Asia%2FBangkok&forecast_days=7`;
     const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm2_5,us_aqi&timezone=Asia%2FBangkok`;
