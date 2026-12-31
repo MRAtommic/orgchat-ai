@@ -72,7 +72,13 @@ async function loadDashboardData() {
 
 function switchTab(tab) {
   expTab = tab;
-  document.querySelectorAll('#expTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('#expTabs button').forEach(b => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle('active', active);
+    if (active && typeof b.scrollIntoView === 'function') {
+      try { b.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' }); } catch {}
+    }
+  });
   $('expFilters').classList.toggle('hidden', ['cat', 'pnd', 'trend', 'approvals', 'expense_cats'].includes(tab));
   $('pndBar').classList.toggle('hidden', tab !== 'pnd');
   if (tab === 'pnd') loadPndReport();

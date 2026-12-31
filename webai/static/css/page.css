@@ -1438,16 +1438,20 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
   #kanbanBoard .kanban-col.mob-active,
   .kp-personal-board .kanban-col.mob-active { display: flex; flex-direction: column; }
 
-  /* มุมมองรายบุคคลบนมือถือ: สะอาด อ่านง่าย แถวเดียวจบ */
-  .kp-members-grid { grid-template-columns: 1fr; gap: 8px; }
+  /* มุมมองรายบุคคลบนมือถือ: สะอาด อ่านง่าย ไม่แหว่งขอบซ้าย-ขวา */
+  #kanbanPeopleView { overflow: visible; gap: 10px; }
+  .kp-members-grid { grid-template-columns: 1fr; gap: 10px; }
+  .kp-member-card { margin: 0 !important; border: 1px solid var(--line) !important; border-radius: 12px !important; }
   .kp-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
-  .kp-search-box { max-width: none; width: 100%; flex: none; }
-  .kp-search-box > input { font-size: 14px !important; min-height: 36px; }
+  .kp-toolbar > .ui-search,
+  .kp-search-box { flex: none !important; max-width: none !important; width: 100% !important; min-height: 0; }
+  .kp-toolbar > .ui-search > svg { top: 50%; transform: translateY(-50%); left: 11px; width: 15px; height: 15px; }
+  .ui .kp-toolbar > .ui-search > .ui-input { font-size: 14px !important; height: 38px; min-height: 38px; margin: 0; padding-left: 34px; }
   .kp-toolbar-actions { justify-content: space-between; gap: 8px; }
   .kp-me-btn { min-height: 34px; padding: 0 10px; font-size: .82rem; }
-  .kp-member-head { padding: 10px 12px; gap: 8px; }
+  .kp-member-head { padding: 10px 12px; gap: 8px; flex-wrap: nowrap; }
   .kp-task-row { padding: 10px 12px; gap: 8px; }
-  .kp-status-select { display: none; }
+  .ui select.ui-input.kp-status-select { display: none !important; }
   .kp-stage-badge { display: inline-flex; }
 }
 
@@ -1531,6 +1535,8 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
   .exp-file-item { max-width: 100%; min-width: 0; box-sizing: border-box; }
   .exp-detail-amt { text-align: left; width: 100%; display: flex; align-items: baseline; justify-content: space-between; padding-top: 8px; border-top: 1px dashed var(--line); }
   .exp-att-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exp-att-grid:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+  .exp-att-grid:has(> :only-child) .exp-att-preview { aspect-ratio: 16 / 10; }
   .exp-req-top { width: 100%; min-width: 0; }
   .exp-req-acts { width: 100%; justify-content: flex-end; }
   .exp-req-acts .ui-btn { flex: 1 1 auto; justify-content: center; min-width: 0; }

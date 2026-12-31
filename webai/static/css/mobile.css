@@ -135,7 +135,7 @@
     min-height: 40px !important;
   }
 
-  /* Modals fit mobile viewport cleanly with internal scroll and zero horizontal drag */
+  /* Modals fit mobile viewport cleanly (hug content, max 92dvh, zero horizontal drag) */
   .ui-modal {
     padding: 8px !important;
     align-items: end !important;
@@ -145,6 +145,7 @@
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
+    height: auto !important;
     max-height: 92dvh !important;
     border-radius: 16px 16px 12px 12px !important;
     overflow-x: hidden !important;
@@ -159,11 +160,9 @@
     flex-shrink: 0 !important;
     padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
   }
-
-  /* Prevent accidental horizontal swipe on main cards */
-  .view.ui .ui-card {
-    max-width: 100%;
-    overflow-x: hidden;
+  .ui-modal > * > footer > .ui-btn.main {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 
   /* Home attendance + quick expense button wrap cleanly */
