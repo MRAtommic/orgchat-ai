@@ -1316,16 +1316,25 @@ def chat_mark_read():
         return jsonify({"ok": False, "error": "Missing parameters"}), 400
         
     username = session.get("user")
+    org_id = get_current_org_id()
+    try:
+        max_id_int = int(max_id)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Invalid max_id"}), 400
+
     if ctype == "room":
-        room_id = int(cid)
-        if not is_platform_superadmin(username) and not database.is_room_member(room_id, username):
+        try:
+            room_id = int(cid)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "Invalid room id"}), 400
+        if not is_platform_superadmin(username) and not database.is_room_member(room_id, username, org_id):
             return jsonify({"ok": False, "error": "คุณไม่ได้เป็นสมาชิกของกลุ่มนี้"}), 403
-        database.mark_room_read(room_id, username, int(max_id))
-        socketio.emit("read_update", {"type": "room", "id": room_id, "user": username, "max_id": int(max_id)}, room=f"room_{room_id}")
+        database.mark_room_read(room_id, username, max_id_int)
+        socketio.emit("read_update", {"type": "room", "id": room_id, "user": username, "max_id": max_id_int}, room=f"room_{room_id}")
     else:
-        database.mark_dm_read(username, cid, int(max_id))
+        database.mark_dm_read(username, cid, max_id_int)
         # For DM, we notify the sender that we read their messages
-        socketio.emit("read_update", {"type": "dm", "id": username, "user": username, "max_id": int(max_id)}, room=_dm_room(cid))
+        socketio.emit("read_update", {"type": "dm", "id": username, "user": username, "max_id": max_id_int}, room=_dm_room(cid))
         
     return jsonify({"ok": True})
 

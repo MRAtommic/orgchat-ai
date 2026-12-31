@@ -437,11 +437,14 @@ async function _apiFetchRaw(url, options = {}) {
       }
       throw new Error('Unauthorized');
     }
-    if (res.status === 403 && errData && (errData.error === 'upgrade_required' || errData.error === 'usage_limit_reached' || errData.error === 'feature_not_available')) {
+    if (res.status === 403 && errData && (errData.error === 'upgrade_required' || errData.error === 'usage_limit_reached' || errData.error === 'user_limit_reached' || errData.error === 'feature_not_available')) {
       if (typeof showUpgradePrompt === 'function') showUpgradePrompt(errData);
-      throw new Error('__billing_handled__');
+      if (typeof toast === 'function' && errData.message) toast(errData.message, 'warning');
+      const billingErr = new Error('__billing_handled__');
+      billingErr.displayMessage = errData.message || 'ถึงขีดจำกัดของแพ็กเกจปัจจุบันแล้ว กรุณาอัปเกรดแพ็กเกจ';
+      throw billingErr;
     }
-    const errorMsg = (errData && errData.error) || text || res.statusText;
+    const errorMsg = (errData && (errData.message || errData.error)) || text || res.statusText;
     throw new Error(errorMsg);
   }
   return await res.json();

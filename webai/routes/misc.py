@@ -521,8 +521,8 @@ def home_pending_approvals():
         conn = database._get_conn()
         try:
             leave_count = int(conn.execute(
-                "SELECT COUNT(*) FROM leave_requests WHERE org_id = ? AND status = 'pending'",
-                (org_id,),
+                "SELECT COUNT(*) FROM leave_requests WHERE org_id = ? AND status = 'pending' AND LOWER(COALESCE(username, '')) != LOWER(?)",
+                (org_id, username),
             ).fetchone()[0] or 0)
             rows = conn.execute(
                 """
@@ -532,10 +532,10 @@ def home_pending_approvals():
                 FROM leave_requests lr
                 LEFT JOIN user_profiles up
                   ON LOWER(up.username) = LOWER(lr.username)
-                WHERE lr.org_id = ? AND lr.status = 'pending'
+                WHERE lr.org_id = ? AND lr.status = 'pending' AND LOWER(COALESCE(lr.username, '')) != LOWER(?)
                 ORDER BY lr.id DESC LIMIT 6
                 """,
-                (org_id,),
+                (org_id, username),
             ).fetchall()
             seen_ids = set()
             for r in rows:
@@ -560,7 +560,10 @@ def home_pending_approvals():
     expense_count = 0
     if can_expense:
         try:
-            all_pending = org_features.list_requests(org_id, status="pending", limit=50) or []
+            all_pending = [
+                req for req in (org_features.list_requests(org_id, status="pending", limit=50) or [])
+                if (req.get("requester") or "").strip().lower() != username.strip().lower()
+            ]
             expense_count = len(all_pending)
             for req in all_pending[:6]:
                 expenses.append({

@@ -1104,8 +1104,8 @@ function switchView(viewId) {
     state.feedPollInterval = setInterval(() => {
       // Only refresh if feed view is still active
       if (state.currentView === 'feed' && $('loginOverlay')?.classList.contains('hidden')) {
-        // กำลังอ่านหรือเขียนความเห็นอยู่ ไม่โหลดทับ
-        if (!document.querySelector('#feedPosts [id^="comments-"]:not(.hidden)')) loadPosts(state.currentFeedCategory || 'All');
+        // กำลังอ่านหรือเขียนความเห็นอยู่ หรือกำลังใช้งานในฟีด ไม่โหลดทับ
+        if (!document.querySelector('#feedPosts [id^="comments-"]:not(.hidden)')) loadPosts(state.currentFeedCategory || 'All', true);
       } else {
         clearInterval(state.feedPollInterval);
         state.feedPollInterval = null;
@@ -2406,19 +2406,35 @@ if (refreshDigestBtn) {
   }
 }
 
-async function loadPosts(category = 'All') {
+async function loadPosts(category = 'All', isBackground = false) {
   state.currentFeedCategory = category; // Track active filter for auto-refresh
+  if (isBackground) {
+    const feedEl = $('feedPosts');
+    if (feedEl && (
+      feedEl.querySelector('[id^="comments-"]:not(.hidden)') ||
+      feedEl.contains(document.activeElement) ||
+      Array.from(feedEl.querySelectorAll('[id^="rpicker-"]')).some(p => p.style.display === 'block')
+    )) {
+      return;
+    }
+  }
   try {
     if (!Array.isArray(_contentCategoriesCache.feed) || _contentCategoriesCache.orgId !== state.orgId) {
       await loadContentCategories('feed');
     }
     const data = await apiFetch(`/api/posts?category=${encodeURIComponent(category)}`);
-    state.feedPosts = data.posts || []; // Store in state for easy access during edit
+    const nextPosts = data.posts || [];
+    const feedHash = JSON.stringify(nextPosts);
+    if (isBackground && state.lastRendered && state.lastRendered.feedHash === feedHash) {
+      return; // ข้อมูลไม่เปลี่ยน — ไม่ล้าง DOM ทับปุ่ม/คอมเมนต์
+    }
+    if (state.lastRendered) state.lastRendered.feedHash = feedHash;
+    state.feedPosts = nextPosts; // Store in state for easy access during edit
     renderPosts(state.feedPosts);
   } catch (e) {
     console.error('Failed to load posts:', e);
     // ออกจากระบบแล้ว (หน้า login เปิดอยู่) ไม่ต้องแจ้ง
-    if ($('loginOverlay')?.classList.contains('hidden')) toast('ไม่สามารถโหลดโพสต์ได้', 'error');
+    if (!isBackground && $('loginOverlay')?.classList.contains('hidden')) toast('ไม่สามารถโหลดโพสต์ได้', 'error');
   }
 }
 
@@ -4245,6 +4261,15 @@ function _isCurrentViewStillAllowed() {
   return true;
 }
 
+const _LEAVE_TH_MAP = {
+  sick: 'ลาป่วย', personal: 'ลากิจ', annual: 'ลาพักร้อน', vacation: 'ลาพักร้อน',
+  maternity: 'ลาคลอด', ordination: 'ลาบวช', military: 'ลารับราชการทหาร', other: 'ลาอื่นๆ'
+};
+function _leaveTypeTh(raw) {
+  const k = String(raw || '').trim().toLowerCase();
+  return _LEAVE_TH_MAP[k] || raw || 'ลางาน';
+}
+
 async function loadHomePendingApprovals() {
   const card = $('homePendingApprovalsCard');
   const list = $('homePendingApprovalsList');
@@ -4274,7 +4299,7 @@ async function loadHomePendingApprovals() {
         <button type="button" class="ui-row" onclick="${onClick}">
           <span class="kp-ic g-work"><i data-lucide="calendar-off"></i></span>
           <span class="grow">
-            <b>${escHtml(l.display_name)} · ${escHtml(l.leave_type)}</b>
+            <b>${escHtml(l.display_name)} · ${escHtml(_leaveTypeTh(l.leave_type))}</b>
             <small>${escHtml([range, l.reason].filter(Boolean).join(' · '))}</small>
           </span>
           <span class="ui-tag warn">รออนุมัติลา</span>
@@ -9590,18 +9615,23 @@ function renderLeaveApprovePane() {
     (!q || [l.display_name, l.username, l.reason, l.department, l.type].join(' ').toLowerCase().includes(q))
   );
   const fmtD = s => s ? new Date(`${s}T00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) : '';
-  listEl.innerHTML = items.map(l => `
+  const myUser = String(state.user || state.username || '').toLowerCase();
+  listEl.innerHTML = items.map(l => {
+    const isSelf = String(l.username || '').toLowerCase() === myUser;
+    return `
     <div class="ui-row wrap">
       <span class="grow">
         <b>${escHtml(l.display_name || l.username)} <span class="ui-tag">${escHtml(leaveTypeName(l.type))}</span></b>
         <small>${fmtD(l.start_date)}${l.end_date && l.end_date !== l.start_date ? ` – ${fmtD(l.end_date)}` : ''}${l.duration_days ? ` (${l.duration_days} วัน)` : ''}${l.department ? ` · ${escHtml(l.department)}` : ''}</small>
         ${l.reason ? `<small>${escHtml(l.reason)}</small>` : ''}
       </span>
-      ${l.status === 'pending' ? `
-        <button type="button" class="ui-btn danger" onclick="decideLeaveFromPane(${Number(l.id)}, 'rejected')">ไม่อนุมัติ</button>
-        <button type="button" class="ui-btn main" onclick="decideLeaveFromPane(${Number(l.id)}, 'approved')">อนุมัติ</button>`
+      ${l.status === 'pending' ? (isSelf
+        ? `<span class="ui-tag">คำขอของคุณ · รอผู้อื่นอนุมัติ</span>`
+        : `<button type="button" class="ui-btn danger" onclick="decideLeaveFromPane(${Number(l.id)}, 'rejected')">ไม่อนุมัติ</button>
+        <button type="button" class="ui-btn main" onclick="decideLeaveFromPane(${Number(l.id)}, 'approved')">อนุมัติ</button>`)
       : `<span class="ui-tag ${l.status === 'approved' ? 'ok' : 'bad'}">${l.status === 'approved' ? 'อนุมัติแล้ว' : 'ไม่อนุมัติ'}</span>`}
-    </div>`).join('') || '<p class="ui-empty">ไม่พบคำขอลาที่ตรงกับเงื่อนไข</p>';
+    </div>`;
+  }).join('') || '<p class="ui-empty">ไม่พบคำขอลาที่ตรงกับเงื่อนไข</p>';
 }
 window.renderLeaveApprovePane = renderLeaveApprovePane;
 

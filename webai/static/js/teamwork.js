@@ -4,7 +4,7 @@
 
 async function apiSend(url, method, body) {
   const res = await apiFetch(url, { method, body: body && JSON.stringify(body) });
-  if (res.ok === false) throw new Error(res.error || 'ทำรายการไม่สำเร็จ');
+  if (res.ok === false) throw new Error(res.message || res.error || 'ทำรายการไม่สำเร็จ');
   return res;
 }
 
@@ -17,16 +17,24 @@ function openFormModal(title, html, save, options) {
   modal.innerHTML = `
     <form role="dialog" aria-modal="true" aria-label="${escHtml(title)}">
       <header><h2>${escHtml(title)}</h2><button type="button" class="ui-icon" data-close title="ปิด" aria-label="ปิด"><i data-lucide="x"></i></button></header>
-      <div class="body ui-form">${html}</div>
+      <div class="body ui-form">${html}<p class="ui-form-err hidden" role="alert" style="color:var(--bad,#ef4444);font-size:.875rem;margin:6px 0 0"></p></div>
       <footer>${remove ? `<button type="button" class="ui-btn danger">${removeText}</button>` : ''}<button class="ui-btn main">${ok}</button></footer>
     </form>`;
   const form = modal.firstElementChild;
+  const errEl = form.querySelector('.ui-form-err');
   const run = async (btn, fn) => {
     btn.disabled = true;
+    if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
     try {
       if (await fn(form) !== false) modal.remove();
     } catch (e) {
-      if (e.message !== '__billing_handled__') toast(e.message, 'error');
+      const msg = (e && e.displayMessage) || (e && e.message) || 'ทำรายการไม่สำเร็จ';
+      if (errEl && msg) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+        errEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      if (!e || e.message !== '__billing_handled__') toast(msg, 'error');
     }
     btn.disabled = false;
   };

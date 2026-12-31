@@ -650,17 +650,21 @@ async function refreshAdminLeaves() {
 function renderAdminLeaves() {
   const q = $('adminLeaveSearchInput').value.trim().toLowerCase();
   const [status, type, dept] = ['Status', 'Type', 'Dept'].map(k => $(`adminLeave${k}Filter`).value);
+  const myUser = String(state.user || state.username || '').toLowerCase();
+  const isSelfLeave = l => String(l.username || '').toLowerCase() === myUser;
   const list = _adminLeavesList.filter(l => (!status || l.status === status) && (!type || l.typeName === type)
     && (!dept || l.dept === dept) && [l.display_name, l.username, l.reason, l.approved_by].join(' ').toLowerCase().includes(q));
-  const waiting = _adminLeavesList.filter(l => l.status === 'pending'), many = waiting.length > 1;
+  const waiting = _adminLeavesList.filter(l => l.status === 'pending' && !isSelfLeave(l)), many = waiting.length > 1;
   $('adminLeaveBatchBar').classList.toggle('hidden', !many);
   $('masterLeaveCheckbox').checked = many && waiting.every(l => _selectedLeaveIds.has(l.id));
   const day = s => new Date(`${s}T00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
   $('adminLeaveWait').textContent = waiting.length ? `รออนุมัติ ${waiting.length}` : '';
   // ช่องติ๊กมีที่ไว้ทุกแถว แถวที่ไม่ต้องเลือกเป็นช่องว่าง ชื่อจึงตรงกันทุกแถว
-  $('adminLeaveList').innerHTML = list.map(l => `
+  $('adminLeaveList').innerHTML = list.map(l => {
+    const isSelf = isSelfLeave(l);
+    return `
     <div class="ui-row wrap om-leave">
-      ${many ? (l.status === 'pending' ? `<input type="checkbox" aria-label="เลือกคำขอนี้" onchange="toggleSelectLeave(${l.id}, this.checked)"${_selectedLeaveIds.has(l.id) ? ' checked' : ''}>` : '<span class="om-cbx"></span>') : ''}
+      ${many ? (l.status === 'pending' && !isSelf ? `<input type="checkbox" aria-label="เลือกคำขอนี้" onchange="toggleSelectLeave(${l.id}, this.checked)"${_selectedLeaveIds.has(l.id) ? ' checked' : ''}>` : '<span class="om-cbx"></span>') : ''}
       ${personAvatar(orgPerson(l.username).avatar_url ? orgPerson(l.username) : { display_name: l.display_name || l.username })}
       <span class="grow">
         <b>${escHtml(l.display_name || orgName(l.username))}<em class="om-type">${escHtml(l.typeName)}</em></b>
@@ -668,11 +672,13 @@ function renderAdminLeaves() {
         ${l.reason ? `<small>${escHtml(l.reason)}</small>` : ''}
       </span>
       <button type="button" class="ui-icon" onclick="openLeaveComments(${l.id})" title="ข้อความ" aria-label="ข้อความเรื่องการลานี้"><i data-lucide="message-circle"></i></button>
-      ${l.status === 'pending' ? `
-        <button type="button" class="ui-btn danger" onclick="adminSetLeaveStatus(${l.id}, 'rejected')">ไม่อนุมัติ</button>
-        <button type="button" class="ui-btn" onclick="adminSetLeaveStatus(${l.id}, 'approved')">อนุมัติ</button>`
+      ${l.status === 'pending' ? (isSelf
+        ? `<span class="ui-tag">คำขอของคุณ · รอผู้อื่นอนุมัติ</span>`
+        : `<button type="button" class="ui-btn danger" onclick="adminSetLeaveStatus(${l.id}, 'rejected')">ไม่อนุมัติ</button>
+        <button type="button" class="ui-btn" onclick="adminSetLeaveStatus(${l.id}, 'approved')">อนุมัติ</button>`)
     : `<span class="side"><span class="ui-tag ${l.status === 'approved' ? 'ok' : 'bad'}">${l.status === 'approved' ? 'อนุมัติแล้ว' : 'ไม่อนุมัติ'}</span>${l.approved_by ? `<small>โดย ${escHtml(orgName(l.approved_by))}</small>` : ''}</span>`}
-    </div>`).join('') || (_adminLeavesList.length ? '<p class="ui-empty">ไม่พบคำขอที่ตรงกับตัวกรอง</p>'
+    </div>`;
+  }).join('') || (_adminLeavesList.length ? '<p class="ui-empty">ไม่พบคำขอที่ตรงกับตัวกรอง</p>'
     : '<p class="ui-empty">ยังไม่มีคำขอลา<small>พนักงานขอลาได้จากเมนูการลา คำขอจะมารอให้อนุมัติที่นี่</small></p>');
   initIcons();
 }
@@ -683,7 +689,8 @@ function toggleSelectLeave(id, on) {
 }
 function toggleSelectAllLeaves(on) {
   _selectedLeaveIds.clear();
-  if (on) _adminLeavesList.forEach(l => { if (l.status === 'pending') _selectedLeaveIds.add(l.id); });
+  const myUser = String(state.user || state.username || '').toLowerCase();
+  if (on) _adminLeavesList.forEach(l => { if (l.status === 'pending' && String(l.username || '').toLowerCase() !== myUser) _selectedLeaveIds.add(l.id); });
   renderAdminLeaves();
 }
 

@@ -109,11 +109,22 @@ def test_pending_approvals_rbac_and_isolation(sa_env):
     assert r_fin["expense_count"] == 1
     assert r_fin["leaves"] == []
 
-    # Owner: both
+    # Owner: sees a_plain's leave + expense (2), and must NOT see own self-submitted pending leave
+    conn = database._get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO leave_requests (org_id, username, leave_type, start_date, end_date, reason, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'pending')",
+            (org_a, "a_owner", "Sick", "2027-02-01", "2027-02-01", "Owner own leave"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
     r_own = _client("a_owner", org_a, "admin").get("/api/home/pending-approvals").get_json()
     assert r_own["total_count"] == 2
     assert r_own["leave_count"] == 1
     assert r_own["expense_count"] == 1
+    assert all(l["username"] != "a_owner" for l in r_own["leaves"])
 
     # Org B Owner: zero leakage from Org A
     r_b = _client("b_owner", org_b, "admin").get("/api/home/pending-approvals").get_json()
