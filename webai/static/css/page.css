@@ -1319,12 +1319,13 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 /* มุมมองกระดานงานหลายโปรเจกต์ + รายบุคคล + งานย่อย + อัปเดตความคืบหน้า */
 .kb-head { gap: 10px; }
 .kb-head-acts { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.kb-proj-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
-.kb-proj-picker { position: relative; display: flex; align-items: center; flex: 0 1 320px; min-width: 0; }
-.kb-proj-picker > svg { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
-.kb-proj-picker > select { width: 100%; padding-left: 34px; min-height: 38px; font-weight: 500; }
-.kb-proj-row > .ui-btn { min-height: 38px; padding: 0 12px; flex-shrink: 0; }
-.kb-board-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 12px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.kb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
+.kb-proj-row { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.kb-proj-picker { position: relative; display: flex; align-items: center; width: 220px; max-width: 100%; min-width: 0; }
+.kb-proj-picker > svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--muted); pointer-events: none; z-index: 1; }
+.ui .kb-proj-picker > select.ui-input { width: 100%; height: 38px; min-height: 38px; margin: 0; padding: 0 34px 0 34px; font-size: .88rem; font-weight: 500; line-height: 36px; }
+.kb-proj-row > .ui-btn { height: 38px; min-height: 38px; padding: 0 11px; font-size: .85rem; flex-shrink: 0; }
+.kb-board-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 12px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .kb-banner-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; flex: 1; }
 .kb-vis-pill { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; color: var(--muted); padding: 2px 8px; border-radius: 999px; background: var(--fill); }
 .kb-vis-pill svg { width: 13px; height: 13px; }
@@ -1334,14 +1335,15 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 .kb-progress-track > span { display: block; height: 100%; background: var(--ok, #10b981); border-radius: 999px; transition: width .2s; }
 .kb-progress small { font-size: .78rem; color: var(--muted); font-family: var(--num); white-space: nowrap; }
 
-/* แถบสลับมุมมอง + ตัวกรองแบบกระชับแถวเดียว */
-.kb-controls-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
-.kb-seg { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill); gap: 2px; }
-.kb-seg > button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: .86rem; font-weight: 500; cursor: pointer; transition: background .15s, color .15s; }
+/* แถบสลับมุมมอง + ตัวกรอง สูงเท่ากันทุกชิ้น (38px) ตรงแนวเดียวทั้งแถว */
+.kb-seg { display: inline-flex; align-items: center; height: 38px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill); gap: 2px; flex-shrink: 0; }
+.kb-seg > button { height: 30px; min-height: 30px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: .86rem; font-weight: 500; cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
 .kb-seg > button.active { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .14); }
-.kb-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; justify-content: flex-end; min-width: 0; }
-.kb-filter-sel { width: auto; min-width: 145px; min-height: 36px; padding: 4px 10px; font-size: .85rem; }
-.kb-search { flex: 0 1 200px; min-width: 140px; }
+.kb-filters { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; }
+.ui select.ui-input.kb-filter-sel { width: auto; min-width: 122px; height: 38px; min-height: 38px; margin: 0; padding: 0 32px 0 11px; font-size: .85rem; line-height: 36px; flex-shrink: 0; }
+.kb-search { flex: 0 1 190px; min-width: 130px; }
+.kb-search > svg { top: 50%; transform: translateY(-50%); left: 11px; width: 15px; height: 15px; }
+.ui .kb-search > .ui-input { height: 38px; min-height: 38px; margin: 0; padding-left: 34px; font-size: .86rem; }
 .kb-stage-tabs { display: none; }
 .kc-chip.ok { background: color-mix(in srgb, var(--ok, #10b981) 14%, transparent); color: var(--ok, #10b981); }
 .kc-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -1388,7 +1390,7 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 .kp-task-meta { display: flex; flex-wrap: wrap; gap: 6px; }
 .kp-task-meta:empty { display: none; }
 .kp-stage-badge { display: none; flex-shrink: 0; }
-.kp-status-select { width: auto; min-width: 106px; max-width: 136px; min-height: 32px; padding: 2px 8px; font-size: .8rem; flex-shrink: 0; }
+.ui select.ui-input.kp-status-select { width: auto; min-width: 106px; max-width: 136px; height: 32px; min-height: 32px; margin: 0; padding: 0 28px 0 9px; font-size: .8rem; line-height: 30px; flex-shrink: 0; }
 .kp-focus-bar { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .kp-focus-top { display: flex; align-items: center; gap: 10px; }
 .kp-focus-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
@@ -1400,25 +1402,24 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
   /* หัวหน้าจอมือถือ: จบในแถวเดียว ไม่ทับกัน */
   .kb-head { flex-wrap: nowrap !important; }
   .kb-head > h1 { font-size: 1.25rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #kanbanPermsBtn span,
-  #editKanbanBoardBtn span { display: none; }
+  #kanbanPermsBtn span { display: none; }
   #kanbanPermsBtn,
   #editKanbanBoardBtn { min-width: 38px; padding: 0 10px; justify-content: center; }
 
-  /* แถวเลือกโปรเจกต์: dropdown เต็มพื้นที่ + ปุ่มสร้างโปรเจกต์กะทัดรัด */
-  .kb-proj-row { gap: 6px; margin: 10px 0 8px; }
-  .kb-proj-picker { flex: 1 1 auto; }
-  .kb-proj-picker > select { font-size: 14px !important; min-height: 38px; }
-  .kb-proj-row > .ui-btn { min-height: 38px; padding: 0 10px; font-size: .82rem; }
+  /* แถบควบคุมบนมือถือ: เรียง 3 แถวตรงแนว 38px เท่ากันทุกชิ้น ไม่มีชิ้นไหนเบี้ยว */
+  .kb-toolbar { flex-direction: column; align-items: stretch; gap: 8px; margin: 10px 0; }
+  .kb-proj-row { width: 100%; gap: 6px; }
+  .kb-proj-picker { flex: 1 1 auto; width: auto; }
+  .ui .kb-proj-picker > select.ui-input { font-size: 14px !important; height: 38px; min-height: 38px; margin: 0; }
+  .kb-proj-row > .ui-btn { height: 38px; min-height: 38px; padding: 0 10px; font-size: .82rem; }
 
-  /* แถบสลับ กระดาน | รายบุคคล (50/50) + ตัวกรอง+ค้นหา 1 แถว */
-  .kb-controls-bar { flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 10px; }
-  .kb-seg { display: flex; width: 100%; }
-  .kb-seg > button { flex: 1; text-align: center; min-height: 36px; }
-  .kb-filters { display: flex; flex-wrap: nowrap; gap: 6px; justify-content: stretch; }
-  .kb-filter-sel { flex: 0 0 128px; min-width: 0; font-size: 13px !important; min-height: 36px; padding: 4px 8px; }
+  .kb-seg { display: flex; width: 100%; height: 38px; }
+  .kb-seg > button { flex: 1; text-align: center; height: 30px; min-height: 30px; }
+
+  .kb-filters { display: flex; flex-wrap: nowrap; gap: 6px; margin-left: 0; width: 100%; }
+  .ui select.ui-input.kb-filter-sel { flex: 0 0 112px; min-width: 0; font-size: 13px !important; height: 38px; min-height: 38px; margin: 0; padding: 0 28px 0 10px; }
   .kb-search { flex: 1 1 auto; min-width: 0; }
-  .kb-search > input { font-size: 14px !important; min-height: 36px; }
+  .ui .kb-search > .ui-input { font-size: 14px !important; height: 38px; min-height: 38px; margin: 0; }
 
   /* แท็บคอลัมน์บนมือถือ (รอทำ / กำลังทำ / เสร็จแล้ว) -> แสดงทีละคอลัมน์เต็มจอ 100% ไม่งง ไม่ตัดขอบ */
   .kb-stage-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; margin-bottom: 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }

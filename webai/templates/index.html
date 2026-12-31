@@ -146,7 +146,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=24')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=25')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -225,7 +225,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20270101h" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270101i" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
@@ -1681,26 +1681,25 @@
                 <button type="button" class="ui-btn main" id="addKanbanCardBtn" onclick="openKanbanCard()"><i data-lucide="plus"></i>เพิ่มงาน</button>
               </div>
             </header>
-            <div class="kb-proj-row">
-              <div class="kb-proj-picker">
-                <i data-lucide="folder-kanban" id="kbProjIcon"></i>
-                <select id="kanbanBoardSelect" class="ui-input" aria-label="เลือกโปรเจกต์หรือกระดาน" onchange="selectKanbanBoard(this.value)"></select>
+            <div class="kb-toolbar">
+              <div class="kb-proj-row">
+                <div class="kb-proj-picker">
+                  <i data-lucide="folder-kanban" id="kbProjIcon"></i>
+                  <select id="kanbanBoardSelect" class="ui-input" aria-label="เลือกโปรเจกต์หรือกระดาน" onchange="selectKanbanBoard(this.value)"></select>
+                </div>
+                <button type="button" class="ui-btn hidden" id="editKanbanBoardBtn" onclick="openKanbanBoardModal(_activeKanbanBoardId)" title="ตั้งค่าโปรเจกต์และสมาชิก"><i data-lucide="settings-2"></i></button>
+                <button type="button" class="ui-btn hidden" id="addKanbanBoardBtn" onclick="openKanbanBoardModal()" title="สร้างโปรเจกต์ใหม่"><i data-lucide="plus"></i><span>โปรเจกต์</span></button>
               </div>
-              <button type="button" class="ui-btn hidden" id="editKanbanBoardBtn" onclick="openKanbanBoardModal(_activeKanbanBoardId)" title="ตั้งค่าโปรเจกต์และสมาชิก"><i data-lucide="settings-2"></i><span>สมาชิก</span></button>
-              <button type="button" class="ui-btn hidden" id="addKanbanBoardBtn" onclick="openKanbanBoardModal()" title="สร้างโปรเจกต์ใหม่"><i data-lucide="plus"></i><span>โปรเจกต์</span></button>
-            </div>
-            <div id="kanbanBoardBanner" class="kb-board-banner hidden"></div>
-            <div class="kb-controls-bar">
               <div class="kb-seg" id="kanbanViewTabs" role="tablist" aria-label="มุมมองกระดานงาน">
                 <button type="button" class="active" data-kview="board" role="tab" aria-selected="true" onclick="switchKanbanView('board')">กระดาน</button>
                 <button type="button" data-kview="people" role="tab" aria-selected="false" onclick="switchKanbanView('people')">รายบุคคล</button>
               </div>
               <div id="kanbanBoardFilters" class="kb-filters">
                 <select id="kanbanFilterSelect" class="ui-input kb-filter-sel" aria-label="กรองงาน" onchange="setKanbanFilter(this.value)">
-                  <option value="all">แสดง: ทั้งหมด</option>
-                  <option value="mine">เฉพาะงานของฉัน</option>
-                  <option value="high">เฉพาะสำคัญมาก</option>
-                  <option value="overdue">เฉพาะเลยกำหนด</option>
+                  <option value="all">ทั้งหมด</option>
+                  <option value="mine">งานของฉัน</option>
+                  <option value="high">สำคัญมาก</option>
+                  <option value="overdue">เลยกำหนด</option>
                 </select>
                 <div class="ui-search kb-search">
                   <i data-lucide="search"></i>
@@ -1708,6 +1707,7 @@
                 </div>
               </div>
             </div>
+            <div id="kanbanBoardBanner" class="kb-board-banner hidden"></div>
             <div id="kanbanMobileStageTabs" class="kb-stage-tabs" role="tablist" aria-label="เลือกสถานะงาน"></div>
             <div id="kanbanBoard"></div>
             <div id="kanbanPeopleView" class="hidden"></div>
