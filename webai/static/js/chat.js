@@ -4312,12 +4312,15 @@ async function loadHomePendingApprovals() {
     });
     (d.expenses || []).slice(0, 4).forEach(ex => {
       const amt = '฿' + new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(ex.amount || 0);
+      const who = ex.requester_name || ex.requester || '';
+      const subParts = [`ขอเบิกโดย ${who}`];
+      if (Number(ex.attachment_count) > 0) subParts.push(`หลักฐาน ${Number(ex.attachment_count)} ไฟล์`);
       rows.push(`
-        <button type="button" class="ui-row" onclick="showView('dashboard'); if (typeof switchTab === 'function') switchTab('approvals');">
+        <button type="button" class="ui-row" onclick="openExpenseApprovalDetail(${Number(ex.id)}, () => { loadHomePendingApprovals(); loadHomeMyRequests(); })">
           <span class="kp-ic g-money"><i data-lucide="wallet"></i></span>
           <span class="grow">
             <b>${escHtml(ex.title)} (${escHtml(amt)})</b>
-            <small>ขอเบิกโดย ${escHtml(ex.requester)}</small>
+            <small>${escHtml(subParts.join(' · '))}</small>
           </span>
           <span class="ui-tag warn">รออนุมัติเบิก</span>
         </button>`);
@@ -4351,7 +4354,6 @@ async function loadHomeMyRequests() {
       rejected: ['bad', 'ไม่อนุมัติ'],
       cancelled: ['', 'ยกเลิกแล้ว'],
     };
-    const canOpenFin = !!(state.isSuperAdmin || state.isOrgOwner || state.canViewFinancial);
     list.innerHTML = items.map(it => {
       const [tagCls, tagLbl] = STATUS_MAP[it.status] || ['', it.status || ''];
       if (it.kind === 'leave') {
@@ -4373,18 +4375,18 @@ async function loadHomeMyRequests() {
       }
       const amt = '฿' + new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(it.amount || 0);
       const metaParts = ['คำขอเบิกเงิน'];
+      if (Number(it.attachment_count) > 0) metaParts.push(`หลักฐาน ${Number(it.attachment_count)} ไฟล์`);
       if (it.status !== 'pending' && it.approver_name) metaParts.push(`โดย ${it.approver_name}`);
       if (it.note) metaParts.push(it.note);
-      const inner = `
-        <span class="kp-ic g-money"><i data-lucide="wallet"></i></span>
-        <span class="grow">
-          <b>${escHtml(it.title)} (${escHtml(amt)})</b>
-          <small>${escHtml(metaParts.filter(Boolean).join(' · '))}</small>
-        </span>
-        <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>`;
-      return canOpenFin
-        ? `<button type="button" class="ui-row wrap" onclick="showView('dashboard'); if (typeof switchTab === 'function') switchTab('approvals');">${inner}</button>`
-        : `<div class="ui-row wrap">${inner}</div>`;
+      return `
+        <button type="button" class="ui-row wrap" onclick="openExpenseApprovalDetail(${Number(it.id)}, loadHomeMyRequests)">
+          <span class="kp-ic g-money"><i data-lucide="wallet"></i></span>
+          <span class="grow">
+            <b>${escHtml(it.title)} (${escHtml(amt)})</b>
+            <small>${escHtml(metaParts.filter(Boolean).join(' · '))}</small>
+          </span>
+          <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>
+        </button>`;
     }).join('');
     if (typeof initIcons === 'function') initIcons();
   } catch {
@@ -4392,30 +4394,341 @@ async function loadHomeMyRequests() {
   }
 }
 
+function _fmtApprovalFileSize(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function _openApprovalImageLightbox(url, name) {
+  const box = document.createElement('div');
+  box.className = 'ui ui-modal wide';
+  box.style.zIndex = '10050';
+  box.innerHTML = `
+    <div role="dialog" aria-modal="true" aria-label="${escHtml(name || 'ดูรูปหลักฐาน')}" style="background:var(--surface,#161b22);border:1px solid var(--border,#2d333b);border-radius:14px;max-width:92vw;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;width:min(860px,92vw)">
+      <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border,#2d333b)">
+        <span style="font-weight:600;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(name || 'รูปหลักฐาน')}</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+          <a class="ui-btn" href="${escHtml(url)}?download=1" download="${escHtml(name || 'receipt')}" style="text-decoration:none"><i data-lucide="download"></i>ดาวน์โหลด</a>
+          <a class="ui-btn" href="${escHtml(url)}" target="_blank" rel="noopener" style="text-decoration:none"><i data-lucide="external-link"></i>เปิดแท็บใหม่</a>
+          <button type="button" class="ui-icon" data-close aria-label="ปิด"><i data-lucide="x"></i></button>
+        </div>
+      </header>
+      <div style="padding:16px;overflow:auto;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);flex:1;min-height:240px">
+        <img src="${escHtml(url)}" alt="${escHtml(name || 'หลักฐาน')}" style="max-width:100%;max-height:74vh;object-fit:contain;border-radius:8px">
+      </div>
+    </div>`;
+  const close = () => { document.removeEventListener('keydown', onKey); box.remove(); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  box.addEventListener('click', (e) => { if (e.target === box) close(); });
+  box.querySelector('[data-close]').onclick = close;
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(box);
+  if (typeof initIcons === 'function') initIcons();
+}
+
 function openExpenseClaimModal() {
   if (_isModuleDisabled('dashboard')) {
     toast('องค์กรนี้ปิดใช้งานโมดูลการเงินและเบิกเงิน', 'warning');
     return;
   }
-  openFormModal('ส่งคำขอเบิกเงิน', `
+  const MAX_FILES = 5;
+  const MAX_BYTES = 10 * 1024 * 1024;
+  const ALLOWED_RE = /\.(jpe?g|png|webp|gif|pdf|docx|xlsx|csv|txt)$/i;
+  const selectedFiles = [];
+  const previewUrls = new Map();
+
+  const form = openFormModal('ส่งคำขอเบิกเงิน', `
     <label>รายการที่ขอเบิก<input class="ui-input" name="title" required maxlength="120" placeholder="เช่น ค่าเดินทางพบลูกค้า, ค่าอุปกรณ์สำนักงาน"></label>
     <label>จำนวนเงิน (บาท)<input class="ui-input" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" max="10000000" required placeholder="0.00"></label>
-    <label>รายละเอียด / เลขที่ใบเสร็จ (ถ้ามี)<textarea class="ui-input" name="detail" rows="3" maxlength="500" placeholder="ระบุวันที่ ชื่อร้าน หรือหมายเหตุเพิ่มเติมให้ฝ่ายการเงินพิจารณา"></textarea></label>`,
+    <label>รายละเอียด / เลขที่ใบเสร็จ (ถ้ามี)<textarea class="ui-input" name="detail" rows="3" maxlength="500" placeholder="ระบุวันที่ ชื่อร้าน หรือหมายเหตุเพิ่มเติมให้ฝ่ายการเงินพิจารณา"></textarea></label>
+    <div class="exp-att-field" style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span style="font-size:.875rem;font-weight:500">หลักฐานประกอบการเบิก (ใบเสร็จ / สลิป / เอกสาร)</span>
+        <small id="expAttCounter" style="color:var(--muted,#8b949e)">0 / ${MAX_FILES} ไฟล์</small>
+      </div>
+      <input type="file" id="expClaimFileInput" multiple accept="image/jpeg,image/png,image/webp,image/gif,.pdf,.docx,.xlsx,.csv,.txt" style="display:none">
+      <button type="button" id="expClaimAddFileBtn" class="ui-btn" style="justify-content:center;border-style:dashed;width:100%">
+        <i data-lucide="paperclip"></i>เลือกไฟล์หลักฐาน (แนบได้สูงสุด ${MAX_FILES} ไฟล์ · ไฟล์ละไม่เกิน 10 MB)
+      </button>
+      <div id="expClaimFileList" style="display:flex;flex-direction:column;gap:6px"></div>
+      <small style="color:var(--muted,#8b949e)">รองรับ JPG, PNG, WebP, GIF, PDF, DOCX, XLSX, CSV, TXT — กดเลือกเพิ่มได้หลายครั้ง</small>
+    </div>`,
   async f => {
-    const v = Object.fromEntries(new FormData(f));
-    const amount = parseFloat(v.amount);
+    const title = (f.elements.title?.value || '').trim();
+    const amount = parseFloat(f.elements.amount?.value);
+    const detail = (f.elements.detail?.value || '').trim();
+    if (!title) throw new Error('กรุณาระบุรายการที่ขอเบิก');
     if (!amount || amount <= 0) throw new Error('กรุณาระบุจำนวนเงินมากกว่า 0 บาท');
-    await apiSend('/api/org/approvals', 'POST', {
-      title: (v.title || '').trim(),
-      amount,
-      detail: (v.detail || '').trim(),
-    });
-    toast('ส่งคำขอเบิกเงินแล้ว รอฝ่ายการเงินอนุมัติ', 'success');
+    const fd = new FormData();
+    fd.append('title', title);
+    fd.append('amount', String(amount));
+    fd.append('detail', detail);
+    selectedFiles.forEach(file => fd.append('files', file, file.name));
+    const res = await apiFetch('/api/org/approvals', { method: 'POST', body: fd });
+    if (res && res.ok === false) throw new Error(res.error || res.message || 'ส่งคำขอเบิกเงินไม่สำเร็จ');
+    previewUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch {} });
+    previewUrls.clear();
+    toast(selectedFiles.length
+      ? `ส่งคำขอเบิกเงินพร้อมหลักฐาน ${selectedFiles.length} ไฟล์แล้ว รอฝ่ายการเงินอนุมัติ`
+      : 'ส่งคำขอเบิกเงินแล้ว รอฝ่ายการเงินอนุมัติ', 'success');
     loadHomeMyRequests();
     loadHomePendingApprovals();
+    if (typeof loadExpApprovalsTab === 'function' && state.currentView === 'dashboard' && typeof expTab !== 'undefined' && expTab === 'approvals') {
+      loadExpApprovalsTab();
+    }
   }, { ok: 'ส่งคำขอเบิก' });
+
+  const fileInput = form.querySelector('#expClaimFileInput');
+  const addBtn = form.querySelector('#expClaimAddFileBtn');
+  const listEl = form.querySelector('#expClaimFileList');
+  const counterEl = form.querySelector('#expAttCounter');
+
+  const cleanupUrls = () => {
+    previewUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch {} });
+    previewUrls.clear();
+  };
+  form.querySelector('[data-close]')?.addEventListener('click', cleanupUrls);
+
+  const renderFiles = () => {
+    if (counterEl) counterEl.textContent = `${selectedFiles.length} / ${MAX_FILES} ไฟล์`;
+    if (addBtn) addBtn.disabled = selectedFiles.length >= MAX_FILES;
+    if (!listEl) return;
+    if (!selectedFiles.length) {
+      listEl.innerHTML = '';
+      return;
+    }
+    listEl.innerHTML = selectedFiles.map((file, idx) => {
+      const isImg = /^image\//i.test(file.type) || /\.(jpe?g|png|webp|gif)$/i.test(file.name);
+      let thumb = `<span style="width:36px;height:36px;border-radius:6px;background:var(--surface-2,rgba(255,255,255,.06));display:inline-flex;align-items:center;justify-content:center;flex-shrink:0"><i data-lucide="file-text" style="width:16px;height:16px"></i></span>`;
+      if (isImg) {
+        let u = previewUrls.get(file);
+        if (!u) { u = URL.createObjectURL(file); previewUrls.set(file, u); }
+        thumb = `<img src="${u}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px;flex-shrink:0;border:1px solid var(--border,#2d333b)">`;
+      }
+      return `
+        <div style="display:flex;align-items:center;gap:10px;padding:6px 10px;border:1px solid var(--border,#2d333b);border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03))">
+          ${thumb}
+          <div style="flex:1;min-width:0">
+            <div style="font-size:.85rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(file.name)}</div>
+            <small style="color:var(--muted,#8b949e)">${escHtml(_fmtApprovalFileSize(file.size))}</small>
+          </div>
+          <button type="button" class="ui-icon" data-rm-idx="${idx}" title="ลบไฟล์นี้" aria-label="ลบไฟล์นี้"><i data-lucide="x"></i></button>
+        </div>`;
+    }).join('');
+    listEl.querySelectorAll('[data-rm-idx]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.rmIdx);
+        const [removed] = selectedFiles.splice(idx, 1);
+        if (removed && previewUrls.has(removed)) {
+          try { URL.revokeObjectURL(previewUrls.get(removed)); } catch {}
+          previewUrls.delete(removed);
+        }
+        renderFiles();
+      };
+    });
+    if (typeof initIcons === 'function') initIcons();
+  };
+
+  if (addBtn && fileInput) {
+    addBtn.onclick = () => { if (selectedFiles.length < MAX_FILES) fileInput.click(); };
+    fileInput.onchange = () => {
+      const incoming = Array.from(fileInput.files || []);
+      fileInput.value = '';
+      for (const file of incoming) {
+        if (selectedFiles.length >= MAX_FILES) {
+          toast(`แนบหลักฐานได้สูงสุด ${MAX_FILES} ไฟล์ต่อคำขอ`, 'warning');
+          break;
+        }
+        if (!ALLOWED_RE.test(file.name)) {
+          toast(`ไฟล์ ${file.name} ไม่รองรับ (รองรับรูปภาพ, PDF, DOCX, XLSX, CSV, TXT)`, 'warning');
+          continue;
+        }
+        if (file.size <= 0) {
+          toast(`ไฟล์ ${file.name} ว่างเปล่า`, 'warning');
+          continue;
+        }
+        if (file.size > MAX_BYTES) {
+          toast(`ไฟล์ ${file.name} มีขนาดเกิน 10 MB`, 'warning');
+          continue;
+        }
+        if (selectedFiles.some(x => x.name === file.name && x.size === file.size)) continue;
+        selectedFiles.push(file);
+      }
+      renderFiles();
+    };
+  }
 }
 window.openExpenseClaimModal = openExpenseClaimModal;
+
+async function openExpenseApprovalDetail(reqId, onUpdated) {
+  if (!reqId) return;
+  let data;
+  try {
+    data = await apiFetch(`/api/org/approvals/${Number(reqId)}`);
+    if (!data || data.ok === false || !data.request) {
+      toast((data && (data.error || data.message)) || 'ไม่สามารถเปิดรายละเอียดคำขอเบิกเงินได้', 'error');
+      return;
+    }
+  } catch (e) {
+    toast(e.message || 'ไม่สามารถเปิดรายละเอียดคำขอเบิกเงินได้', 'error');
+    return;
+  }
+
+  const r = data.request;
+  const stMap = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
+  const [tagCls, tagLbl] = stMap[r.status] || ['', r.status || ''];
+  const amtFmt = `฿${Number(r.amount || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmtDt = ts => {
+    if (!ts) return '';
+    try {
+      const d = typeof serverDate === 'function' ? serverDate(ts) : new Date(ts);
+      return isNaN(d) ? ts : d.toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+    } catch { return ts; }
+  };
+  const atts = Array.isArray(r.attachments) ? r.attachments : [];
+  const imgAtts = atts.filter(a => a.is_image);
+  const docAtts = atts.filter(a => !a.is_image);
+
+  const imgGridHtml = imgAtts.length ? `
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-bottom:${docAtts.length ? '10px' : '0'}">
+      ${imgAtts.map((a, i) => `
+        <div style="border:1px solid var(--border,#2d333b);border-radius:10px;overflow:hidden;background:var(--surface-2,rgba(255,255,255,.03));display:flex;flex-direction:column">
+          <button type="button" data-preview-img="${i}" style="border:0;padding:0;background:rgba(0,0,0,.25);cursor:pointer;display:block;width:100%;aspect-ratio:4/3;overflow:hidden" title="คลิกเพื่อขยายดูรูปเต็ม">
+            <img src="${escHtml(a.url)}" alt="${escHtml(a.name)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block">
+          </button>
+          <div style="padding:7px 9px;display:flex;align-items:center;gap:6px">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:.78rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(a.name)}">${escHtml(a.name)}</div>
+              <small style="color:var(--muted,#8b949e);font-size:.72rem">${escHtml(_fmtApprovalFileSize(a.size))}</small>
+            </div>
+            <a class="ui-icon" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}" title="ดาวน์โหลด" style="text-decoration:none;flex-shrink:0"><i data-lucide="download"></i></a>
+          </div>
+        </div>`).join('')}
+    </div>` : '';
+
+  const docListHtml = docAtts.length ? `
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${docAtts.map(a => `
+        <div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border,#2d333b);border-radius:10px;background:var(--surface-2,rgba(255,255,255,.03));flex-wrap:wrap">
+          <span style="width:34px;height:34px;border-radius:8px;background:var(--surface,rgba(255,255,255,.05));display:inline-flex;align-items:center;justify-content:center;flex-shrink:0"><i data-lucide="file-text" style="width:16px;height:16px"></i></span>
+          <div style="flex:1;min-width:140px">
+            <div style="font-size:.86rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(a.name)}">${escHtml(a.name)}</div>
+            <small style="color:var(--muted,#8b949e)">${escHtml(_fmtApprovalFileSize(a.size))}</small>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            ${a.is_pdf ? `<a class="ui-btn" href="${escHtml(a.url)}" target="_blank" rel="noopener" style="text-decoration:none"><i data-lucide="external-link"></i>เปิดดู</a>` : ''}
+            <a class="ui-btn" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}" style="text-decoration:none"><i data-lucide="download"></i>ดาวน์โหลด</a>
+          </div>
+        </div>`).join('')}
+    </div>` : '';
+
+  const requesterLabel = r.requester_name && r.requester_name !== r.requester
+    ? `${r.requester_name} (${r.requester})`
+    : (r.requester_name || r.requester || '-');
+  const approverLabel = r.approver_name || r.approver || '';
+  const isOwnPending = r.status === 'pending' && !r.can_decide && state.user && String(r.requester || '').toLowerCase() === String(state.user).toLowerCase();
+
+  const modal = document.createElement('div');
+  modal.className = 'ui ui-modal wide';
+  modal.innerHTML = `
+    <div role="dialog" aria-modal="true" aria-label="รายละเอียดคำขอเบิกเงิน" style="background:var(--surface,#161b22);border:1px solid var(--border,#2d333b);border-radius:14px;width:min(680px,94vw);max-height:90vh;display:flex;flex-direction:column;overflow:hidden">
+      <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border,#2d333b)">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <h2 style="margin:0;font-size:1.05rem;font-weight:600">รายละเอียดคำขอเบิกเงิน</h2>
+          <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>
+        </div>
+        <button type="button" class="ui-icon" data-close aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div class="body" style="padding:18px;overflow-y:auto;display:flex;flex-direction:column;gap:16px">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--border,#2d333b)">
+          <div style="min-width:0;flex:1">
+            <div style="font-size:1.05rem;font-weight:600;margin-bottom:4px;word-break:break-word">${escHtml(r.title || 'คำขอเบิกเงิน')}</div>
+            <div style="font-size:.84rem;color:var(--muted,#8b949e);display:flex;flex-wrap:wrap;gap:6px 12px">
+              <span>ผู้ขอเบิก: <strong style="color:var(--text,#e6edf3);font-weight:500">${escHtml(requesterLabel)}</strong></span>
+              ${r.created_at ? `<span>ยื่นเมื่อ: ${escHtml(fmtDt(r.created_at))}</span>` : ''}
+            </div>
+          </div>
+          <div style="text-align:right;flex-shrink:0">
+            <small style="display:block;color:var(--muted,#8b949e);font-size:.76rem">ยอดขอเบิก</small>
+            <strong style="font-size:1.3rem;font-variant-numeric:tabular-nums">${escHtml(amtFmt)}</strong>
+          </div>
+        </div>
+
+        ${r.detail ? `
+          <div>
+            <div style="font-size:.82rem;color:var(--muted,#8b949e);margin-bottom:6px">รายละเอียด / เลขที่ใบเสร็จ</div>
+            <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border,#2d333b);background:var(--surface-2,rgba(255,255,255,.03));white-space:pre-wrap;font-size:.9rem;line-height:1.5;word-break:break-word">${escHtml(r.detail)}</div>
+          </div>` : ''}
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <span style="font-size:.84rem;font-weight:600;display:inline-flex;align-items:center;gap:6px"><i data-lucide="paperclip" style="width:15px;height:15px"></i>หลักฐานแนบ (${atts.length} ไฟล์)</span>
+          </div>
+          ${atts.length
+            ? `${imgGridHtml}${docListHtml}`
+            : '<p class="ui-empty" style="margin:0;padding:14px">ไม่มีไฟล์หลักฐานแนบมากับคำขอนี้</p>'}
+        </div>
+
+        ${(approverLabel || r.note || r.sheet_logged) ? `
+          <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border,#2d333b);background:var(--surface-2,rgba(255,255,255,.02));font-size:.85rem;display:flex;flex-direction:column;gap:4px">
+            ${approverLabel ? `<div>พิจารณาโดย: <strong>${escHtml(approverLabel)}</strong>${r.decided_at ? ` · ${escHtml(fmtDt(r.decided_at))}` : ''}</div>` : ''}
+            ${r.note ? `<div>หมายเหตุ: ${escHtml(r.note)}</div>` : ''}
+            ${r.sheet_logged ? `<div style="color:var(--muted,#8b949e)">บันทึกลง Google Sheets แล้ว</div>` : ''}
+          </div>` : ''}
+
+        ${r.can_decide ? `
+          <div style="padding-top:4px;border-top:1px solid var(--border,#2d333b);display:flex;flex-direction:column;gap:8px">
+            <label style="font-size:.84rem;color:var(--muted,#8b949e);display:flex;flex-direction:column;gap:6px">
+              หมายเหตุประกอบการพิจารณา (ไม่บังคับ)
+              <input type="text" id="expDetailDecideNote" class="ui-input" maxlength="300" placeholder="เช่น ตรวจสอบใบเสร็จถูกต้องแล้ว / ขอใบกำกับภาษีเพิ่มเติม">
+            </label>
+          </div>` : ''}
+      </div>
+      <footer style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;border-top:1px solid var(--border,#2d333b);flex-wrap:wrap">
+        <span style="font-size:.82rem;color:var(--muted,#8b949e)">${isOwnPending ? 'คำขอของคุณ · รอผู้มีสิทธิ์ท่านอื่นพิจารณาอนุมัติ' : ''}</span>
+        <div style="display:flex;gap:8px;margin-left:auto">
+          ${r.can_decide
+            ? `<button type="button" class="ui-btn danger" data-decide="reject">ไม่อนุมัติ</button><button type="button" class="ui-btn main" data-decide="approve">อนุมัติ</button>`
+            : `<button type="button" class="ui-btn" data-close>ปิด</button>`}
+        </div>
+      </footer>
+    </div>`;
+
+  const close = () => { document.removeEventListener('keydown', onKey); modal.remove(); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  modal.querySelectorAll('[data-close]').forEach(b => { b.onclick = close; });
+  modal.querySelectorAll('[data-preview-img]').forEach(btn => {
+    btn.onclick = () => {
+      const att = imgAtts[Number(btn.dataset.previewImg)];
+      if (att) _openApprovalImageLightbox(att.url, att.name);
+    };
+  });
+  modal.querySelectorAll('[data-decide]').forEach(btn => {
+    btn.onclick = async () => {
+      const decision = btn.dataset.decide;
+      const note = (modal.querySelector('#expDetailDecideNote')?.value || '').trim();
+      modal.querySelectorAll('[data-decide]').forEach(b => { b.disabled = true; });
+      try {
+        await apiSend(`/api/org/approvals/${Number(r.id)}/decide`, 'POST', { decision, note });
+        toast(decision === 'approve' ? 'อนุมัติคำขอเบิกเงินแล้ว' : 'บันทึกไม่อนุมัติคำขอแล้ว', 'success');
+        close();
+        loadHomePendingApprovals();
+        loadHomeMyRequests();
+        if (typeof onUpdated === 'function') onUpdated();
+      } catch (e) {
+        toast(e.message || 'บันทึกไม่สำเร็จ', 'error');
+        modal.querySelectorAll('[data-decide]').forEach(b => { b.disabled = false; });
+      }
+    };
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(modal);
+  if (typeof initIcons === 'function') initIcons();
+}
+window.openExpenseApprovalDetail = openExpenseApprovalDetail;
 
 async function loadHomeMyKanbanTasks() {
   if (_isModuleDisabled('kanban')) {

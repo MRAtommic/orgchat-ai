@@ -179,3 +179,139 @@ def test_manual_meeting_notes_create_and_visibility(env):
     # Org B cannot view Org A's meeting
     c_b, _ = _client("pk_owner", org_b, "admin")
     assert c_b.get(f"/api/meetings/{m['id']}").status_code == 404
+
+
+def test_expense_claim_multi_attachments_and_rbac(env):
+    import io
+
+    org_a, org_b = env["org_a"], env["org_b"]
+    org_security.set_disabled_modules(org_a, [], "cm_owner")
+
+    c_emp, h_emp_json = _client("cm_emp", org_a)
+    h_emp_mp = {"X-CSRF-Token": h_emp_json["X-CSRF-Token"]}
+
+    # Minimal valid PNG & PDF payloads
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 16
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+
+    # 1. Disallowed extension (.html) -> 400
+    r_bad_ext = c_emp.post(
+        "/api/org/approvals",
+        data={
+            "title": "Bad file",
+            "amount": "100",
+            "files": [(io.BytesIO(b"<html><script>alert(1)</script></html>"), "evil.html")],
+        },
+        headers=h_emp_mp,
+        content_type="multipart/form-data",
+    )
+    assert r_bad_ext.status_code == 400
+
+    # 2. Spoofed magic bytes (EXE renamed to .png) -> 400
+    r_spoof = c_emp.post(
+        "/api/org/approvals",
+        data={
+            "title": "Spoof PNG",
+            "amount": "100",
+            "files": [(io.BytesIO(b"MZ\x90\x00fake-exe"), "slip.png")],
+        },
+        headers=h_emp_mp,
+        content_type="multipart/form-data",
+    )
+    assert r_spoof.status_code == 400
+
+    # 3. Exceeds max 5 files -> 400
+    r_too_many = c_emp.post(
+        "/api/org/approvals",
+        data={
+            "title": "Too many files",
+            "amount": "100",
+            "files": [(io.BytesIO(png_bytes), f"r{i}.png") for i in range(6)],
+        },
+        headers=h_emp_mp,
+        content_type="multipart/form-data",
+    )
+    assert r_too_many.status_code == 400
+
+    # 4. Valid multi-file upload (PNG slip + PDF invoice) -> 201
+    r_ok = c_emp.post(
+        "/api/org/approvals",
+        data={
+            "title": "ค่าเดินทางสัมมนา (มีใบเสร็จ)",
+            "amount": "4545",
+            "detail": "ใบเสร็จ Grab + ใบกำกับภาษีโรงแรม",
+            "files": [
+                (io.BytesIO(png_bytes), "grab_slip.png"),
+                (io.BytesIO(pdf_bytes), "hotel_invoice.pdf"),
+            ],
+        },
+        headers=h_emp_mp,
+        content_type="multipart/form-data",
+    )
+    assert r_ok.status_code == 201
+    body = r_ok.get_json()
+    req_id = body["id"]
+    req_data = body["request"]
+    assert req_data["attachment_count"] == 2
+    assert len(req_data["attachments"]) == 2
+    assert req_data["attachments"][0]["name"] == "grab_slip.png"
+    assert req_data["attachments"][0]["is_image"] is True
+    assert req_data["attachments"][1]["name"] == "hotel_invoice.pdf"
+    assert req_data["attachments"][1]["is_pdf"] is True
+    # Ensure internal disk filename is never exposed
+    assert all("stored_name" not in a for a in req_data["attachments"])
+    # Requester cannot self-approve
+    assert req_data["can_decide"] is False
+
+    # 5. Home endpoints reflect attachment_count == 2
+    my_req = c_emp.get("/api/home/my-requests").get_json()
+    matched_my = [x for x in my_req["expenses"] if x["id"] == req_id]
+    assert matched_my and matched_my[0]["attachment_count"] == 2
+
+    c_own, h_own = _client("cm_owner", org_a, "admin")
+    pend = c_own.get("/api/home/pending-approvals").get_json()
+    matched_pend = [x for x in pend["expenses"] if x["id"] == req_id]
+    assert matched_pend and matched_pend[0]["attachment_count"] == 2
+
+    # 6. Requester & Owner can view detail + files with nosniff header
+    for client_u, expected_can_decide in ((c_emp, False), (c_own, True)):
+        det = client_u.get(f"/api/org/approvals/{req_id}")
+        assert det.status_code == 200
+        det_j = det.get_json()["request"]
+        assert det_j["can_decide"] is expected_can_decide
+        assert det_j["attachment_count"] == 2
+
+        f0 = client_u.get(f"/api/org/approvals/{req_id}/files/0")
+        assert f0.status_code == 200
+        assert f0.data == png_bytes
+        assert f0.headers.get("X-Content-Type-Options") == "nosniff"
+
+        f1 = client_u.get(f"/api/org/approvals/{req_id}/files/1")
+        assert f1.status_code == 200
+        assert f1.data == pdf_bytes
+        assert f1.headers.get("X-Content-Type-Options") == "nosniff"
+
+    # 7. Unrelated plain member in same org -> 403 on detail & file
+    c_other, _ = _client("cm_noclaim", org_a)
+    assert c_other.get(f"/api/org/approvals/{req_id}").status_code == 403
+    assert c_other.get(f"/api/org/approvals/{req_id}/files/0").status_code == 403
+
+    # 8. User in Org B -> 404 on detail & file (strict tenant isolation)
+    c_b, _ = _client("pk_owner", org_b, "admin")
+    assert c_b.get(f"/api/org/approvals/{req_id}").status_code == 404
+    assert c_b.get(f"/api/org/approvals/{req_id}/files/0").status_code == 404
+
+    # 9. Out-of-range file index -> 404
+    assert c_own.get(f"/api/org/approvals/{req_id}/files/99").status_code == 404
+
+    # 10. Owner approves with note -> reflected in detail
+    r_dec = c_own.post(
+        f"/api/org/approvals/{req_id}/decide",
+        json={"decision": "approve", "note": "ตรวจใบเสร็จครบถ้วนแล้ว"},
+        headers=h_own,
+    )
+    assert r_dec.status_code == 200
+    det_after = c_emp.get(f"/api/org/approvals/{req_id}").get_json()["request"]
+    assert det_after["status"] == "approved"
+    assert det_after["note"] == "ตรวจใบเสร็จครบถ้วนแล้ว"
+    assert det_after["can_decide"] is False

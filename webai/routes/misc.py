@@ -565,12 +565,30 @@ def home_pending_approvals():
                 if (req.get("requester") or "").strip().lower() != username.strip().lower()
             ]
             expense_count = len(all_pending)
+            req_names = {}
+            if all_pending:
+                conn_e = database._get_conn()
+                try:
+                    for rq_u in {r.get("requester") for r in all_pending[:6] if r.get("requester")}:
+                        row_u = conn_e.execute(
+                            "SELECT display_name FROM user_profiles WHERE LOWER(username) = LOWER(?) LIMIT 1",
+                            (rq_u,),
+                        ).fetchone()
+                        if row_u and row_u[0]:
+                            req_names[rq_u.lower()] = row_u[0]
+                except Exception:
+                    pass
+                finally:
+                    conn_e.close()
             for req in all_pending[:6]:
+                rq = req.get("requester") or ""
                 expenses.append({
                     "id": req.get("id"),
-                    "requester": req.get("requester") or "",
+                    "requester": rq,
+                    "requester_name": req_names.get(rq.lower(), rq) if rq else "",
                     "title": (req.get("title") or "คำขอเบิกเงิน")[:80],
                     "amount": float(req.get("amount") or 0),
+                    "attachment_count": len(req.get("attachments") or []),
                     "created_at": req.get("created_at") or "",
                 })
         except Exception as e:
@@ -694,11 +712,13 @@ def home_my_requests():
                         "kind": "expense",
                         "id": req.get("id"),
                         "title": (req.get("title") or "คำขอเบิกเงิน")[:80],
+                        "detail": (req.get("detail") or "")[:120],
                         "amount": float(req.get("amount") or 0),
                         "status": (req.get("status") or "pending").lower(),
                         "approver": app_u,
                         "approver_name": approver_names.get(app_u.lower(), app_u) if app_u else "",
                         "note": (req.get("note") or "")[:100],
+                        "attachment_count": len(req.get("attachments") or []),
                         "timestamp": str(req.get("decided_at") or req.get("created_at") or ""),
                     })
             except Exception as e:

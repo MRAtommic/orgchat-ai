@@ -11,14 +11,29 @@ async function loadOrgApprovals() {
     return inCard(`
     <header><div><h2>คำขอเบิกเงิน</h2><small>พนักงานขอเบิกได้โดยพิมพ์ใน LINE เช่น เบิก 500 ค่าเดินทาง</small></div></header>
     ${requests.length ? numbers([['รออนุมัติ', `${wait.length} คำขอ`], ['ยอดที่รออนุมัติ', orgBaht(wait.reduce((t, r) => t + Number(r.amount || 0), 0))], ['อนุมัติแล้ว', `${requests.filter(r => r.status === 'approved').length} คำขอ`]]) : ''}
-    <div class="ui-list">${requests.map(r => `
+    <div class="ui-list">${requests.map(r => {
+      const attCnt = Number(r.attachment_count || (r.attachments && r.attachments.length) || 0);
+      const meta = [
+        r.requester_name || orgName(r.requester),
+        r.created_at && shortTime(r.created_at),
+        attCnt > 0 && `หลักฐาน ${attCnt} ไฟล์`,
+        r.approver && `พิจารณาโดย ${r.approver_name || orgName(r.approver)}`,
+        r.sheet_logged && 'ลงชีตแล้ว',
+      ].filter(Boolean).join(' · ');
+      const actionHtml = r.status === 'pending'
+        ? (r.can_decide
+          ? `<button type="button" class="ui-btn danger" onclick="decideApproval(${Number(r.id)}, 'reject')">ไม่อนุมัติ</button><button type="button" class="ui-btn" onclick="decideApproval(${Number(r.id)}, 'approve')">อนุมัติ</button>`
+          : `<span class="ui-tag">คำขอของคุณ · รอผู้อื่นอนุมัติ</span>`)
+        : `<span class="ui-tag ${(status[r.status] || [''])[0]}">${escHtml((status[r.status] || ['', r.status])[1])}</span>`;
+      return `
       <div class="ui-row wrap om-req">
         ${personAvatar(orgPerson(r.requester))}
-        <span class="grow"><b>${escHtml(r.title)}</b><small>${escHtml([orgName(r.requester), r.created_at && shortTime(r.created_at), r.approver && `พิจารณาโดย ${orgName(r.approver)}`, r.sheet_logged && 'ลงชีตแล้ว'].filter(Boolean).join(' · '))}</small></span>
+        <span class="grow" style="cursor:pointer" onclick="openExpenseApprovalDetail(${Number(r.id)}, loadOrgApprovals)"><b>${escHtml(r.title)}</b><small>${escHtml(meta)}</small></span>
         <b class="om-money">${orgBaht(r.amount)}</b>
-        ${r.status === 'pending' ? `<button type="button" class="ui-btn danger" onclick="decideApproval(${Number(r.id)}, 'reject')">ไม่อนุมัติ</button><button type="button" class="ui-btn" onclick="decideApproval(${Number(r.id)}, 'approve')">อนุมัติ</button>`
-    : `<span class="ui-tag ${(status[r.status] || [''])[0]}">${escHtml((status[r.status] || ['', r.status])[1])}</span>`}
-      </div>`).join('') || '<p class="ui-empty">ยังไม่มีคำขอเบิก<small>คำขอใหม่จะมารอให้อนุมัติที่นี่</small></p>'}</div>`);
+        <button type="button" class="ui-btn" onclick="openExpenseApprovalDetail(${Number(r.id)}, loadOrgApprovals)"><i data-lucide="${attCnt > 0 ? 'paperclip' : 'eye'}"></i>${attCnt > 0 ? `หลักฐาน (${attCnt})` : 'รายละเอียด'}</button>
+        ${actionHtml}
+      </div>`;
+    }).join('') || '<p class="ui-empty">ยังไม่มีคำขอเบิก<small>คำขอใหม่จะมารอให้อนุมัติที่นี่</small></p>'}</div>`);
   });
 }
 async function decideApproval(id, decision) {

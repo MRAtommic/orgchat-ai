@@ -42,9 +42,14 @@ def _ensure(conn):
             note TEXT DEFAULT '',
             decided_at DATETIME,
             sheet_logged INTEGER DEFAULT 0,
+            attachments TEXT DEFAULT '[]',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    try:
+        conn.execute("ALTER TABLE approval_requests ADD COLUMN attachments TEXT DEFAULT '[]'")
+    except Exception:
+        pass
     conn.execute("CREATE INDEX IF NOT EXISTS idx_approval_org_status ON approval_requests(org_id, status)")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS line_rich_menus (
@@ -256,14 +261,24 @@ def filter_categories_by_department(username: str, org_id, categories: list) -> 
 # ═════════════════════════ 2. คำขออนุมัติ ═════════════════════════
 def _row_to_req(r) -> dict:
     keys = ["id", "org_id", "kind", "requester", "title", "detail", "amount", "status",
-            "approver", "note", "decided_at", "sheet_logged", "created_at"]
-    return dict(zip(keys, r))
+            "approver", "note", "decided_at", "sheet_logged", "created_at", "attachments"]
+    d = dict(zip(keys, r))
+    raw_att = d.get("attachments")
+    if isinstance(raw_att, str):
+        try:
+            parsed = json.loads(raw_att)
+            d["attachments"] = parsed if isinstance(parsed, list) else []
+        except Exception:
+            d["attachments"] = []
+    elif not isinstance(raw_att, list):
+        d["attachments"] = []
+    return d
 
 
-_REQ_COLS = "id, org_id, kind, requester, title, detail, amount, status, approver, note, decided_at, sheet_logged, created_at"
+_REQ_COLS = "id, org_id, kind, requester, title, detail, amount, status, approver, note, decided_at, sheet_logged, created_at, COALESCE(attachments, '[]')"
 
 
-def create_request(org_id: int, requester: str, title: str, amount: float = 0, kind: str = "expense", detail: str = "") -> int:
+def create_request(org_id: int, requester: str, title: str, amount: float = 0, kind: str = "expense", detail: str = "", attachments: list = None) -> int:
     title = (title or "").strip()[:200]
     if not title:
         raise ValueError("ต้องระบุรายละเอียดคำขอ")
@@ -273,12 +288,13 @@ def create_request(org_id: int, requester: str, title: str, amount: float = 0, k
         raise ValueError("จำนวนเงินไม่ถูกต้อง")
     if amount < 0 or amount > 100_000_000:
         raise ValueError("จำนวนเงินไม่ถูกต้อง")
+    att_json = json.dumps(attachments if isinstance(attachments, list) else [], ensure_ascii=False)
     conn = _get_conn()
     try:
         _ensure(conn)
         cur = conn.execute(
-            "INSERT INTO approval_requests (org_id, kind, requester, title, detail, amount) VALUES (?,?,?,?,?,?)",
-            (int(org_id), kind, requester, title, (detail or "")[:1000], amount))
+            "INSERT INTO approval_requests (org_id, kind, requester, title, detail, amount, attachments) VALUES (?,?,?,?,?,?,?)",
+            (int(org_id), kind, requester, title, (detail or "")[:1000], amount, att_json))
         conn.commit()
         return cur.lastrowid
     finally:

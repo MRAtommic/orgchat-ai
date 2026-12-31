@@ -14,17 +14,30 @@ routes/org_admin.py — Organization security policy, member lifecycle and admin
 """
 import csv
 import io
+import mimetypes
+import os
 import re
 import secrets
 import string
+import uuid
 from datetime import datetime
+from pathlib import Path
 
-from flask import Blueprint, Response, jsonify, request, session
+from flask import Blueprint, Response, jsonify, request, send_file, session
 
 import database
 from db import org_security, org_features
-from routes.shared import qint
-from routes.shared import get_current_org_id, login_required, org_admin_required, get_client_ip
+from routes.shared import (
+    can_access_financial,
+    get_client_ip,
+    get_current_org_id,
+    is_effective_org_admin,
+    logger,
+    login_required,
+    org_admin_required,
+    qint,
+    validate_uploaded_file,
+)
 
 org_admin_bp = Blueprint("org_admin", __name__)
 
@@ -369,25 +382,115 @@ def usage_dashboard():
 
 
 # ───────────────────────── คำขออนุมัติ (เว็บ) ─────────────────────────
+_APPROVAL_MAX_FILES = 5
+_APPROVAL_MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB per file
+_APPROVAL_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+_APPROVAL_ALLOWED_EXTS = _APPROVAL_IMAGE_EXTS | {".pdf", ".docx", ".xlsx", ".csv", ".txt"}
+
+
+def _approval_upload_dir(org_id: int) -> Path:
+    base = Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parent.parent)
+    d = base / "uploads" / "approvals" / f"org_{int(org_id)}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _sanitize_approval_attachments(req: dict) -> list:
+    req_id = req.get("id")
+    raw = req.get("attachments") or []
+    out = []
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or f"file_{idx + 1}")[:180]
+        ext = os.path.splitext(name)[1].lower()
+        mime = str(item.get("mime") or mimetypes.guess_type(name)[0] or "application/octet-stream")
+        out.append({
+            "index": idx,
+            "name": name,
+            "size": int(item.get("size") or 0),
+            "mime": mime,
+            "is_image": ext in _APPROVAL_IMAGE_EXTS or mime.startswith("image/"),
+            "is_pdf": ext == ".pdf" or mime == "application/pdf",
+            "url": f"/api/org/approvals/{req_id}/files/{idx}",
+        })
+    return out
+
+
+def _enrich_approval_requests(reqs: list, org_id: int, viewer: str) -> list:
+    if not reqs:
+        return []
+    usernames = set()
+    for r in reqs:
+        if r.get("requester"):
+            usernames.add(str(r["requester"]).strip())
+        if r.get("approver"):
+            usernames.add(str(r["approver"]).strip())
+    display_map = {}
+    if usernames:
+        conn = database._get_conn()
+        try:
+            for u in usernames:
+                row = conn.execute(
+                    "SELECT display_name FROM user_profiles WHERE LOWER(username) = LOWER(?) LIMIT 1",
+                    (u,),
+                ).fetchone()
+                if row and row[0]:
+                    display_map[u.lower()] = row[0]
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    can_fin = bool(viewer and org_id and can_access_financial(org_id, viewer))
+    enriched = []
+    for r in reqs:
+        item = dict(r)
+        atts = _sanitize_approval_attachments(r)
+        req_u = str(r.get("requester") or "")
+        app_u = str(r.get("approver") or "")
+        item["attachments"] = atts
+        item["attachment_count"] = len(atts)
+        item["requester_name"] = display_map.get(req_u.lower(), req_u) if req_u else ""
+        item["approver_name"] = display_map.get(app_u.lower(), app_u) if app_u else ""
+        item["can_decide"] = bool(
+            can_fin
+            and (r.get("status") or "") == "pending"
+            and org_features.can_decide(org_id, viewer, r)
+        )
+        enriched.append(item)
+    return enriched
+
+
+def _can_view_approval(org_id: int, user: str, req: dict) -> bool:
+    if not org_id or not user or not req:
+        return False
+    if int(req.get("org_id") or 0) != int(org_id):
+        return False
+    if (req.get("requester") or "").strip().lower() == user.strip().lower():
+        return True
+    return bool(can_access_financial(org_id, user) or is_effective_org_admin(org_id, user))
+
+
 @org_admin_bp.route("/api/org/approvals", methods=["GET"])
 @login_required
 def list_approvals():
-    from routes.shared import can_access_financial
     org_id = get_current_org_id()
-    if not org_id or not can_access_financial(org_id, session.get("user")):
+    me = session.get("user")
+    if not org_id or not can_access_financial(org_id, me):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงคำขอเบิกเงิน (ต้องมีสิทธิ์การเงินและบัญชี)"}), 403
     status = request.args.get("status") or None
     if status and status not in ("pending", "approved", "rejected"):
         return jsonify({"ok": False, "error": "สถานะไม่ถูกต้อง"}), 400
-    return jsonify({"ok": True, "requests": org_features.list_requests(org_id, status)})
+    reqs = org_features.list_requests(org_id, status)
+    return jsonify({"ok": True, "requests": _enrich_approval_requests(reqs, org_id, me)})
 
 
 @org_admin_bp.route("/api/org/approvals", methods=["POST"])
 @login_required
 def create_approval_request():
-    """Allow any org member with can_claim_expense permission to submit an expense claim from web/mobile."""
-    from db import org_security
-    from routes.shared import is_effective_org_admin
+    """Allow any org member with can_claim_expense permission to submit an expense claim
+    (JSON or multipart/form-data with up to 5 evidence files) from web/mobile."""
     org_id = get_current_org_id()
     me = session.get("user")
     if not org_id or not me:
@@ -399,7 +502,8 @@ def create_approval_request():
         if perms.get("can_claim_expense") is False or perms.get("can_claim_expense") == 0:
             return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ยื่นคำขอเบิกเงินในองค์กรนี้"}), 403
 
-    data = request.get_json(silent=True) or {}
+    is_multipart = bool(request.files) or (request.content_type or "").lower().startswith("multipart/form-data")
+    data = request.form if is_multipart else (request.get_json(silent=True) or {})
     title = str(data.get("title") or "").strip()[:120]
     detail = str(data.get("detail") or "").strip()[:500]
     raw_amount = data.get("amount")
@@ -412,28 +516,146 @@ def create_approval_request():
     if not (0 < amount <= 10_000_000):
         return jsonify({"ok": False, "error": "จำนวนเงินต้องมากกว่า 0 และไม่เกิน 10,000,000 บาท"}), 400
 
-    req_id = org_features.create_request(org_id, me, title, amount, detail=detail, kind="expense")
+    # Validate & persist optional multi-file attachments (up to 5 files, 10 MB each)
+    uploaded_files = [
+        f for f in request.files.getlist("files")
+        if f and (f.filename or "").strip()
+    ] if is_multipart else []
+    if len(uploaded_files) > _APPROVAL_MAX_FILES:
+        return jsonify({"ok": False, "error": f"แนบหลักฐานได้สูงสุด {_APPROVAL_MAX_FILES} ไฟล์ต่อคำขอ"}), 400
+
+    validated_files = []
+    for f in uploaded_files:
+        orig_name = os.path.basename((f.filename or "").replace("\\", "/")).strip()[:160]
+        ext = os.path.splitext(orig_name)[1].lower()
+        if ext not in _APPROVAL_ALLOWED_EXTS:
+            return jsonify({
+                "ok": False,
+                "error": f"ไฟล์ {orig_name} ไม่รองรับ (รองรับรูปภาพ JPG/PNG/WebP/GIF, PDF, DOCX, XLSX, CSV, TXT)",
+            }), 400
+        f.stream.seek(0, os.SEEK_END)
+        size = f.stream.tell()
+        f.stream.seek(0)
+        if size <= 0:
+            return jsonify({"ok": False, "error": f"ไฟล์ {orig_name} ว่างเปล่า"}), 400
+        if size > _APPROVAL_MAX_FILE_BYTES:
+            return jsonify({"ok": False, "error": f"ไฟล์ {orig_name} มีขนาดเกิน 10 MB"}), 400
+        valid, err_msg = validate_uploaded_file(f.stream, orig_name)
+        if not valid:
+            return jsonify({"ok": False, "error": f"ไฟล์ {orig_name}: {err_msg}"}), 400
+        mime = mimetypes.guess_type(orig_name)[0] or f.mimetype or "application/octet-stream"
+        validated_files.append((f, orig_name, ext, size, mime))
+
+    saved_attachments = []
+    written_paths = []
+    if validated_files:
+        upload_dir = _approval_upload_dir(org_id)
+        try:
+            for f, orig_name, ext, size, mime in validated_files:
+                stored_name = f"{uuid.uuid4().hex}{ext}"
+                dest = upload_dir / stored_name
+                f.stream.seek(0)
+                f.save(str(dest))
+                written_paths.append(dest)
+                saved_attachments.append({
+                    "stored_name": stored_name,
+                    "name": orig_name,
+                    "size": int(size),
+                    "mime": mime,
+                })
+        except Exception as e:
+            for p in written_paths:
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            logger.error(f"create_approval_request save attachment error: {e}")
+            return jsonify({"ok": False, "error": "บันทึกไฟล์แนบไม่สำเร็จ กรุณาลองใหม่"}), 500
+
+    req_id = org_features.create_request(
+        org_id, me, title, amount, detail=detail, kind="expense", attachments=saved_attachments
+    )
     req_obj = org_features.get_request(req_id)
 
-    # Notify approvers (in-app + background LINE push) without blocking response
+    # Notify approvers (in-app) without blocking response
     try:
         import notification_db
         approvers = org_features.find_approvers(org_id, me) or []
         amt_fmt = f"{amount:,.2f}"
+        att_suffix = f" (แนบหลักฐาน {len(saved_attachments)} ไฟล์)" if saved_attachments else ""
         for ap in approvers[:10]:
             if ap.lower() != me.lower():
                 notification_db.add_notification(
                     ap, "system",
                     "คำขอเบิกเงินใหม่",
-                    f"{me} ขอเบิกเงิน {amt_fmt} บาท — {title}",
+                    f"{me} ขอเบิกเงิน {amt_fmt} บาท — {title}{att_suffix}",
                     link="#dashboard",
                     org_id=org_id,
                 )
     except Exception as _ne:
         logger.debug(f"create_approval_request notify skipped: {_ne}")
 
-    _audit("EXPENSE_CLAIM_CREATED", f"request={req_id} amount={amount:.2f}")
-    return jsonify({"ok": True, "id": req_id, "request": req_obj}), 201
+    _audit("EXPENSE_CLAIM_CREATED", f"request={req_id} amount={amount:.2f} files={len(saved_attachments)}")
+    enriched = _enrich_approval_requests([req_obj], org_id, me)[0] if req_obj else None
+    return jsonify({"ok": True, "id": req_id, "request": enriched}), 201
+
+
+@org_admin_bp.route("/api/org/approvals/<int:req_id>", methods=["GET"])
+@login_required
+def get_approval_detail(req_id):
+    org_id = get_current_org_id()
+    me = session.get("user")
+    req = org_features.get_request(req_id)
+    if not req or not org_id or int(req["org_id"]) != int(org_id):
+        return jsonify({"ok": False, "error": "ไม่พบคำขอเบิกเงินนี้"}), 404
+    if not _can_view_approval(org_id, me, req):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูรายละเอียดคำขอเบิกเงินนี้"}), 403
+    enriched = _enrich_approval_requests([req], org_id, me)[0]
+    return jsonify({"ok": True, "request": enriched})
+
+
+@org_admin_bp.route("/api/org/approvals/<int:req_id>/files/<int:file_idx>", methods=["GET"])
+@login_required
+def serve_approval_file(req_id, file_idx):
+    org_id = get_current_org_id()
+    me = session.get("user")
+    req = org_features.get_request(req_id)
+    if not req or not org_id or int(req["org_id"]) != int(org_id):
+        return jsonify({"ok": False, "error": "ไม่พบคำขอเบิกเงินนี้"}), 404
+    if not _can_view_approval(org_id, me, req):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เปิดดูเอกสารแนบนี้"}), 403
+
+    raw_atts = req.get("attachments") or []
+    if file_idx < 0 or file_idx >= len(raw_atts) or not isinstance(raw_atts[file_idx], dict):
+        return jsonify({"ok": False, "error": "ไม่พบเอกสารแนบที่ระบุ"}), 404
+
+    att = raw_atts[file_idx]
+    stored_name = os.path.basename(str(att.get("stored_name") or ""))
+    orig_name = str(att.get("name") or f"attachment_{file_idx + 1}")
+    if not stored_name:
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์เอกสารแนบ"}), 404
+
+    base_dir = _approval_upload_dir(org_id).resolve()
+    target = (base_dir / stored_name).resolve()
+    if target.parent != base_dir or not target.is_file():
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์เอกสารแนบบนเซิร์ฟเวอร์"}), 404
+
+    ext = target.suffix.lower()
+    mime = str(att.get("mime") or mimetypes.guess_type(orig_name)[0] or "application/octet-stream")
+    force_download = request.args.get("download") in ("1", "true", "yes")
+    inline_safe = (ext in _APPROVAL_IMAGE_EXTS or ext == ".pdf") and not force_download
+
+    resp = send_file(
+        str(target),
+        mimetype=mime,
+        as_attachment=not inline_safe,
+        download_name=orig_name,
+    )
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    if inline_safe:
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self' data:; style-src 'none'; script-src 'none'"
+    return resp
 
 
 @org_admin_bp.route("/api/org/approvals/<int:req_id>/decide", methods=["POST"])
