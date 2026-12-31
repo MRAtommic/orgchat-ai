@@ -938,7 +938,7 @@ try:
                         unames = database.get_all_usernames(org_id=org_id)
                         notification_db.notify_users(
                             unames, "daily_summary", "Daily Briefing",
-                            summary[:200], link="#feed"
+                            summary[:200], link="#feed", org_id=org_id,
                         )
                         batch_send_push_notification(unames, "Daily Briefing", summary[:120], url="/")
                         logger.info(f">>> Daily summary org={org_id} → {len(unames)} users")

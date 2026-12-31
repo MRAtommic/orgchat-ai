@@ -1579,16 +1579,29 @@ def process_line_event(event_data):
                     return "OK", 200
 
                 approver_display = approver_username or "ผู้ดูแลระบบ"
-                ok = database.update_leave_status(leave_id, status, approver_display, note="อนุมัติผ่าน LINE")
+                line_note = "อนุมัติผ่าน LINE" if status == "approved" else "ไม่อนุมัติผ่าน LINE"
+                ok = database.update_leave_status(leave_id, status, approver_display, note=line_note)
                 if ok:
                     line_approvals.log_leave_decision(leave, status, approver_display, leave_org_id)
-                    status_text = "อนุมัติ" if status == "approved" else "ปฏิเสธ"
-                    status_badge = "อนุมัติแล้ว ✅" if status == "approved" else "ปฏิเสธแล้ว ❌"
+                    status_text = "อนุมัติ" if status == "approved" else "ไม่อนุมัติ"
+                    status_badge = "อนุมัติแล้ว ✅" if status == "approved" else "ไม่อนุมัติ ❌"
                     reply_to_line(reply_token, f"✅ ดำเนินการ{status_text}คำขอลา #{leave_id} เรียบร้อยแล้วค่ะ!")
                     
-                    # Push notification to employee
+                    # In-app + LINE Push notification to employee
                     if leave:
                         emp_user = leave.get("username")
+                        try:
+                            import notification_db
+                            _ltype_map = {"sick": "ลาป่วย", "personal": "ลากิจ", "vacation": "ลาพักร้อน", "annual": "ลาพักร้อน", "military": "ลาเกณฑ์ทหาร", "maternity": "ลาคลอด", "other": "ลาอื่นๆ"}
+                            raw_lt = str(leave.get("type") or leave.get("leave_type") or "ลางาน").strip()
+                            lt_th = _ltype_map.get(raw_lt.lower(), raw_lt)
+                            s_d, e_d = leave.get("start_date") or "", leave.get("end_date") or ""
+                            d_range = f"{s_d} – {e_d}" if (e_d and e_d != s_d) else s_d
+                            n_title = f"อนุมัติคำขอ{lt_th}แล้ว" if status == "approved" else f"ไม่อนุมัติคำขอ{lt_th}"
+                            n_body = f"วันที่ {d_range} · โดย {approver_display} (ผ่าน LINE)"
+                            notification_db.add_notification(emp_user, "leave_status", n_title, n_body, "/#leave", org_id=leave_org_id)
+                        except Exception as _ne:
+                            logger.debug(f"LINE leave in-app notify skipped: {_ne}")
                         try:
                             threading.Thread(target=send_line_push_notification, args=(
                                 emp_user,

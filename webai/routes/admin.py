@@ -2603,7 +2603,8 @@ def manage_schedules():
                     notification_db.notify_users(
                         t_users, 'calendar', 'กำหนดการใหม่ที่แชร์กับคุณ: ' + title,
                         f'โดย {display_name} | วันที่ {start_date} เวลา {start_time}',
-                        link='#calendar'
+                        link='#calendar',
+                        org_id=org_id,
                     )
                     batch_send_push_notification(t_users, 'กำหนดการที่แชร์กับคุณ', f'{display_name}: {title}', url='#calendar')
                     
@@ -2619,17 +2620,33 @@ def manage_schedules():
                                 "วันที่": start_date,
                                 "เวลา": f"{start_time} น.",
                                 "โดย": display_name
-                            }
+                            },
+                            "org_id": org_id,
                         }).start()
             
             # Notify specific departments
             if target_depts:
                 t_depts = [d.strip() for d in target_depts.split(',') if d.strip()]
-                # Get all users in these departments
+                # Get org members in these departments
                 conn = database._get_conn()
                 try:
                     cursor = conn.cursor()
-                    cursor.execute(f"SELECT username FROM user_profiles WHERE department IN ({','.join(['?']*len(t_depts))})", t_depts)
+                    if org_id:
+                        cursor.execute(
+                            f"""
+                            SELECT DISTINCT om.username
+                            FROM organization_members om
+                            LEFT JOIN org_member_settings oms
+                              ON oms.organization_id = om.organization_id AND LOWER(oms.username) = LOWER(om.username)
+                            LEFT JOIN user_profiles up
+                              ON LOWER(up.username) = LOWER(om.username)
+                            WHERE om.organization_id = ?
+                              AND COALESCE(NULLIF(oms.department, ''), up.department, '') IN ({','.join(['?']*len(t_depts))})
+                            """,
+                            [org_id, *t_depts],
+                        )
+                    else:
+                        cursor.execute(f"SELECT username FROM user_profiles WHERE department IN ({','.join(['?']*len(t_depts))})", t_depts)
                     dept_users = [r[0] for r in cursor.fetchall() if r[0].lower() != user.lower()]
                 finally:
                     conn.close()
@@ -2637,7 +2654,8 @@ def manage_schedules():
                     notification_db.notify_users(
                         dept_users, 'calendar', 'กิจกรรมใหม่ในแผนก: ' + title,
                         f'โดย {display_name} | วันที่ {start_date} เวลา {start_time}',
-                        link='#calendar'
+                        link='#calendar',
+                        org_id=org_id,
                     )
                     batch_send_push_notification(dept_users, 'กิจกรรมใหม่ในแผนก', f'{display_name}: {title}', url='#calendar')
                         
@@ -3471,7 +3489,8 @@ def api_leave_request():
                 "leave_request",
                 notif_title,
                 notif_body,
-                "/#admin"
+                "/#leave",
+                org_id=org_id,
             )
             # --- LINE Push Notification to Linked Manager/Admin (1-Click Approval Flex Bubble) ---
             try:
@@ -3506,7 +3525,8 @@ def api_leave_request():
                     sub_msg,
                 ), kwargs={
                     "flex_bubble": leave_bubble,
-                    "fields": push_fields
+                    "fields": push_fields,
+                    "org_id": org_id,
                 }).start()
             except Exception as _lne:
                 logger.warning(f"[LINE Push Error] Leave request notification: {_lne}")
@@ -3694,30 +3714,45 @@ def api_admin_leave_status():
     ok = database.update_leave_status(leave_id, status, admin_user, note)
     if ok:
         if leave:
-            status_text = "อนุมัติ" if status == "approved" else "ปฏิเสธ"
+            _ltype_map = {"sick": "ลาป่วย", "personal": "ลากิจ", "vacation": "ลาพักร้อน", "annual": "ลาพักร้อน", "military": "ลาเกณฑ์ทหาร", "maternity": "ลาคลอด", "other": "ลาอื่นๆ"}
+            raw_lt = str(leave.get("type") or leave.get("leave_type") or "ลางาน").strip()
+            leave_type_th = _ltype_map.get(raw_lt.lower(), raw_lt)
+            s_d, e_d = leave.get("start_date") or "", leave.get("end_date") or ""
+            date_range = f"{s_d} – {e_d}" if (e_d and e_d != s_d) else s_d
+            approver_prof = database.get_user_profile(admin_user, org_id=org_id) or {}
+            approver_name = approver_prof.get("display_name") or admin_user
+            status_text = "อนุมัติ" if status == "approved" else "ไม่อนุมัติ"
+            notif_title = f"อนุมัติคำขอ{leave_type_th}แล้ว" if status == "approved" else f"ไม่อนุมัติคำขอ{leave_type_th}"
+            notif_body = f"วันที่ {date_range} · โดย {approver_name}" + (f" · หมายเหตุ: {note.strip()}" if str(note or "").strip() else "")
             target_user = leave["username"]
             notification_db.add_notification(
                 target_user,
                 "leave_status",
-                f"คำขอลาของคุณได้รับการ{status_text}แล้วค่ะ",
-                f"คำขอลาตั้งแต่วันที่ {leave['start_date']} ถึง {leave['end_date']} ได้รับการ{status_text} โดย {admin_user}",
-                "/#leave"
+                notif_title,
+                notif_body,
+                "/#leave",
+                org_id=org_id,
             )
+            try:
+                send_push_notification(target_user, notif_title, notif_body, url="/#leave")
+            except Exception:
+                pass
             # --- LINE Push Notification to Employee ---
             try:
-                status_badge = "อนุมัติเรียบร้อยแล้ว ✅" if status == "approved" else "ถูกปฏิเสธ ❌"
+                status_badge = "อนุมัติเรียบร้อยแล้ว ✅" if status == "approved" else "ไม่อนุมัติ ❌"
                 threading.Thread(target=send_line_push_notification, args=(
                     target_user,
                     "🏖️ อัปเดตผลการขออนุมัติการลา",
-                    f"คำขอลาของคุณตั้งแต่วันที่ {leave['start_date']} ถึง {leave['end_date']} ได้รับการ{status_text}แล้วค่ะ",
+                    f"{notif_title} ({date_range}) โดย {approver_name}",
                 ), kwargs={
                     "fields": {
                         "ผลการอนุมัติ": status_badge,
-                        "ผู้อนุมัติ": admin_user,
-                        "ประเภทการลา": leave.get("type", "ทั่วไป"),
-                        "ช่วงวันลา": f"{leave['start_date']} ถึง {leave['end_date']}",
+                        "ผู้อนุมัติ": approver_name,
+                        "ประเภทการลา": leave_type_th,
+                        "ช่วงวันลา": date_range,
                         "หมายเหตุ": note if note else "-"
-                    }
+                    },
+                    "org_id": org_id,
                 }).start()
             except Exception as _lne:
                 logger.warning(f"[LINE Push Error] Leave status notification: {_lne}")
@@ -3740,6 +3775,7 @@ def api_admin_leave_batch_status():
     success_ids = []
     failed_reasons = []
 
+    _ltype_map = {"sick": "ลาป่วย", "personal": "ลากิจ", "vacation": "ลาพักร้อน", "annual": "ลาพักร้อน", "military": "ลาเกณฑ์ทหาร", "maternity": "ลาคลอด", "other": "ลาอื่นๆ"}
     for lid in leave_ids:
         leave = database.get_leave_request(lid)
         if not leave:
@@ -3761,28 +3797,41 @@ def api_admin_leave_batch_status():
         ok = database.update_leave_status(lid, status, admin_user, note)
         if ok:
             success_ids.append(lid)
-            status_text = "อนุมัติ" if status == "approved" else "ปฏิเสธ"
+            raw_lt = str(leave.get("type") or leave.get("leave_type") or "ลางาน").strip()
+            leave_type_th = _ltype_map.get(raw_lt.lower(), raw_lt)
+            s_d, e_d = leave.get("start_date") or "", leave.get("end_date") or ""
+            date_range = f"{s_d} – {e_d}" if (e_d and e_d != s_d) else s_d
+            approver_prof = database.get_user_profile(admin_user, org_id=org_id) or {}
+            approver_name = approver_prof.get("display_name") or admin_user
+            notif_title = f"อนุมัติคำขอ{leave_type_th}แล้ว" if status == "approved" else f"ไม่อนุมัติคำขอ{leave_type_th}"
+            notif_body = f"วันที่ {date_range} · โดย {approver_name}" + (f" · หมายเหตุ: {note.strip()}" if str(note or "").strip() else "")
             notification_db.add_notification(
                 applicant,
                 "leave_status",
-                f"คำขอลาของคุณได้รับการ{status_text}แล้วค่ะ",
-                f"คำขอลาตั้งแต่วันที่ {leave['start_date']} ถึง {leave['end_date']} ได้รับการ{status_text} โดย {admin_user}",
-                "/#leave"
+                notif_title,
+                notif_body,
+                "/#leave",
+                org_id=org_id,
             )
             try:
-                status_badge = "อนุมัติเรียบร้อยแล้ว" if status == "approved" else "ถูกปฏิเสธ"
+                send_push_notification(applicant, notif_title, notif_body, url="/#leave")
+            except Exception:
+                pass
+            try:
+                status_badge = "อนุมัติเรียบร้อยแล้ว" if status == "approved" else "ไม่อนุมัติ"
                 threading.Thread(target=send_line_push_notification, args=(
                     applicant,
                     "อัปเดตผลการขออนุมัติการลา",
-                    f"คำขอลาของคุณตั้งแต่วันที่ {leave['start_date']} ถึง {leave['end_date']} ได้รับการ{status_text}แล้วค่ะ",
+                    f"{notif_title} ({date_range}) โดย {approver_name}",
                 ), kwargs={
                     "fields": {
                         "ผลการอนุมัติ": status_badge,
-                        "ผู้อนุมัติ": admin_user,
-                        "ประเภทการลา": leave.get("type", "ทั่วไป"),
-                        "ช่วงวันลา": f"{leave['start_date']} ถึง {leave['end_date']}",
+                        "ผู้อนุมัติ": approver_name,
+                        "ประเภทการลา": leave_type_th,
+                        "ช่วงวันลา": date_range,
                         "หมายเหตุ": note if note else "-"
-                    }
+                    },
+                    "org_id": org_id,
                 }).start()
             except Exception as _lne:
                 logger.warning(f"[LINE Push Error] Batch leave notification: {_lne}")
@@ -4642,7 +4691,7 @@ def superadmin_broadcast_targeted():
             continue
         usernames = database.get_all_usernames(org_id=org["id"])
         for uname in usernames:
-            notification_db.add_notification(uname, "broadcast", title, message, "/")
+            notification_db.add_notification(uname, "broadcast", title, message, "/", org_id=org["id"])
         notify_count += len(usernames)
 
     target_desc = f"org_id={target_org_id}" if target_org_id else f"plan={target_plan}" if target_plan else "all"

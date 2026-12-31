@@ -304,7 +304,7 @@ def test_expense_claim_multi_attachments_and_rbac(env):
     # 9. Out-of-range file index -> 404
     assert c_own.get(f"/api/org/approvals/{req_id}/files/99").status_code == 404
 
-    # 10. Owner approves with note -> reflected in detail
+    # 10. Owner approves with note -> reflected in detail + requester receives notification
     r_dec = c_own.post(
         f"/api/org/approvals/{req_id}/decide",
         json={"decision": "approve", "note": "ตรวจใบเสร็จครบถ้วนแล้ว"},
@@ -315,3 +315,84 @@ def test_expense_claim_multi_attachments_and_rbac(env):
     assert det_after["status"] == "approved"
     assert det_after["note"] == "ตรวจใบเสร็จครบถ้วนแล้ว"
     assert det_after["can_decide"] is False
+    emp_notifs = c_emp.get("/api/notifications").get_json()["notifications"]
+    assert any(
+        "อนุมัติคำขอเบิกเงินแล้ว" in (n.get("title") or "")
+        and "ตรวจใบเสร็จครบถ้วนแล้ว" in (n.get("message") or "")
+        and int(n.get("org_id") or 0) == int(org_a)
+        for n in emp_notifs
+    )
+
+
+def test_leave_and_expense_notifications_scoped_to_non_default_org(env):
+    """Regression test: organizations with org_id != 1 MUST receive leave_request,
+    leave_status (single & batch), and expense decision notifications in their own org."""
+    org_a, org_b = env["org_a"], env["org_b"]
+    assert org_b != 1
+
+    c_emp_b, h_emp_b = _client("cm_emp", org_b)
+    c_own_b, h_own_b = _client("pk_owner", org_b, "admin")
+    c_emp_a, _ = _client("cm_emp", org_a)
+
+    # 1. Employee applies for Sick leave in org_b (org_id != 1)
+    r_apply = c_emp_b.post(
+        "/api/leave/request",
+        json={"type": "Sick", "start_date": "2027-02-15", "end_date": "2027-02-15", "reason": "ไข้ขึ้น"},
+        headers=h_emp_b,
+    )
+    assert r_apply.status_code == 200
+    leave_id = r_apply.get_json()["id"]
+
+    # Owner in org_b sees leave_request notification in org_b
+    own_notifs = c_own_b.get("/api/notifications").get_json()["notifications"]
+    assert any(
+        n.get("type") == "leave_request" and int(n.get("org_id") or 0) == int(org_b)
+        for n in own_notifs
+    )
+
+    # 2. Owner approves leave in org_b -> Employee sees leave_status notification in org_b
+    r_app = c_own_b.post(
+        "/api/admin/leave/status",
+        json={"id": leave_id, "status": "approved", "note": "พักผ่อนให้หายไวๆ"},
+        headers=h_own_b,
+    )
+    assert r_app.status_code == 200
+    emp_b_notifs = c_emp_b.get("/api/notifications").get_json()["notifications"]
+    assert any(
+        n.get("type") == "leave_status"
+        and "อนุมัติคำขอลาป่วยแล้ว" in (n.get("title") or "")
+        and "พักผ่อนให้หายไวๆ" in (n.get("message") or "")
+        and int(n.get("org_id") or 0) == int(org_b)
+        for n in emp_b_notifs
+    )
+
+    # Must NOT leak into org_a
+    emp_a_notifs = c_emp_a.get("/api/notifications").get_json()["notifications"]
+    assert not any(
+        "พักผ่อนให้หายไวๆ" in (n.get("message") or "")
+        for n in emp_a_notifs
+    )
+
+    # 3. Batch reject another leave in org_b -> Employee sees rejection notification in org_b
+    r_apply2 = c_emp_b.post(
+        "/api/leave/request",
+        json={"type": "Personal", "start_date": "2027-02-20", "end_date": "2027-02-20", "reason": "ธุระ"},
+        headers=h_emp_b,
+    )
+    assert r_apply2.status_code == 200
+    leave_id2 = r_apply2.get_json()["id"]
+
+    r_batch = c_own_b.post(
+        "/api/admin/leave/batch-status",
+        json={"ids": [leave_id2], "status": "rejected", "note": "ติดประชุมใหญ่"},
+        headers=h_own_b,
+    )
+    assert r_batch.status_code == 200
+    emp_b_notifs2 = c_emp_b.get("/api/notifications").get_json()["notifications"]
+    assert any(
+        n.get("type") == "leave_status"
+        and "ไม่อนุมัติคำขอลากิจ" in (n.get("title") or "")
+        and "ติดประชุมใหญ่" in (n.get("message") or "")
+        and int(n.get("org_id") or 0) == int(org_b)
+        for n in emp_b_notifs2
+    )

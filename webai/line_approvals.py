@@ -143,6 +143,13 @@ def handle_decision(action: str, req_id, line_user_id: str, push_text) -> str:
     req = org_features.get_request(req["id"])
     label = org_features.STATUS_LABEL[status]
     try:
+        import notification_db
+        n_title = "อนุมัติคำขอเบิกเงินแล้ว" if status == "approved" else "ไม่อนุมัติคำขอเบิกเงิน"
+        n_body = f"{req['title']} ({_money(req['amount'])}) · โดย {approver} (ผ่าน LINE)"
+        notification_db.add_notification(req["requester"], "system", n_title, n_body, link="#home", org_id=req["org_id"])
+    except Exception as _ne:
+        logger.debug(f"[approval] in-app notify failed: {_ne}")
+    try:
         req_org_lbl = _multi_org_name(req["requester"], req["org_id"])
         org_prefix = f"[{req_org_lbl}] " if req_org_lbl else ""
         push_text(req["requester"],

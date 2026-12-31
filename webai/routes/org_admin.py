@@ -675,8 +675,23 @@ def decide_approval(req_id):
     me = session.get("user")
     if not org_features.can_decide(org_id, me, req):
         return jsonify({"ok": False, "error": "ไม่มีสิทธิ์พิจารณาคำขอนี้ (หรือเป็นคำขอของตัวเอง)"}), 403
-    if not org_features.decide_request(req_id, status, me, note=str(data.get("note") or "")):
+    note_clean = str(data.get("note") or "").strip()[:300]
+    if not org_features.decide_request(req_id, status, me, note=note_clean):
         return jsonify({"ok": False, "error": "คำขอนี้ถูกพิจารณาไปแล้ว"}), 409
+    try:
+        import notification_db
+        from routes.shared import send_push_notification
+        approver_prof = database.get_user_profile(me, org_id=org_id) or {}
+        approver_name = approver_prof.get("display_name") or me
+        amt_fmt = f"฿{float(req.get('amount') or 0):,.2f}"
+        n_title = "อนุมัติคำขอเบิกเงินแล้ว" if status == "approved" else "ไม่อนุมัติคำขอเบิกเงิน"
+        n_msg = f"{req.get('title') or 'คำขอเบิกเงิน'} ({amt_fmt}) · โดย {approver_name}" + (f" · หมายเหตุ: {note_clean}" if note_clean else "")
+        requester = req.get("requester") or ""
+        if requester:
+            notification_db.add_notification(requester, "system", n_title, n_msg, link="#home", org_id=org_id)
+            send_push_notification(requester, n_title, n_msg, url="/#home")
+    except Exception as _ne:
+        logger.debug(f"decide_approval notify skipped: {_ne}")
     import threading
     threading.Thread(target=org_features.append_to_sheet, args=(org_features.get_request(req_id),), daemon=True).start()
     _audit("APPROVAL_DECIDED", f"request={req_id} status={status}")

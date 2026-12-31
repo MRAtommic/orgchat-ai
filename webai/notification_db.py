@@ -36,7 +36,7 @@ def get_notifications(username, unread_only=False, limit=50, org_id=None):
     try:
         cursor = conn.cursor()
         params = [username]
-        query = 'SELECT id, type, title, message, link, is_read, timestamp, COALESCE(org_id, 1) FROM notifications WHERE username = ?'
+        query = 'SELECT id, type, title, message, link, is_read, timestamp, COALESCE(org_id, 1) FROM notifications WHERE username = ? COLLATE NOCASE'
         if org_id is not None:
             query += ' AND COALESCE(org_id, 1) = ?'
             params.append(int(org_id))
@@ -69,9 +69,9 @@ def mark_notification_read(notif_id, username, org_id=None):
     try:
         cursor = conn.cursor()
         if org_id is not None:
-            cursor.execute('UPDATE notifications SET is_read = 1 WHERE id = ? AND username = ? AND COALESCE(org_id, 1) = ?', (notif_id, username, int(org_id)))
+            cursor.execute('UPDATE notifications SET is_read = 1 WHERE id = ? AND username = ? COLLATE NOCASE AND COALESCE(org_id, 1) = ?', (notif_id, username, int(org_id)))
         else:
-            cursor.execute('UPDATE notifications SET is_read = 1 WHERE id = ? AND username = ?', (notif_id, username))
+            cursor.execute('UPDATE notifications SET is_read = 1 WHERE id = ? AND username = ? COLLATE NOCASE', (notif_id, username))
         conn.commit()
     finally:
         conn.close()
@@ -81,9 +81,9 @@ def mark_all_notifications_read(username, org_id=None):
     try:
         cursor = conn.cursor()
         if org_id is not None:
-            cursor.execute('UPDATE notifications SET is_read = 1 WHERE username = ? AND COALESCE(org_id, 1) = ?', (username, int(org_id)))
+            cursor.execute('UPDATE notifications SET is_read = 1 WHERE username = ? COLLATE NOCASE AND COALESCE(org_id, 1) = ?', (username, int(org_id)))
         else:
-            cursor.execute('UPDATE notifications SET is_read = 1 WHERE username = ?', (username,))
+            cursor.execute('UPDATE notifications SET is_read = 1 WHERE username = ? COLLATE NOCASE', (username,))
         conn.commit()
     finally:
         conn.close()
@@ -94,9 +94,9 @@ def delete_notification(notif_id, username, org_id=None):
     try:
         cursor = conn.cursor()
         if org_id is not None:
-            cursor.execute('DELETE FROM notifications WHERE id = ? AND username = ? AND COALESCE(org_id, 1) = ?', (notif_id, username, int(org_id)))
+            cursor.execute('DELETE FROM notifications WHERE id = ? AND username = ? COLLATE NOCASE AND COALESCE(org_id, 1) = ?', (notif_id, username, int(org_id)))
         else:
-            cursor.execute('DELETE FROM notifications WHERE id = ? AND username = ?', (notif_id, username))
+            cursor.execute('DELETE FROM notifications WHERE id = ? AND username = ? COLLATE NOCASE', (notif_id, username))
         conn.commit()
     finally:
         conn.close()
@@ -107,9 +107,9 @@ def delete_all_notifications(username, org_id=None):
     try:
         cursor = conn.cursor()
         if org_id is not None:
-            cursor.execute('DELETE FROM notifications WHERE username = ? AND COALESCE(org_id, 1) = ?', (username, int(org_id)))
+            cursor.execute('DELETE FROM notifications WHERE username = ? COLLATE NOCASE AND COALESCE(org_id, 1) = ?', (username, int(org_id)))
         else:
-            cursor.execute('DELETE FROM notifications WHERE username = ?', (username,))
+            cursor.execute('DELETE FROM notifications WHERE username = ? COLLATE NOCASE', (username,))
         conn.commit()
     finally:
         conn.close()
