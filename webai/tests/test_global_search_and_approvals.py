@@ -179,30 +179,48 @@ def test_home_my_requests_status_and_isolation(sa_env):
     org_a, org_b = sa_env["org_a"], sa_env["org_b"]
     org_security.set_disabled_modules(org_a, [], "a_owner")
 
-    # Seed an approved leave for a_plain (with approver_name) and another user's rejected leave
+    # Seed an upcoming approved leave, past decided leaves (must be excluded!), and another user's leave
     conn = database._get_conn()
     try:
         conn.execute(
             "INSERT INTO leave_requests (org_id, username, leave_type, start_date, end_date, reason, status, approved_by, approver_note) "
             "VALUES (?, ?, ?, ?, ?, ?, 'approved', 'a_hr', 'Approved OK')",
-            (org_a, "a_plain", "Sick", "2027-01-05", "2027-01-05", "Fever"),
+            (org_a, "a_plain", "Sick", "2099-01-05", "2099-01-05", "Upcoming fever"),
+        )
+        conn.execute(
+            "INSERT INTO leave_requests (org_id, username, leave_type, start_date, end_date, reason, status, approved_by, approver_note) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'approved', 'a_hr', 'Old approved')",
+            (org_a, "a_plain", "Sick", "2025-08-15", "2025-08-15", "Expired old leave"),
+        )
+        conn.execute(
+            "INSERT INTO leave_requests (org_id, username, leave_type, start_date, end_date, reason, status, approved_by, approver_note) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'rejected', 'a_hr', 'Old rejected')",
+            (org_a, "a_plain", "Personal", "2025-07-31", "2025-08-03", "Expired rejected"),
         )
         conn.execute(
             "INSERT INTO leave_requests (org_id, username, leave_type, start_date, end_date, reason, status, approved_by, approver_note) "
             "VALUES (?, ?, ?, ?, ?, ?, 'rejected', 'a_hr', 'Peak period')",
-            (org_a, "a_sales", "Personal", "2027-01-20", "2027-01-20", "Errand"),
+            (org_a, "a_sales", "Personal", "2099-01-20", "2099-01-20", "Errand"),
+        )
+        conn.execute(
+            "INSERT INTO approval_requests (org_id, kind, requester, title, amount, status, approver, decided_at, created_at) "
+            "VALUES (?, 'expense', 'a_plain', 'Old Paid Claim', 500, 'approved', 'a_owner', '2025-08-01 10:00:00', '2025-08-01 09:00:00')",
+            (org_a,),
         )
         conn.commit()
     finally:
         conn.close()
 
-    # a_plain sees ONLY their own 2 leaves (1 pending + 1 approved) + 1 pending expense; NEVER a_sales's leave
+    # a_plain sees ONLY active/upcoming items (1 pending + 1 upcoming approved leave + 1 pending expense)
+    # Expired past leaves (2025-08-15, 2025-07-31) and old approved expense (2025-08-01) MUST be hidden!
     r_plain = _client("a_plain", org_a).get("/api/home/my-requests").get_json()
     assert r_plain["ok"] is True
     assert r_plain["show"] is True
     assert r_plain["pending_count"] == 2
     assert len(r_plain["leaves"]) == 2
+    assert all(l["reason"] not in ("Expired old leave", "Expired rejected") for l in r_plain["leaves"])
     assert len(r_plain["expenses"]) == 1
+    assert all(e["title"] != "Old Paid Claim" for e in r_plain["expenses"])
     approved_leaves = [l for l in r_plain["leaves"] if l["status"] == "approved"]
     assert len(approved_leaves) == 1
     assert approved_leaves[0]["approver_name"] == "Alpha A_HR"

@@ -592,8 +592,12 @@ def home_pending_approvals():
 @misc_bp.route("/api/home/my-requests", methods=["GET"])
 @login_required
 def home_my_requests():
-    """Return the current user's own Leave & Expense requests (pending/approved/rejected)
-    for the Home tracker widget, strictly isolated to (current org, current user)."""
+    """Return the current user's active/latest Leave & Expense requests for the Home tracker widget:
+    - Pending requests: always shown
+    - Decided leave requests: shown only while the leave date has not passed yet (end_date >= today)
+    - Decided expense requests: shown only for 3 days after decision
+    Strictly isolated to (current org, current user)."""
+    from datetime import timedelta as _td
     from db import org_security, org_features
 
     username = session.get("user")
@@ -604,12 +608,15 @@ def home_my_requests():
             "leaves": [], "expenses": [], "items": [],
         })
 
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    expense_recent_cutoff = (datetime.now() - _td(days=3)).strftime("%Y-%m-%d")
+
     disabled = set(org_security.get_disabled_modules(org_id))
     leaves = []
     expenses = []
     conn = database._get_conn()
     try:
-        # 1. User's own leave requests in current org (pending first, then newest)
+        # 1. User's own active/upcoming leave requests in current org (exclude past decided leaves)
         rows = conn.execute(
             """
             SELECT lr.id,
@@ -623,12 +630,17 @@ def home_my_requests():
             FROM leave_requests lr
             LEFT JOIN user_profiles up
               ON lr.approved_by IS NOT NULL AND lr.approved_by != '' AND LOWER(up.username) = LOWER(lr.approved_by)
-            WHERE lr.org_id = ? AND LOWER(lr.username) = LOWER(?)
-            ORDER BY CASE WHEN COALESCE(lr.status, 'pending') = 'pending' THEN 0 ELSE 1 END,
+            WHERE lr.org_id = ?
+              AND LOWER(lr.username) = LOWER(?)
+              AND (
+                LOWER(COALESCE(lr.status, 'pending')) = 'pending'
+                OR COALESCE(NULLIF(lr.end_date, ''), lr.start_date, '') >= ?
+              )
+            ORDER BY CASE WHEN LOWER(COALESCE(lr.status, 'pending')) = 'pending' THEN 0 ELSE 1 END,
                      lr.id DESC
             LIMIT 8
             """,
-            (org_id, username),
+            (org_id, username, today_str),
         ).fetchall()
         seen_ids = set()
         for r in rows:
@@ -649,11 +661,20 @@ def home_my_requests():
                 "timestamp": str(r[9] or ""),
             })
 
-        # 2. User's own expense requests in current org (if finance/dashboard module is enabled)
+        # 2. User's own pending or recently decided (<= 3 days) expense requests in current org
         if "dashboard" not in disabled:
             try:
                 my_reqs = org_features.list_requests(org_id, requester=username, limit=12) or []
-                approver_usernames = {req.get("approver") for req in my_reqs if req.get("approver")}
+                active_reqs = []
+                for req in my_reqs:
+                    st = (req.get("status") or "pending").lower()
+                    if st == "pending":
+                        active_reqs.append(req)
+                    else:
+                        ts_day = str(req.get("decided_at") or req.get("created_at") or "")[:10]
+                        if ts_day and ts_day >= expense_recent_cutoff:
+                            active_reqs.append(req)
+                approver_usernames = {req.get("approver") for req in active_reqs if req.get("approver")}
                 approver_names = {}
                 for au in approver_usernames:
                     try:
@@ -666,8 +687,8 @@ def home_my_requests():
                     except Exception:
                         pass
                 # Sort pending first, then newest id
-                my_reqs.sort(key=lambda x: (0 if (x.get("status") or "pending").lower() == "pending" else 1, -(x.get("id") or 0)))
-                for req in my_reqs[:8]:
+                active_reqs.sort(key=lambda x: (0 if (x.get("status") or "pending").lower() == "pending" else 1, -(x.get("id") or 0)))
+                for req in active_reqs[:8]:
                     app_u = req.get("approver") or ""
                     expenses.append({
                         "kind": "expense",
@@ -687,13 +708,11 @@ def home_my_requests():
     finally:
         conn.close()
 
-    # Merge & sort: pending first, then newest timestamp/id, cap to 6 items for clean Home card
+    # Merge & sort: pending first, then newest decided (keep Home compact: max 5 items)
     merged = leaves + expenses
-    merged.sort(key=lambda x: (0 if x.get("status") == "pending" else 1, x.get("timestamp") or "", x.get("id") or 0), reverse=False)
-    # Within each status bucket (pending=0, decided=1), sort newest first
     pending_items = sorted([x for x in merged if x.get("status") == "pending"], key=lambda x: (x.get("timestamp") or "", x.get("id") or 0), reverse=True)
     decided_items = sorted([x for x in merged if x.get("status") != "pending"], key=lambda x: (x.get("timestamp") or "", x.get("id") or 0), reverse=True)
-    items = (pending_items + decided_items)[:6]
+    items = (pending_items + decided_items)[:5]
 
     return jsonify({
         "ok": True,
