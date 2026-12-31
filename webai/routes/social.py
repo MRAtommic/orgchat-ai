@@ -1665,9 +1665,19 @@ def kanban_reorder_columns():
     user = session.get("user")
     if not database.kanban_can_manage_columns(org_id, user, is_admin_override=_is_kanban_board_admin(org_id, user)):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์จัดเรียงคอลัมน์ในกระดานนี้"}), 403
-    data = request.json or {}
+    data = request.get_json(silent=True) or {}
     order = data.get("order", [])
-    database.kanban_reorder_columns(order, org_id=org_id)
+    if not isinstance(order, list):
+        return jsonify({"ok": False, "error": "รูปแบบรายการคอลัมน์ไม่ถูกต้อง"}), 400
+    clean_order = []
+    for item in order:
+        if not isinstance(item, dict) or "id" not in item or "position" not in item:
+            return jsonify({"ok": False, "error": "ข้อมูลลำดับคอลัมน์ไม่ครบถ้วน"}), 400
+        try:
+            clean_order.append({"id": int(item["id"]), "position": int(item["position"])})
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "รหัสหรือตำแหน่งคอลัมน์ต้องเป็นตัวเลข"}), 400
+    database.kanban_reorder_columns(clean_order, org_id=org_id)
     return jsonify({"ok": True})
 
 
@@ -1679,13 +1689,17 @@ def kanban_add_card():
     current_user = session.get("user", "System")
     if not database.kanban_can_create_card(org_id, current_user, is_admin_override=_is_kanban_board_admin(org_id, current_user)):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เพิ่มการ์ดงานในกระดานนี้"}), 403
-    data = request.json or {}
+    data = request.get_json(silent=True) or {}
     column_id = data.get("column_id")
-    title = data.get("title", "").strip()
+    title = str(data.get("title") or "").strip()
     if not column_id or not title:
         return jsonify({"ok": False, "error": "Missing column_id or title"}), 400
+    try:
+        column_id_int = int(column_id)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "column_id ไม่ถูกต้อง"}), 400
     # ตรวจว่า column นั้นเป็นของ org นี้
-    if not database.kanban_get_column(int(column_id), org_id=org_id):
+    if not database.kanban_get_column(column_id_int, org_id=org_id):
         return jsonify({"ok": False, "error": "ไม่พบ column หรือไม่มีสิทธิ์"}), 403
     assignees_raw = data.get("assignee", "")
     if assignees_raw and isinstance(assignees_raw, str):
@@ -1694,7 +1708,7 @@ def kanban_add_card():
         assignee_list = []
         
     card_id = database.kanban_add_card(
-        column_id=int(column_id),
+        column_id=column_id_int,
         title=title,
         description=data.get("description", ""),
         priority=data.get("priority", "medium"),

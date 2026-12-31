@@ -264,7 +264,7 @@ function kbFileRow(f) {
   const cat = kbCategory(f.category_id), edit = canEditKB();
   const info = [kb.cat === 'all' && cat?.name, formatSize(f.size), f.timestamp && formatRelativeTime(f.timestamp)].filter(Boolean).join(' · ');
   const status = f.status === 'processing' ? '<small class="warn">AI กำลังอ่านไฟล์</small>'
-    : f.status === 'error' ? '<small class="bad" title="${escHtml(f.error)}">AI อ่านไฟล์ไม่สำเร็จ</small>'
+    : f.status === 'error' ? `<small class="bad" title="${escHtml(f.error)}">AI อ่านไฟล์ไม่สำเร็จ</small>`
     : f.has_placeholders ? '<small class="warn" title="เช่น 02-XXX-XXXX หรือ [ใส่ข้อมูล]">มีข้อความตัวอย่างที่ยังไม่ได้แก้</small>' : '';
   return `
     <div class="ui-row" id="file-${f.file_id}" ${edit ? `draggable="true" ondragstart="event.dataTransfer.setData('text/plain', '${f.file_id}')"` : ''}>

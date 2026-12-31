@@ -613,6 +613,14 @@ def create_app():
                 pass
             return _json_waf({"ok": False, "error": "waf_blocked", "message": f"คำขอถูกปฏิเสธเนื่องจากตรวจพบคำสั่งที่มีความเสี่ยงต่อความปลอดภัย ({waf_threat})"}), 403
 
+        # 🛡️ 2.5 Reject non-object JSON bodies on /api/ write endpoints (prevents AttributeError: 'list' object has no attribute 'get')
+        if _req.method in ("POST", "PUT", "PATCH") and _req.path.startswith("/api/") and _req.is_json:
+            if not (_req.path.startswith('/api/line/webhook') or _req.path.startswith('/api/billing/webhook')):
+                _parsed_json = _req.get_json(silent=True)
+                if _parsed_json is not None and not isinstance(_parsed_json, dict):
+                    from flask import jsonify as _json_type
+                    return _json_type({"ok": False, "error": "invalid_json", "message": "รูปแบบข้อมูล JSON ต้องเป็น Object เท่านั้น"}), 400
+
         # 🛡️ 3. Anti-CSRF Token Enforcement for mutating methods
         if _req.method in ("POST", "PUT", "DELETE", "PATCH"):
             csrf_exempt = (

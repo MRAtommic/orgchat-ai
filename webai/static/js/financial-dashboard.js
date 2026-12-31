@@ -61,14 +61,14 @@ function _buildTourSteps() {
     {
       title: '5. แชทกับ AI ประจำองค์กร',
       text: 'พิมพ์ถามเรื่องงาน นโยบายบริษัท หรือให้ AI ช่วยสรุปเอกสารเป็นภาษาไทยได้เลย AI จะอ้างอิงข้อมูลจากคลังความรู้ขององค์กรปัจจุบันเท่านั้น',
-      target: isMob ? '#mobileBottomNav [data-view="chat"]' : '#nav-chat',
+      target: isMob ? '#mobileBottomNav [data-mobile-view="chat"]' : '#nav-chat',
       action: () => { if (typeof showView === 'function') showView('chat'); },
     },
     {
       title: '6. ข้อความทีม ปฏิทิน และฟีดทีม',
       text: 'คุยงานกลุ่ม/ส่วนตัว ส่งไฟล์ และโทรเสียง-วิดีโอคอลใน "ข้อความทีม", ดูตารางนัดหมายและวันหยุดใน "ปฏิทิน", และติดตามประกาศหรือโพลโหวตใน "ฟีดทีม"',
-      target: isMob ? '#mobileBottomNav [data-view="messages"]' : '#nav-messages',
-      action: () => { if (typeof showView === 'function') showView('messages'); },
+      target: isMob ? '#mobileMessagesBtn' : '#nav-messages',
+      action: () => { if (typeof openMobileChat === 'function') openMobileChat(); },
     },
     {
       title: '7. ลงเวลาเข้างาน ลางาน และกระดานงาน',

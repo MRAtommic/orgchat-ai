@@ -552,12 +552,15 @@ async function loadDriveContents(folderId = 'root') {
     state.drive.currentFolderId = folderId;
     renderDriveContents(data.items || []);
   } catch (e) {
+    const connectBtn = (state.isAdmin || state.isOrgAdmin)
+      ? `<button type="button" class="ui-btn main" onclick="showView('org'); if (typeof switchOrgTab === 'function') switchOrgTab('connect')">เชื่อมต่อ Google</button>`
+      : `<p class="ui-muted">แจ้งผู้ดูแลองค์กรให้เชื่อมต่อ Google ในหน้าจัดการองค์กร</p>`;
     list.innerHTML = `
       <div class="ui-notice">
         ${$('face-no').innerHTML}
         <h2>เปิด Google Drive ไม่ได้</h2>
         <p>${escHtml(e.message)}</p>
-        <button type="button" class="ui-btn main" onclick="showView('settings')">ไปที่การตั้งค่า</button>
+        ${connectBtn}
       </div>`;
   }
   state.drive.isLoading = false;

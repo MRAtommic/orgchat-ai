@@ -414,18 +414,17 @@ function renderActiveUsersTray() {
 
   tray.innerHTML = activeUsers.map(u => {
     const displayNameShort = (u.display_name || u.username).split(' ')[0];
-    const safeUser = escHtml(u.username);
     const safeName = escHtml(u.display_name || u.username);
-    const safeAvatar = escHtml(u.avatar_url || '');
+    const safeAvatar = _safeUrl(u.avatar_url || '');
     const safeShort = escHtml(displayNameShort);
     return `
-      <div onclick="switchChat('dm', '${safeUser}', '${safeName}', '${safeAvatar}')"
+      <div onclick="switchChat('dm', '${_jsq(u.username)}', '${_jsq(u.display_name || u.username)}', '${_jsq(u.avatar_url || '')}')"
            class="flex flex-col items-center gap-1 cursor-pointer w-14 shrink-0 transition-transform hover:scale-105 group"
            title="ส่งข้อความหา ${safeName}">
         <div class="relative">
           <div class="w-12 h-12 rounded-full overflow-hidden border-2 border-brand-500 ring-2 ring-white dark:ring-surface-900 bg-surface-100 dark:bg-surface-800 p-0.5 group-hover:shadow-[0_0_15px_rgba(37,99,235,0.4)] transition-shadow">
              <div class="w-full h-full rounded-full overflow-hidden bg-brand-50 flex items-center justify-center text-brand-600">
-               ${u.avatar_url ? `<img src="${safeAvatar}" class="w-full h-full object-cover">` : `<i data-lucide="user" class="w-5 h-5"></i>`}
+               ${safeAvatar ? `<img src="${safeAvatar}" class="w-full h-full object-cover">` : `<i data-lucide="user" class="w-5 h-5"></i>`}
              </div>
           </div>
           <div class="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 bg-emerald-500 border-2 border-white dark:border-surface-900 rounded-full animate-pulse shadow-sm"></div>
@@ -935,6 +934,7 @@ function switchView(viewId) {
   }
   // ─────────────────────────────────────────────────────────────
 
+  if (viewId === 'messages') { if (typeof openMobileChat === 'function') openMobileChat(); return; }
   if (viewId === 'profile') viewId = 'settings';
   if (viewId === 'line-manager') { viewId = 'line-groups'; switchLineSubTab('flex'); }
   if (viewId === 'stats' || viewId === 'security-audit') viewId = 'admin';
@@ -6659,26 +6659,15 @@ async function init() {
   }
 }
 
-// --- Notifications Logic ---
-
-async function loadNotifications() {
-  try {
-    const res = await fetch("/api/notifications");
-    const data = await res.json();
-    renderNotifications(data.notifications);
-    updateNotifBadge(data.notifications);
-  } catch (e) {
-    console.error("Failed to load notifications:", e);
-  }
-}
+// --- Notifications Logic (Badge + Sound Ping; list rendering is in loadNotifications below) ---
 
 function updateNotifBadge(notifs) {
   const badge = document.getElementById("navNotifBadge");
   const mobileBadge = document.getElementById("mobileNotifBadge");
   const headerBell = document.getElementById("mobileHeaderNotifBadge");
-  if (!badge && !mobileBadge) return;
+  if (!badge && !mobileBadge && !headerBell) return;
 
-  const unreadCount = notifs.filter(n => !n.is_read).length;
+  const unreadCount = (notifs || []).filter(n => !n.is_read).length;
   if (typeof window._prevNotifUnreadCount === 'number' && unreadCount > window._prevNotifUnreadCount) {
     if (Date.now() - (window._lastSocketMsgPingAt || 0) > 2500) {
       window.soundEngine?.playMessagePing?.();
@@ -6700,141 +6689,6 @@ function updateNotifBadge(notifs) {
     }
   });
   if (headerBell) headerBell.classList.toggle("hidden", unreadCount === 0);
-}
-
-function renderNotifications(notifs) {
-  const container = document.getElementById("notificationsList");
-  if (!container) return;
-
-  if (!notifs || notifs.length === 0) {
-    container.innerHTML = `
-      <div class="text-center py-10 text-surface-400">
-        <i data-lucide="bell-off" class="w-12 h-12 mx-auto mb-4 opacity-10"></i>
-        <p>ไม่มีการแจ้งเตือน</p>
-      </div>
-    `;
-    lucide.createIcons();
-    return;
-  }
-
-  container.innerHTML = notifs.map(n => {
-    const iconMap = {
-      'mention': 'at-sign',
-      'like': 'heart',
-      'comment': 'message-circle',
-      'chat': 'message-square',
-      'post': 'layout',
-      'calendar': 'calendar',
-      'system': 'bell'
-    };
-    const icon = iconMap[n.type] || 'bell';
-    const timeAgo = formatTimeAgo(n.timestamp);
-    const safeTitle = escapeHtml(n.title || '');
-    const safeMessage = escapeHtml(n.message || '');
-    const safeLink = encodeURI(n.link || '').replace(/'/g, '%27');
-    return `
-      <div id="notif-item-${n.id}" class="p-4 bg-white dark:bg-surface-900 border ${n.is_read ? 'border-surface-100 dark:border-surface-800 opacity-60' : 'border-brand-100 dark:border-brand-900/30 bg-brand-50/10'} rounded-2xl flex gap-4 transition-all hover:shadow-md group">
-        <div class="w-10 h-10 rounded-xl ${n.is_read ? 'bg-surface-100 dark:bg-surface-800 text-surface-400' : 'bg-brand-600 text-white'} flex items-center justify-center flex-shrink-0 cursor-pointer" onclick="handleNotifClick(${n.id}, '${safeLink}')">
-          <i data-lucide="${icon}" class="w-5 h-5"></i>
-        </div>
-        <div class="flex-1 min-w-0 cursor-pointer" onclick="handleNotifClick(${n.id}, '${safeLink}')">
-          <div class="flex justify-between items-start mb-1">
-            <h4 class="text-sm font-bold ${n.is_read ? '' : 'text-brand-600'}">${safeTitle}</h4>
-            <span class="text-[10px] text-surface-400 font-bold uppercase">${timeAgo}</span>
-          </div>
-          <p class="text-xs text-surface-500 line-clamp-2">${safeMessage}</p>
-        </div>
-        <div class="flex flex-col items-center gap-2 flex-shrink-0">
-          ${!n.is_read ? `<div class="w-2 h-2 bg-brand-600 rounded-full mt-1"></div>` : ''}
-          <button onclick="deleteNotification(${n.id})" title="ลบการแจ้งเตือน"
-            class="opacity-0 group-hover:opacity-100 transition-all p-1.5 text-surface-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg">
-            <i data-lucide="x" class="w-3.5 h-3.5"></i>
-          </button>
-        </div>
-      </div>
-    `;
-  }).join("");
-  lucide.createIcons();
-}
-
-async function handleNotifClick(id, link) {
-  // Mark as read immediately in the DOM for instant feedback
-  const el = document.getElementById(`notif-item-${id}`);
-  if (el) {
-    el.classList.remove('border-brand-100', 'dark:border-brand-900/30', 'bg-brand-50/10');
-    el.classList.add('opacity-60', 'border-surface-100', 'dark:border-surface-800');
-    el.querySelector('h4')?.classList.remove('text-brand-600');
-    const dot = el.querySelector('.bg-brand-600.rounded-full');
-    if (dot) dot.remove();
-    const iconDiv = el.querySelector('.bg-brand-600');
-    if (iconDiv) {
-      iconDiv.classList.remove('bg-brand-600', 'text-white');
-      iconDiv.classList.add('bg-surface-100', 'dark:bg-surface-800', 'text-surface-400');
-    }
-  }
-  // Send to server and update badge
-  await markNotifRead(id);
-  if (link) {
-    if (link.startsWith("#")) {
-      const parts = link.replace("#", "").split("-");
-      const view = parts[0];
-      const tab = parts[1];
-      showView(view);
-      if (view === 'org' && tab) {
-        if (typeof switchOrgTab === 'function') {
-          switchOrgTab(tab);
-        }
-      }
-    } else {
-      window.open(link, "_blank");
-    }
-  }
-}
-
-async function markNotifRead(id) {
-  try {
-    await fetch(`/api/notifications/${id}/read`, { method: "POST" });
-    // Refresh only badge count, not full list (to avoid flicker)
-    const res = await fetch("/api/notifications");
-    const data = await res.json();
-    updateNotifBadge(data.notifications);
-  } catch (e) {
-    console.error("Failed to mark read:", e);
-  }
-}
-
-async function deleteNotification(id) {
-  try {
-    const el = document.getElementById(`notif-item-${id}`);
-    if (el) {
-      el.style.transition = 'all 0.3s ease';
-      el.style.opacity = '0';
-      el.style.transform = 'translateX(20px)';
-      setTimeout(() => el.remove(), 300);
-    }
-    await fetch(`/api/notifications/${id}`, { method: "DELETE" });
-    // Refresh badge
-    const res = await fetch("/api/notifications");
-    const data = await res.json();
-    updateNotifBadge(data.notifications);
-    // Show empty state if all removed
-    const container = document.getElementById("notificationsList");
-    if (container && container.children.length === 0) {
-      renderNotifications([]);
-    }
-  } catch (e) {
-    console.error("Failed to delete notification:", e);
-  }
-}
-
-async function markAllNotificationsRead() {
-  try {
-    await fetch("/api/notifications/read_all", { method: "POST" });
-    loadNotifications();
-    toast("อ่านข้อความทั้งหมดแล้ว", "success");
-  } catch (e) {
-    console.error("Failed to mark all read:", e);
-  }
 }
 
 function formatTimeAgo(timestamp) {
@@ -6977,31 +6831,6 @@ function urlBase64ToUint8Array(base64String) {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
-}
-
-const VAPID_PUBLIC_KEY = 'BNW7f7p3Ush_rg9vjIXxz1KTthTsiy3rz17oaygTy1-l4bTQJKpLeYEj4v3jYQkggo1VLa7w7sNb6mWDaIVH5eU';
-
-async function subscribeUserToPush() {
-  try {
-    const registration = await navigator.serviceWorker.ready;
-    let subscription = await registration.pushManager.getSubscription();
-
-    if (!subscription) {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-      });
-    }
-
-    await fetch('/api/notifications/subscribe', {
-      method: 'POST',
-      body: JSON.stringify({ subscription }),
-      headers: { 'Content-Type': 'application/json' }
-    });
-    console.log("Push subscription synchronized.");
-  } catch (e) {
-    console.error("Failed to subscribe to push:", e);
-  }
 }
 
 // ─── Browser System Notification Bridge ──────
@@ -7253,25 +7082,7 @@ async function loadNotifications() {
     const res = await apiFetch('/api/notifications');
     _notifCache = res.notifications || [];
 
-    const unreadCount = res.unread_count !== undefined ? res.unread_count : _notifCache.filter(n => !n.is_read).length;
-    const countBadge = $('navNotifBadge');
-    const mobileBadge = $('mobileNotifBadge');
-    const headerBell = $('mobileHeaderNotifBadge');
-
-    [countBadge, mobileBadge].forEach(el => {
-      if (el) {
-        if (unreadCount > 0) {
-          el.innerText = unreadCount > 99 ? '99+' : unreadCount;
-          el.classList.remove('hidden');
-          el.classList.add('flex');
-        } else {
-          el.classList.add('hidden');
-          el.classList.remove('flex');
-        }
-      }
-    });
-    if (headerBell) headerBell.classList.toggle('hidden', unreadCount === 0);
-
+    updateNotifBadge(_notifCache);
     renderNotificationsList();
   } catch (err) {
     if (err && (err.status === 401 || (err.message && err.message.toLowerCase().includes('unauthorized')))) {
@@ -10121,8 +9932,10 @@ async function fetchWeather() {
 
       const condition = getWeatherCondition(code);
       if ($('weatherCondition')) $('weatherCondition').textContent = condition;
-      $('sky').classList.toggle('rain', code >= 51);
-      $('sky').classList.toggle('clear', code === 0);
+      if ($('sky')) {
+        $('sky').classList.toggle('rain', code >= 51);
+        $('sky').classList.toggle('clear', code === 0);
+      }
 
       const now = new Date();
       if ($('weatherLastUpdate')) $('weatherLastUpdate').textContent = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
@@ -10155,30 +9968,41 @@ function getWeatherCondition(code) {
 }
 
 function showWeatherDetail() {
+  const modal = $('weatherDetailModal');
+  if (!modal) return;
   const d = window._weatherData;
-  if (!$('weatherDetailModal') || !d) return;
-  $('weatherDetailModal').classList.remove('hidden');
+  if (!d) {
+    fetchWeather().then(() => { if (window._weatherData) showWeatherDetail(); });
+    return;
+  }
+  modal.classList.remove('hidden');
 
   for (const [to, from] of [['detailFeelsLike', 'dashFeelsLike'], ['detailHumidity', 'dashHumidity'], ['detailUV', 'dashUV'], ['detailPM25', 'dashPM25']]) {
-    $(to).textContent = $(from).textContent;
-    $(to).className = $(from).className;
+    if ($(to) && $(from)) {
+      $(to).textContent = $(from).textContent;
+      $(to).className = $(from).className;
+    }
   }
 
   const thisHour = new Date().getHours();
-  $('hourlyForecastList').innerHTML = d.hourly.time.slice(0, 24).map((t, i) => {
-    const hour = new Date(t).getHours();
-    return hour < thisHour ? '' : `
-      <div><small>${hour === thisHour ? 'ตอนนี้' : hour + ':00'}</small><i data-lucide="${getWeatherIcon(d.hourly.weather_code[i])}"></i><b>${Math.round(d.hourly.temperature_2m[i])}°</b></div>`;
-  }).join('');
+  if ($('hourlyForecastList') && d.hourly?.time) {
+    $('hourlyForecastList').innerHTML = d.hourly.time.slice(0, 24).map((t, i) => {
+      const hour = new Date(t).getHours();
+      return hour < thisHour ? '' : `
+        <div><small>${hour === thisHour ? 'ตอนนี้' : hour + ':00'}</small><i data-lucide="${getWeatherIcon(d.hourly.weather_code[i])}"></i><b>${Math.round(d.hourly.temperature_2m[i])}°</b></div>`;
+    }).join('');
+  }
 
-  $('dailyForecastList').innerHTML = d.daily.time.map((t, i) => `
-    <div class="ui-row">
-      <i data-lucide="${getWeatherIcon(d.daily.weather_code[i])}"></i>
-      <span class="grow"><b>${i ? new Date(t).toLocaleDateString('th-TH', { weekday: 'long' }) : 'วันนี้'}</b><small>${getWeatherCondition(d.daily.weather_code[i])}</small></span>
-      <span>${Math.round(d.daily.temperature_2m_min[i])}° ถึง <b>${Math.round(d.daily.temperature_2m_max[i])}°</b></span>
-    </div>`).join('');
+  if ($('dailyForecastList') && d.daily?.time) {
+    $('dailyForecastList').innerHTML = d.daily.time.map((t, i) => `
+      <div class="ui-row">
+        <i data-lucide="${getWeatherIcon(d.daily.weather_code[i])}"></i>
+        <span class="grow"><b>${i ? new Date(t).toLocaleDateString('th-TH', { weekday: 'long' }) : 'วันนี้'}</b><small>${getWeatherCondition(d.daily.weather_code[i])}</small></span>
+        <span>${Math.round(d.daily.temperature_2m_min[i])}° ถึง <b>${Math.round(d.daily.temperature_2m_max[i])}°</b></span>
+      </div>`).join('');
+  }
 
-  lucide.createIcons();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function getWeatherIcon(code) {

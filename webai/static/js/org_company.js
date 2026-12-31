@@ -159,12 +159,12 @@ async function deleteOrgAnnouncement(id) {
 /* ── หมวดรายจ่าย ──────────────────────────────────────────── */
 
 let _expenseCats = [];
-const delButton = (url, what) => `<button type="button" class="ui-icon" onclick="deleteCategoryItem('${url}')" title="ลบ" aria-label="ลบ${what}"><i data-lucide="trash-2"></i></button>`;
+const delButton = (url, what) => `<button type="button" class="ui-icon" onclick="deleteCategoryItem('${_jsq(url)}')" title="ลบ" aria-label="ลบ${escHtml(what)}"><i data-lucide="trash-2"></i></button>`;
 function loadCustomCategoriesAndRules() {
   fillBox($('customCatList'), '/api/categories', ({ categories = [] }) => {
     _expenseCats = categories;
     return categories.map(c => `<div class="ui-row"><span class="om-ic"><i data-lucide="tag"></i></span><span class="grow"><b>${escHtml(c.category_name)}</b><small>${c.account_code ? `รหัสบัญชี ${escHtml(c.account_code)}` : 'ไม่มีรหัสบัญชี'}</small></span>${delButton(`/api/categories/${Number(c.id)}`, 'หมวด')}</div>`).join('')
-      || `<div class="om-empty"><p>ยังไม่มีหมวดของบริษัท เลือกหมวดที่ใช้บ่อยเพิ่มได้เลย</p><div class="om-chips add">${CAT_IDEAS.map(n => `<button type="button" onclick="addCategoryIdea(this, '${n}')"><i data-lucide="plus"></i>${n}</button>`).join('')}</div></div>`;
+      || `<div class="om-empty"><p>ยังไม่มีหมวดของบริษัท เลือกหมวดที่ใช้บ่อยเพิ่มได้เลย</p><div class="om-chips add">${CAT_IDEAS.map(n => `<button type="button" onclick="addCategoryIdea(this, '${_jsq(n)}')"><i data-lucide="plus"></i>${escHtml(n)}</button>`).join('')}</div></div>`;
   });
   fillBox($('aiRuleList'), '/api/category-rules', ({ rules = [] }) =>
     rules.map(r => `<div class="ui-row om-rule"><span class="om-key">${escHtml(r.keyword)}</span><i data-lucide="arrow-right"></i><span class="grow"><b>${escHtml(r.category_name)}</b></span>${delButton(`/api/category-rules/${Number(r.id)}`, 'กฎ')}</div>`).join('')
