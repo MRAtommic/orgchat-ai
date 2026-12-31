@@ -690,6 +690,8 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   _toggleBoth('nav-viz', canKbView && _modOn('viz'));
   _toggleBoth('nav-reply-assistant', canReplyAst && _modOn('reply-assistant'));
   _toggleBoth('nav-dashboard', canFinancial && _modOn('dashboard'));
+  const canExpenseClaim = (canFinancial || state.canClaimExpense !== false) && _modOn('dashboard');
+  _toggleBoth('nav-expense-claim', canExpenseClaim);
   _toggleBoth('nav-quotation', canSales && _modOn('quotation'));
   _toggleBoth('nav-crm', canSales && _modOn('crm'));
   _toggleBoth('nav-receipt-replacement', canReceiptRepl && _modOn('receipt-replacement'));
@@ -709,6 +711,7 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   const showBizMoneyGroup = (canSales && (_modOn('crm') || _modOn('quotation')))
     || (canReplyAst && _modOn('reply-assistant'))
     || (canFinancial && _modOn('dashboard'))
+    || canExpenseClaim
     || (canReceiptRepl && _modOn('receipt-replacement'));
   const navMoneyGroup = $('nav-group-money');
   if (navMoneyGroup) navMoneyGroup.classList.toggle('hidden', !showBizMoneyGroup);
@@ -4330,9 +4333,6 @@ async function loadHomeMyRequests() {
   const card = $('homeMyRequestsCard');
   const list = $('homeMyRequestsList');
   const badge = $('homeMyRequestsBadge');
-  const canClaim = !_isModuleDisabled('dashboard') && state.canClaimExpense !== false;
-  if ($('homeQuickExpenseBtn')) $('homeQuickExpenseBtn').classList.toggle('hidden', !canClaim);
-  if ($('homeClaimExpenseBtn')) $('homeClaimExpenseBtn').classList.toggle('hidden', !canClaim);
   if (!card || !list) return;
   try {
     const d = await apiFetch('/api/home/my-requests');

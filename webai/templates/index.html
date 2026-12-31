@@ -146,7 +146,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=19')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=20')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -534,6 +534,7 @@
           {{ nav('quotation', 'file-text', 'ใบเสนอราคา') }}
           {{ nav('reply-assistant', 'message-square-quote', 'ช่วยตอบแชทลูกค้า') }}
           {{ nav_pro('dashboard', 'chart-pie', 'การเงินองค์กร') }}
+          <button type="button" class="nav-item hidden" id="nav-expense-claim" title="ขอเบิกเงิน" onclick="openExpenseClaimModal()"><i data-lucide="wallet"></i><span>ขอเบิกเงิน</span></button>
           {{ nav('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ') }}
           {{ nav('reconciliation', 'scale', 'กระทบยอด', 'hidden') }}
         </details>
@@ -709,7 +710,6 @@
               </div>
               <div class="punch" id="homeAttendanceWidget">
                 <button type="button" id="homeAttActionBtn" class="ui-btn main" onclick="showView('attendance')"><i data-lucide="clock"></i><span id="homeAttActionBtnText">ลงเวลาเข้างาน</span></button>
-                <button type="button" id="homeQuickExpenseBtn" class="ui-btn hidden" onclick="openExpenseClaimModal()"><i data-lucide="wallet"></i>ขอเบิกเงิน</button>
                 <span><b id="homeAttStatusTitle">ยังไม่ได้ลงเวลาเข้างานวันนี้</b> <span id="homeAttStatusSub"></span></span>
               </div>
               <button type="button" class="wx" onclick="showWeatherDetail()" title="ดูพยากรณ์อากาศ">
@@ -2859,7 +2859,7 @@
         ('know', 'งานและคลังความรู้', [('kb', 'database', 'คลังความรู้'), ('kanban', 'square-kanban', 'กระดานงาน'), ('meetings', 'mic', 'บันทึกประชุม'), ('whiteboard', 'pencil-ruler', 'ไวท์บอร์ด'), ('viz', 'chart-line', 'วิเคราะห์ข้อมูล')]),
         ('money', 'ธุรกิจและการเงิน', [('crm', 'contact', 'ลูกค้า'), ('quotation', 'file-text', 'ใบเสนอราคา'), ('reply-assistant', 'message-square-quote', 'ตอบลูกค้า'), ('dashboard', 'chart-pie', 'การเงินองค์กร'), ('receipt-replacement', 'receipt', 'ใบแทนใบเสร็จ')])] %}
       <p{% if group in ['know', 'money'] %} id="mobile-group-{{ group }}-title"{% endif %}>{{ title }}</p>
-      <div class="mm-grid g-{{ group }}"{% if group in ['know', 'money'] %} id="mobile-group-{{ group }}"{% endif %}>{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}</div>
+      <div class="mm-grid g-{{ group }}"{% if group in ['know', 'money'] %} id="mobile-group-{{ group }}"{% endif %}>{% for view, icon, label in items %}{{ tile(view, icon, label) }}{% endfor %}{% if group == 'money' %}<button type="button" id="nav-expense-claim-mobile" class="mobile-menu-row hidden" onclick="document.getElementById('mobileMenuModal').classList.add('hidden'); openExpenseClaimModal()"><i data-lucide="wallet"></i><span>ขอเบิกเงิน</span></button>{% endif %}</div>
       {% endfor %}
       <p>บัญชีและระบบ</p>
       <div class="mm-grid g-admin">
@@ -2954,7 +2954,7 @@
   <script src="/static/js/core.js?v=20270101b"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20270101c"></script>
+  <script src="/static/js/chat.js?v=20270101d"></script>
   <script src="/static/js/teamwork.js?v=20270101b"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
