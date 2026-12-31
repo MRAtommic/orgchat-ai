@@ -489,6 +489,262 @@ def ping():
     return jsonify({"ok": True, "version": VERSION})
 
 
+@misc_bp.route("/api/home/pending-approvals", methods=["GET"])
+@login_required
+def home_pending_approvals():
+    """Return unified pending approvals (Leave + Expense) for the Home widget,
+    strictly scoped to current org, user permissions, and enabled org modules."""
+    from routes.shared import has_org_permission, can_access_financial
+    from db import org_security, org_features
+
+    username = session.get("user")
+    org_id = get_current_org_id()
+    if not username or not org_id:
+        return jsonify({
+            "ok": True, "show": False, "can_leave": False, "can_expense": False,
+            "leave_count": 0, "expense_count": 0, "total_count": 0, "leaves": [], "expenses": [],
+        })
+
+    disabled = set(org_security.get_disabled_modules(org_id))
+    can_leave = bool(has_org_permission(org_id, username, "can_manage_leave"))
+    can_expense = bool(can_access_financial(org_id, username)) and ("dashboard" not in disabled)
+
+    if not can_leave and not can_expense:
+        return jsonify({
+            "ok": True, "show": False, "can_leave": False, "can_expense": False,
+            "leave_count": 0, "expense_count": 0, "total_count": 0, "leaves": [], "expenses": [],
+        })
+
+    leaves = []
+    leave_count = 0
+    if can_leave:
+        conn = database._get_conn()
+        try:
+            leave_count = int(conn.execute(
+                "SELECT COUNT(*) FROM leave_requests WHERE org_id = ? AND status = 'pending'",
+                (org_id,),
+            ).fetchone()[0] or 0)
+            rows = conn.execute(
+                """
+                SELECT lr.id, lr.username, COALESCE(up.display_name, lr.username) AS display_name,
+                       COALESCE(lr.leave_type, lr.type, 'ลา') AS leave_type,
+                       lr.start_date, lr.end_date, lr.reason
+                FROM leave_requests lr
+                LEFT JOIN user_profiles up
+                  ON LOWER(up.username) = LOWER(lr.username)
+                WHERE lr.org_id = ? AND lr.status = 'pending'
+                ORDER BY lr.id DESC LIMIT 6
+                """,
+                (org_id,),
+            ).fetchall()
+            seen_ids = set()
+            for r in rows:
+                if r[0] in seen_ids:
+                    continue
+                seen_ids.add(r[0])
+                leaves.append({
+                    "id": r[0],
+                    "username": r[1],
+                    "display_name": r[2] or r[1],
+                    "leave_type": r[3] or "ลา",
+                    "start_date": r[4] or "",
+                    "end_date": r[5] or "",
+                    "reason": (r[6] or "")[:80],
+                })
+        except Exception as e:
+            logger.debug(f"home_pending_approvals leaves skipped: {e}")
+        finally:
+            conn.close()
+
+    expenses = []
+    expense_count = 0
+    if can_expense:
+        try:
+            all_pending = org_features.list_requests(org_id, status="pending", limit=50) or []
+            expense_count = len(all_pending)
+            for req in all_pending[:6]:
+                expenses.append({
+                    "id": req.get("id"),
+                    "requester": req.get("requester") or "",
+                    "title": (req.get("title") or "คำขอเบิกเงิน")[:80],
+                    "amount": float(req.get("amount") or 0),
+                    "created_at": req.get("created_at") or "",
+                })
+        except Exception as e:
+            logger.debug(f"home_pending_approvals expenses skipped: {e}")
+
+    return jsonify({
+        "ok": True,
+        "show": True,
+        "can_leave": can_leave,
+        "can_expense": can_expense,
+        "leave_count": leave_count,
+        "expense_count": expense_count,
+        "total_count": leave_count + expense_count,
+        "leaves": leaves,
+        "expenses": expenses,
+    })
+
+
+@misc_bp.route("/api/command-search", methods=["GET"])
+@login_required
+def global_command_search():
+    """Global Ctrl+K Command Palette search across KB files, Wiki, Kanban, CRM, and Org Members.
+    Strictly enforces org isolation, per-module RBAC, and org disabled_modules."""
+    from routes.shared import has_org_permission, can_view_knowledge_base
+    from db import org_security
+
+    username = session.get("user")
+    org_id = get_current_org_id()
+    q = (request.args.get("q") or "").strip()[:80]
+    empty = {"ok": True, "q": q, "files": [], "wiki": [], "kanban": [], "crm": [], "members": []}
+    if not q or not org_id or not username:
+        return jsonify(empty)
+
+    q_lower = q.lower()
+    like = f"%{q}%"
+    disabled = set(org_security.get_disabled_modules(org_id))
+
+    files_out = []
+    wiki_out = []
+    kanban_out = []
+    crm_out = []
+    members_out = []
+
+    can_kb = bool(can_view_knowledge_base())
+    can_sales = bool(has_org_permission(org_id, username, "can_manage_sales"))
+
+    # 1. KB Files (strictly filtered by visible categories for this user in this org)
+    if can_kb:
+        try:
+            vis_cats = database.get_categories(username, org_id=org_id) or []
+            vis_ids = {str(c["id"]) for c in vis_cats}
+            for f in (rag_engine.list_files(org_id=org_id) or []):
+                cat_id = str(f.get("category_id") or "")
+                if cat_id and cat_id not in vis_ids:
+                    continue
+                fname = f.get("name") or ""
+                if q_lower in fname.lower():
+                    files_out.append({
+                        "file_id": f.get("file_id") or f.get("id") or "",
+                        "name": fname,
+                        "category": f.get("category_name") or "",
+                    })
+                    if len(files_out) >= 6:
+                        break
+        except Exception as e:
+            logger.debug(f"global_search files error: {e}")
+
+    conn = database._get_conn()
+    try:
+        # 2. Wiki pages
+        if can_kb:
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT id, title, author, updated_at
+                    FROM wiki_pages
+                    WHERE org_id = ? AND (title LIKE ? COLLATE NOCASE OR content LIKE ? COLLATE NOCASE)
+                    ORDER BY updated_at DESC LIMIT 6
+                    """,
+                    (org_id, like, like),
+                ).fetchall()
+                wiki_out = [{"id": r[0], "title": r[1], "author": r[2] or ""} for r in rows]
+            except Exception as e:
+                logger.debug(f"global_search wiki error: {e}")
+
+        # 3. Kanban cards
+        if "kanban" not in disabled:
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT id, title, assignee, priority, is_done
+                    FROM kanban_cards
+                    WHERE org_id = ? AND (title LIKE ? COLLATE NOCASE OR description LIKE ? COLLATE NOCASE OR assignee LIKE ? COLLATE NOCASE)
+                    ORDER BY is_done ASC, id DESC LIMIT 6
+                    """,
+                    (org_id, like, like, like),
+                ).fetchall()
+                kanban_out = [
+                    {"id": r[0], "title": r[1], "assignee": r[2] or "", "priority": r[3] or "normal", "is_done": bool(r[4])}
+                    for r in rows
+                ]
+            except Exception as e:
+                logger.debug(f"global_search kanban error: {e}")
+
+        # 4. CRM customers
+        if can_sales and "crm" not in disabled:
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT id, name, company, phone, email
+                    FROM crm_customers
+                    WHERE org_id = ? AND (
+                        name LIKE ? COLLATE NOCASE OR company LIKE ? COLLATE NOCASE
+                        OR phone LIKE ? COLLATE NOCASE OR email LIKE ? COLLATE NOCASE
+                    )
+                    ORDER BY id DESC LIMIT 6
+                    """,
+                    (org_id, like, like, like, like),
+                ).fetchall()
+                crm_out = [
+                    {"id": r[0], "name": r[1], "company": r[2] or "", "phone": r[3] or "", "email": r[4] or ""}
+                    for r in rows
+                ]
+            except Exception as e:
+                logger.debug(f"global_search crm error: {e}")
+
+        # 5. Organization members (within current org only)
+        try:
+            rows = conn.execute(
+                """
+                SELECT om.username, COALESCE(up.display_name, om.username) AS display_name,
+                       COALESCE(up.department, '') AS department, COALESCE(up.position, '') AS position,
+                       om.role
+                FROM organization_members om
+                LEFT JOIN user_profiles up
+                  ON LOWER(up.username) = LOWER(om.username)
+                WHERE om.organization_id = ? AND (
+                    om.username LIKE ? COLLATE NOCASE
+                    OR up.display_name LIKE ? COLLATE NOCASE
+                    OR up.department LIKE ? COLLATE NOCASE
+                    OR up.position LIKE ? COLLATE NOCASE
+                )
+                LIMIT 10
+                """,
+                (org_id, like, like, like, like),
+            ).fetchall()
+            seen_u = set()
+            for r in rows:
+                ukey = (r[0] or "").lower()
+                if ukey in seen_u:
+                    continue
+                seen_u.add(ukey)
+                members_out.append({
+                    "username": r[0],
+                    "display_name": r[1] or r[0],
+                    "department": r[2] or "",
+                    "position": r[3] or "",
+                    "role": r[4] or "member",
+                })
+                if len(members_out) >= 6:
+                    break
+        except Exception as e:
+            logger.debug(f"global_search members error: {e}")
+    finally:
+        conn.close()
+
+    return jsonify({
+        "ok": True,
+        "q": q,
+        "files": files_out,
+        "wiki": wiki_out,
+        "kanban": kanban_out,
+        "crm": crm_out,
+        "members": members_out,
+    })
+
+
 @misc_bp.route("/api/feedback", methods=["POST"])
 @login_required
 @_limiter.limit("10 per minute; 30 per hour")

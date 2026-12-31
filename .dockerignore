@@ -1,0 +1,41 @@
+# Secrets & local env (NEVER bake into Docker image)
+.env
+webai/.env
+*.keystore
+*.jks
+credentials.json
+token.json
+
+# Virtual environments & caches
+.venv/
+venv/
+webai/.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Local runtime data & databases (mounted via Persistent Volume in cloud)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+webai/chat_history.db*
+webai/uploads/
+uploads/
+webai/chroma_db/
+webai/logs/
+webai/exports/
+exports/
+backups/
+
+# Git, docs, tests, and desktop scripts
+.git/
+.github/
+.vscode/
+docs/
+playwright_flows/
+webai/tests/
+*.bat
+*.log

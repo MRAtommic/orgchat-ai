@@ -1,52 +1,47 @@
-
 @echo off
-title OrgChat AI - One Click Startup
+title OrgChat AI - Startup
 setlocal enabledelayedexpansion
 
 echo ==================================================
-echo   OrgChat AI : One-Click Installer ^& Runner
+echo   OrgChat AI : Server Startup
 echo ==================================================
 echo.
 
-:: 1. Check Python
-python --version >nul 2>&1
-if %ERRORLEVEL% NEQ 0 (
-    echo [ERROR] ไม่พบ Python ในเครื่องนี้!
-    echo กรุณาติดตั้งจาก https://www.python.org/ และติ๊ก 'Add Python to PATH'
-    pause
-    exit /b 1
+cd /d "%~dp0webai"
+
+set "PY_EXE="
+if exist "..\.venv\Scripts\python.exe" (
+    set "PY_EXE=..\.venv\Scripts\python.exe"
+) else if exist ".venv\Scripts\python.exe" (
+    set "PY_EXE=.venv\Scripts\python.exe"
 )
 
-:: 2. Move to webai directory
-cd /d "%~dp0\webai"
-
-:: 3. Setup Virtual Environment
-if not exist ".venv" (
-    echo [INFO] กำลังสร้างสภาพแวดล้อมจำลอง...
-    python -m venv .venv
+if not defined PY_EXE (
+    python --version >nul 2>&1
+    if !ERRORLEVEL! NEQ 0 (
+        echo [ERROR] ไม่พบ Python หรือ .venv ในเครื่องนี้!
+        pause
+        exit /b 1
+    )
+    echo [INFO] กำลังสร้างสภาพแวดล้อมจำลองที่ %~dp0.venv ...
+    python -m venv "..\.venv"
     if !ERRORLEVEL! NEQ 0 (
         echo [ERROR] สร้าง .venv ไม่สำเร็จ!
         pause
         exit /b 1
     )
+    set "PY_EXE=..\.venv\Scripts\python.exe"
+    echo [INFO] กำลังติดตั้ง dependencies ...
+    "!PY_EXE!" -m pip install --upgrade pip
+    "!PY_EXE!" -m pip install -r "..\requirements.txt"
 )
 
-:: 4. Activate and Install Requirements
-echo [INFO] กำลังตรวจสอบและติดตั้ง dependencies (อาจใช้เวลาสักครู่)...
-call .venv\Scripts\activate
-pip install --upgrade pip
-pip install -r requirements.txt
-
-:: 5. Start Server
-echo.
-echo [SUCCESS] ทุกอย่างพร้อมแล้ว!
+echo [INFO] ใช้ Python: !PY_EXE!
 echo [INFO] กำลังเริ่ม Server ที่ http://localhost:5005
 echo.
 
-:: Start browser in background after 3 seconds
 start /b timeout /t 3 /nobreak >nul && start http://localhost:5005
 
-:: Run App
-python app_server.py
+"!PY_EXE!" app_server.py
 
 pause

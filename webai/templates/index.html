@@ -228,7 +228,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20261229u4" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20261231a" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
@@ -503,6 +503,12 @@
         </button>
       </div>
 
+      <button type="button" class="sb-cmd-btn" onclick="openCommandPalette()" title="ค้นหาด่วนทั้งระบบ (Ctrl+K)">
+        <i data-lucide="search"></i>
+        <span>ค้นหาด่วน…</span>
+        <kbd>Ctrl+K</kbd>
+      </button>
+
       <nav class="sb-nav g-main" aria-label="เมนูหลัก">
         {{ nav('home', 'home', 'หน้าหลัก', 'active') }}
         <button type="button" class="nav-item" id="nav-messages" title="ข้อความทีม" onclick="openMobileChat()"><i data-lucide="messages-square"></i><span>ข้อความทีม</span><span id="sidebarChatBadge" class="sb-count hidden">0</span></button>
@@ -727,6 +733,14 @@
               <i data-lucide="megaphone"></i>
               <span class="grow"><b id="dashAnnTitle"></b><span id="dashAnnContent"></span></span><small id="dashAnnMeta"></small>
               <button type="button" class="ui-link" onclick="showView('notifications'); if (typeof setNotificationFilter === 'function') setNotificationFilter('system');">ดูทั้งหมด</button>
+            </section>
+
+            <section class="ui-card hidden" id="homePendingApprovalsCard" aria-label="รายการรออนุมัติ">
+              <header>
+                <h2><i data-lucide="inbox"></i>รายการรออนุมัติ</h2>
+                <span class="ui-tag warn" id="homePendingApprovalsBadge"></span>
+              </header>
+              <div id="homePendingApprovalsList" class="ui-list"></div>
             </section>
 
             <div class="home-grid">
@@ -2849,6 +2863,23 @@
     <div class="mm-back"></div>
   </div>
 
+  <!-- ⌘ Global Command Palette (Ctrl+K) -->
+  <div id="cmdPaletteModal" class="hidden" onclick="if (event.target === this) closeCommandPalette()">
+    <div class="cmd-dialog" role="dialog" aria-modal="true" aria-label="ค้นหาด่วนทั้งระบบ">
+      <div class="cmd-top">
+        <i data-lucide="search"></i>
+        <input type="search" id="cmdPaletteInput" placeholder="ค้นหาเมนู, เอกสาร, วิกิ, งาน Kanban, ลูกค้า, สมาชิก..." autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div class="cmd-body" id="cmdPaletteResults"></div>
+      <div class="cmd-foot">
+        <span>↑↓ เลือก</span>
+        <span>Enter เปิด</span>
+        <span>Esc ปิด</span>
+      </div>
+    </div>
+  </div>
+
   <!-- Final Modals & Scripts -->
   <!-- ⚙️ Edit Group Modal -->
   <div id="editGroupModal" class="ui ui-modal hidden">
@@ -2910,16 +2941,17 @@
   <script src="/static/js/core.js?v=20261228fix1"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20261229u9"></script>
+  <script src="/static/js/chat.js?v=20261231a"></script>
   <script src="/static/js/teamwork.js?v=20261229u4"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=20261229u3"></script>
-  <script src="/static/js/org.js?v=20261229u5"></script>
+  <script src="/static/js/org.js?v=20261231a"></script>
   <script src="/static/js/org_company.js?v=20261229u6"></script>
   <script src="/static/js/line-oa.js?v=20261229u3"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>
   <script src="/static/js/kb.js?v=20261229u4"></script>
+  <script src="/static/js/cmd-palette.js?v=20261231a"></script>
   <script src="/static/js/admin.js?v=6a559398"></script>
   <script src="/static/js/attendance.js?v=20261229u3"></script>
   <script src="/static/js/plans-modal.js?v=20261228fix1"></script>

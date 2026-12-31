@@ -46,12 +46,29 @@ except ImportError:
     print("❌ FATAL: bcrypt not installed — cannot start safely. Run: pip install bcrypt", file=sys.stderr)
     sys.exit(1)
 
-DB_PATH = Path(os.environ.get("DB_PATH", "chat_history.db"))
-if not DB_PATH.is_absolute():
-    _base_dir = Path(__file__).parent.absolute()
-    if _base_dir.name == "db":
-        _base_dir = _base_dir.parent
-    DB_PATH = _base_dir / DB_PATH
+def _default_db_path() -> Path:
+    explicit = os.environ.get("DB_PATH")
+    if explicit:
+        p = Path(explicit)
+    elif os.environ.get("DATA_DIR"):
+        # Cloud persistent volume (e.g. Railway /data): keep SQLite inside DATA_DIR automatically
+        data_dir = Path(os.environ["DATA_DIR"])
+        try:
+            data_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        p = data_dir / "chat_history.db"
+    else:
+        p = Path("chat_history.db")
+    if not p.is_absolute():
+        _base_dir = Path(__file__).parent.absolute()
+        if _base_dir.name == "db":
+            _base_dir = _base_dir.parent
+        p = _base_dir / p
+    return p
+
+
+DB_PATH = _default_db_path()
 
 def _resolve_db_path() -> Path:
     """Resolve active database path, honoring runtime overrides from os.environ or test fixtures."""
@@ -60,6 +77,8 @@ def _resolve_db_path() -> Path:
         p = Path(env_override)
     elif _IMMUTABLE_CUSTOM_DB_PATH:
         p = Path(_IMMUTABLE_CUSTOM_DB_PATH)
+    elif os.environ.get("DATA_DIR") and DB_PATH == Path(__file__).parent.parent / "chat_history.db":
+        p = Path(os.environ["DATA_DIR"]) / "chat_history.db"
     else:
         p = DB_PATH
     if not p.is_absolute():

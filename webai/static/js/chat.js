@@ -868,6 +868,7 @@ async function loadDashboard() {
 
       lucide.createIcons();
     }
+    loadHomePendingApprovals();
   } catch (e) {
     console.error('Dash Error:', e);
   }
@@ -4243,12 +4244,68 @@ function _isCurrentViewStillAllowed() {
   return true;
 }
 
+async function loadHomePendingApprovals() {
+  const card = $('homePendingApprovalsCard');
+  const list = $('homePendingApprovalsList');
+  const badge = $('homePendingApprovalsBadge');
+  if (!card || !list) return;
+  try {
+    const d = await apiFetch('/api/home/pending-approvals');
+    if (!d || !d.ok || !d.show || !d.total_count) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    if (badge) {
+      const parts = [];
+      if (d.leave_count > 0) parts.push(`ลางาน ${d.leave_count}`);
+      if (d.expense_count > 0) parts.push(`เบิกเงิน ${d.expense_count}`);
+      badge.textContent = parts.join(' · ');
+    }
+    const canOpenOrg = !!(state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || state.isAdmin);
+    const rows = [];
+    (d.leaves || []).slice(0, 4).forEach(l => {
+      const range = l.end_date && l.end_date !== l.start_date ? `${l.start_date} – ${l.end_date}` : (l.start_date || '');
+      const onClick = canOpenOrg
+        ? "showView('org'); if (typeof switchOrgTab === 'function') switchOrgTab('leave');"
+        : "showView('leave'); if (typeof showPane === 'function') showPane('leaveApproveCard'); if (typeof loadLeaveApprovePane === 'function') loadLeaveApprovePane();";
+      rows.push(`
+        <button type="button" class="ui-row" onclick="${onClick}">
+          <span class="kp-ic g-work"><i data-lucide="calendar-off"></i></span>
+          <span class="grow">
+            <b>${escHtml(l.display_name)} · ${escHtml(l.leave_type)}</b>
+            <small>${escHtml([range, l.reason].filter(Boolean).join(' · '))}</small>
+          </span>
+          <span class="ui-tag warn">รออนุมัติลา</span>
+        </button>`);
+    });
+    (d.expenses || []).slice(0, 4).forEach(ex => {
+      const amt = '฿' + new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(ex.amount || 0);
+      rows.push(`
+        <button type="button" class="ui-row" onclick="showView('dashboard'); if (typeof switchTab === 'function') switchTab('approvals');">
+          <span class="kp-ic g-money"><i data-lucide="receipt"></i></span>
+          <span class="grow">
+            <b>${escHtml(ex.title)} (${escHtml(amt)})</b>
+            <small>ขอเบิกโดย ${escHtml(ex.requester)}</small>
+          </span>
+          <span class="ui-tag warn">รออนุมัติเบิก</span>
+        </button>`);
+    });
+    list.innerHTML = rows.join('');
+    if (typeof initIcons === 'function') initIcons();
+  } catch {
+    card.classList.add('hidden');
+  }
+}
+
 async function applyRealtimePermissionSync(showNotice = false) {
   try {
     if (typeof window.invalidateMySettingsCache === 'function') window.invalidateMySettingsCache();
     await loadStatus();
     // Refresh currently open sensitive widgets/views immediately
-    if (state.currentView === 'settings' && typeof loadMySettings === 'function') {
+    if (state.currentView === 'home') {
+      loadHomePendingApprovals();
+    } else if (state.currentView === 'settings' && typeof loadMySettings === 'function') {
       loadMySettings(true);
     } else if (state.currentView === 'attendance' && typeof loadAttendanceOrgSummary === 'function') {
       loadAttendanceOrgSummary();

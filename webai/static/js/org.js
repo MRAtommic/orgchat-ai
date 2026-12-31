@@ -436,7 +436,11 @@ function showInviteMemberModal() {
         <div class="qr"></div>
         <p class="ui-muted" style="margin:6px 0">${escHtml(limitLabel)} · หมดอายุใน ${expires_days} วัน${permNames.length ? `<br>สิทธิ์: ${escHtml(permNames.join(', '))}` : ''}</p>
         <label>ลิงก์<input class="ui-input" readonly value="${escHtml(invite_url)}" onclick="this.select()"></label>`;
-      new QRCode($('invLinkResult').firstChild, { text: invite_url, width: 200, height: 200 });
+      const qrEl = $('invLinkResult').querySelector('.qr');
+      if (qrEl && typeof QRCode !== 'undefined') {
+        new QRCode(qrEl, { text: invite_url, width: 200, height: 200 });
+      }
+      $('invLinkResult').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       navigator.clipboard.writeText(invite_url).then(() => toast('คัดลอกลิงก์แล้ว', 'success'), () => {});
       return false;
     }
