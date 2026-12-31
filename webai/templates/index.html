@@ -19,9 +19,6 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
   <script>
     window.onerror = function (m, u, l) { console.error("Early Error:", m, u, l); };
-    if (typeof tailwind === 'undefined') {
-      console.warn("Tailwind CDN not loaded yet. Waiting...");
-    }
     function togglePasswordVisibility(inputId, btn) {
       const input = typeof inputId === 'string' ? document.getElementById(inputId) : inputId;
       if (!input) return;

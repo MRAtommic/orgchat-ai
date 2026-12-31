@@ -12,9 +12,9 @@ from flask import session, jsonify
 logger = logging.getLogger("OrgChatAI.Billing")
 
 from pathlib import Path
-DB_PATH = Path(os.environ.get("DB_PATH", "chat_history.db"))
-if not DB_PATH.is_absolute():
-    DB_PATH = Path(__file__).parent.absolute() / DB_PATH
+from db.connection import _resolve_db_path as _resolve_active_db_path
+
+DB_PATH = _resolve_active_db_path()
 
 
 def _get_line_token() -> str:
@@ -630,7 +630,8 @@ def check_and_increment(org_id: int, metric: str) -> tuple:
         return True, new_count - 1, -1
 
     ym = _current_ym()
-    conn = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
+    active_db = _resolve_active_db_path()
+    conn = sqlite3.connect(str(active_db), timeout=30, isolation_level=None)
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA journal_mode=WAL")
     conn.row_factory = sqlite3.Row

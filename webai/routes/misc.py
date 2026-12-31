@@ -982,11 +982,24 @@ def health_check():
     except Exception as e:
         logger.error(f"[HealthCheck] DB check failed ({database.DB_TYPE}): {e}")
 
+    disk_free_mb = None
+    disk_low = False
+    try:
+        import shutil as _shutil
+        _data_path = os.environ.get("DATA_DIR") or os.path.dirname(os.path.abspath(__file__))
+        _usage = _shutil.disk_usage(_data_path)
+        disk_free_mb = round(_usage.free / (1024 * 1024), 1)
+        disk_low = disk_free_mb < 200.0
+    except Exception:
+        pass
+
     status = "ok" if db_ok else "degraded"
     return jsonify({
         "status": status,
         "db": db_ok,
         "db_type": database.DB_TYPE,
+        "disk_free_mb": disk_free_mb,
+        "disk_low": disk_low,
         "version": VERSION,
         "timestamp": datetime.now().isoformat(),
     }), 200 if db_ok else 503

@@ -37,7 +37,13 @@ log = logging.getLogger("backup")
 
 
 def resolve_db() -> Path:
-    p = Path(os.environ.get("DB_PATH", "chat_history.db"))
+    explicit = os.environ.get("DB_PATH")
+    if explicit:
+        p = Path(explicit)
+    elif os.environ.get("DATA_DIR"):
+        p = Path(os.environ["DATA_DIR"]) / "chat_history.db"
+    else:
+        p = Path("chat_history.db")
     return p if p.is_absolute() else (WEBAI / p)
 
 
@@ -79,8 +85,12 @@ def main() -> int:
 
     dest = Path(a.dest)
     dest.mkdir(parents=True, exist_ok=True)
+    from logging.handlers import RotatingFileHandler
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[logging.StreamHandler(), logging.FileHandler(dest / "backup.log", encoding="utf-8")])
+                        handlers=[
+                            logging.StreamHandler(),
+                            RotatingFileHandler(dest / "backup.log", maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+                        ])
     t0 = time.time()
     db = resolve_db()
     if not db.exists():

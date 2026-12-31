@@ -4494,7 +4494,7 @@ def superadmin_trigger_backup():
 def superadmin_list_backups():
     """รายการไฟล์ backup ทั้งหมด"""
     import glob as _glob
-    db_path = os.environ.get("DB_PATH", "chat_history.db")
+    db_path = _active_db_path()
     backup_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)), "backups")
     files = sorted(_glob.glob(os.path.join(backup_dir, "chat_history_*.db")), reverse=True)
     result = []
@@ -5023,10 +5023,19 @@ def check_expiring_plans():
             logger.warning(f"[ExpiryReminder] row error: {_e}")
 
 
+def _active_db_path() -> str:
+    """Resolve the active SQLite DB path (respecting DB_PATH and Cloud DATA_DIR)."""
+    try:
+        from db.connection import _resolve_db_path
+        return str(_resolve_db_path())
+    except Exception:
+        return os.environ.get("DB_PATH", "chat_history.db")
+
+
 def _backup_sqlite():
     """Hot backup SQLite DB using the built-in backup API (safe during active writes)."""
     import glob as _glob
-    db_path = os.environ.get("DB_PATH", "chat_history.db")
+    db_path = _active_db_path()
     backup_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)), "backups")
     os.makedirs(backup_dir, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -5037,14 +5046,25 @@ def _backup_sqlite():
         src = sqlite3.connect(db_path, timeout=60)
         dst = sqlite3.connect(dest)
         src.backup(dst)   # atomic hot backup — safe under concurrent writes
-        logger.info(f"[Backup] SQLite backed up → {dest}")
-        # Keep only last 7 backups
+        chk = dst.execute("PRAGMA integrity_check").fetchone()
+        if not chk or chk[0] != "ok":
+            raise RuntimeError(f"Backup integrity_check failed: {chk}")
+        logger.info(f"[Backup] SQLite backed up & verified → {dest}")
+        # Keep last 14 backups (2 weeks of daily unattended backups)
         old = sorted(_glob.glob(os.path.join(backup_dir, "chat_history_*.db")))
-        for f in old[:-7]:
+        for f in old[:-14]:
             os.remove(f)
             logger.info(f"[Backup] Removed old backup: {f}")
     except Exception as _e:
         logger.error(f"[Backup] Failed: {_e}")
+        try:
+            if dst:
+                dst.close()
+                dst = None
+            if os.path.exists(dest):
+                os.remove(dest)
+        except Exception:
+            pass
     finally:
         if src:
             try: src.close()
@@ -5070,7 +5090,7 @@ def api_admin_trigger_backup():
 def api_admin_list_backups():
     """List available database backups."""
     import glob as _glob
-    db_path = os.environ.get("DB_PATH", "chat_history.db")
+    db_path = _active_db_path()
     backup_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)), "backups")
     os.makedirs(backup_dir, exist_ok=True)
     files = sorted(_glob.glob(os.path.join(backup_dir, "chat_history_*.db")), reverse=True)

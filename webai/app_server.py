@@ -146,24 +146,39 @@ else:
 # Background Startup Tasks
 # ═══════════════════════════════════════════════════════════════
 
-def cleanup_old_exports():
-    """Delete exported files older than 1 hour from static/downloads."""
+def cleanup_old_exports(max_age_downloads_sec: int = 3600, max_age_exports_sec: int = 7 * 86400):
+    """Delete stale exported/temporary files so unattended 24/7 servers never fill the disk."""
     import time
     from pathlib import Path
-    downloads_dir = Path("static/downloads")
-    if not downloads_dir.exists():
-        return
     now = time.time()
     count = 0
-    for f in downloads_dir.glob("*"):
-        if f.is_file() and (now - f.stat().st_mtime) > 3600:
-            try:
-                f.unlink()
-                count += 1
-            except Exception:
-                pass
+    _base = Path(__file__).parent.absolute()
+    _data_root = Path(os.environ.get("DATA_DIR") or _base)
+    targets = [
+        (_base / "static" / "downloads", max_age_downloads_sec),
+        (_data_root / "exports", max_age_exports_sec),
+    ]
+    for folder, max_age in targets:
+        if not folder.exists():
+            continue
+        for f in folder.glob("*"):
+            if f.is_file() and (now - f.stat().st_mtime) > max_age:
+                try:
+                    f.unlink()
+                    count += 1
+                except Exception:
+                    pass
+    # Trim oversized supervisor.log (>10 MB) on Windows supervised deployments
+    sup_log = _base / "logs" / "supervisor.log"
+    try:
+        if sup_log.exists() and sup_log.stat().st_size > 10 * 1024 * 1024:
+            tail_bytes = sup_log.read_bytes()[-1024 * 1024:]
+            sup_log.write_bytes(tail_bytes)
+    except Exception:
+        pass
     if count > 0:
-        print(f">>> Cleaned up {count} old export files from static/downloads", flush=True)
+        logger.info(f"🧹 [DiskCleanup] Removed {count} stale export/download file(s)")
+    return count
 
 def async_startup_tasks():
     """Run heavy initialization tasks in background to avoid Cloudflare 524."""
@@ -247,15 +262,19 @@ def schedule_reminder_background_worker():
     import time
     from datetime import datetime
     reminded_events = set()
+    reminded_day = datetime.now().strftime("%Y-%m-%d")
     
     while True:
         try:
             time.sleep(60)
             now = datetime.now()
+            today_str = now.strftime("%Y-%m-%d")
+            if today_str != reminded_day or len(reminded_events) > 5000:
+                reminded_events.clear()
+                reminded_day = today_str
             conn = database._get_conn()
             try:
                 cursor = conn.cursor()
-                today_str = now.strftime("%Y-%m-%d")
                 cursor.execute("SELECT id, username, title, start_date, start_time, is_public, description, category, organization_id FROM schedules WHERE start_date >= ?", (today_str,))
                 rows = cursor.fetchall()
                 for row in rows:
@@ -1142,6 +1161,15 @@ try:
             logger.warning(f"[Offline Sync Auto-Job] Error during periodic sync: {_sync_e}")
 
     _scheduler.add_job(_scheduled_offline_queue_sync, 'interval', minutes=5, id='offline_queue_sync')
+
+    # 🧹 ล้างไฟล์ exports/downloads/supervisor.log ประจำวัน 04:00 (กันดิสก์เต็มเมื่อปล่อยรันยาว 24/7)
+    def _scheduled_disk_cleanup():
+        try:
+            cleanup_old_exports(max_age_downloads_sec=24 * 3600, max_age_exports_sec=7 * 86400)
+        except Exception as _dc_e:
+            logger.warning(f"[DiskCleanup] scheduled error: {_dc_e}")
+
+    _scheduler.add_job(_scheduled_disk_cleanup, 'cron', hour=4, minute=0, id='disk_cleanup')
 
 except ImportError:
     if not _skip_bg:
