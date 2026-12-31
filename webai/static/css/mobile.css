@@ -150,6 +150,9 @@
     border-radius: 16px 16px 12px 12px !important;
     overflow-x: hidden !important;
   }
+  .ui-modal.full > * {
+    height: 92dvh !important;
+  }
   .ui-modal > * > .body {
     overflow-y: auto !important;
     overflow-x: hidden !important;
