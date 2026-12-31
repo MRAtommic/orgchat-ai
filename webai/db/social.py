@@ -488,11 +488,12 @@ def kanban_list_boards(org_id: int, username: str = None, is_admin_override: boo
             stats = cursor.execute(
                 """
                 SELECT COUNT(c.id),
-                       SUM(CASE WHEN COALESCE(c.is_done, 0) = 1
+                       SUM(CASE WHEN c.id IS NOT NULL AND (
+                                  COALESCE(c.is_done, 0) = 1
                                   OR LOWER(col.title) LIKE '%done%'
                                   OR col.title LIKE '%เสร็จ%'
                                   OR col.title LIKE '%สำเร็จ%'
-                           THEN 1 ELSE 0 END)
+                           ) THEN 1 ELSE 0 END)
                 FROM kanban_columns col
                 LEFT JOIN kanban_cards c ON c.column_id = col.id
                 WHERE col.org_id = ? AND col.board_id = ?

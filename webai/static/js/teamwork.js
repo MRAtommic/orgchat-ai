@@ -125,6 +125,7 @@ let _boardMeta = {
 let _kanbanViewMode = 'board'; // 'board' | 'people'
 let _kanbanFilter = 'all'; // 'all' | 'mine' | 'high' | 'overdue'
 let _kanbanCardQuery = '';
+let _kanbanMobileColId = null; // คอลัมน์ที่กำลังแสดงบนมือถือ (1 คอลัมน์เต็มจอ ไม่ตัดครึ่ง)
 let _kanbanSelectedPerson = ''; // '' = ทุกคน, username = เจาะจงรายบุคคล (กระดานส่วนตัวของคนนั้น)
 let _kanbanPersonSearch = '';
 let _kanbanHideDone = false;
@@ -147,9 +148,8 @@ function _kanbanCardMatchesFilter(card, col) {
 
 function setKanbanFilter(f) {
   _kanbanFilter = f || 'all';
-  document.querySelectorAll('#kanbanBoardFilters [data-kfilter]').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.kfilter === _kanbanFilter);
-  });
+  const sel = $('kanbanFilterSelect');
+  if (sel) sel.value = _kanbanFilter;
   renderKanbanBoard();
 }
 window.setKanbanFilter = setKanbanFilter;
@@ -160,8 +160,15 @@ function setKanbanCardSearch(q) {
 }
 window.setKanbanCardSearch = setKanbanCardSearch;
 
+function selectKanbanMobileCol(colId) {
+  _kanbanMobileColId = Number(colId);
+  renderKanbanBoard();
+}
+window.selectKanbanMobileCol = selectKanbanMobileCol;
+
 function selectKanbanBoard(boardId) {
   _activeKanbanBoardId = boardId ? Number(boardId) : null;
+  _kanbanMobileColId = null;
   _kanbanSelectedPerson = '';
   loadKanbanBoard();
 }
@@ -175,9 +182,11 @@ function switchKanbanView(mode) {
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
   const boardEl = $('kanbanBoard');
+  const stageTabsEl = $('kanbanMobileStageTabs');
   const peopleEl = $('kanbanPeopleView');
   const filtersEl = $('kanbanBoardFilters');
   if (boardEl) boardEl.classList.toggle('hidden', _kanbanViewMode !== 'board');
+  if (stageTabsEl) stageTabsEl.classList.toggle('hidden', _kanbanViewMode !== 'board');
   if (peopleEl) peopleEl.classList.toggle('hidden', _kanbanViewMode !== 'people');
   if (filtersEl) filtersEl.classList.toggle('hidden', _kanbanViewMode !== 'board');
   if (_kanbanViewMode === 'people') renderKanbanPeopleView();
@@ -186,60 +195,58 @@ function switchKanbanView(mode) {
 window.switchKanbanView = switchKanbanView;
 
 function renderKanbanBoardsHeader() {
-  const bar = $('kanbanBoardsBar');
+  const sel = $('kanbanBoardSelect');
   const banner = $('kanbanBoardBanner');
   const addBoardBtn = $('addKanbanBoardBtn');
+  const editBoardBtn = $('editKanbanBoardBtn');
+  const projIcon = $('kbProjIcon');
   if (addBoardBtn) addBoardBtn.classList.toggle('hidden', !_boardMeta.can_create_card);
 
-  if (bar) {
-    bar.innerHTML = (_kanbanBoards || []).map(b => {
-      const active = _activeKanbanBoard && Number(b.id) === Number(_activeKanbanBoard.id);
-      const isPriv = b.visibility === 'members';
-      const total = Number(b.total_cards || 0);
-      const done = Number(b.done_cards || 0);
-      const countBadge = total ? `<span class="kb-tab-cnt">${done}/${total}</span>` : '';
-      return `
-        <button type="button" class="kb-board-pill${active ? ' active' : ''}" role="tab" aria-selected="${active ? 'true' : 'false'}" onclick="selectKanbanBoard(${Number(b.id)})">
-          ${isPriv ? '<i data-lucide="lock" aria-label="เฉพาะสมาชิก"></i>' : '<i data-lucide="layout-grid"></i>'}
-          <span>${escHtml(b.title)}</span>
-          ${countBadge}
-        </button>`;
+  const b = _activeKanbanBoard;
+  if (editBoardBtn) editBoardBtn.classList.toggle('hidden', !(b && b.can_manage && !b.is_default));
+  if (projIcon) projIcon.setAttribute('data-lucide', b && b.visibility === 'members' ? 'lock' : 'folder-kanban');
+
+  if (sel) {
+    sel.innerHTML = (_kanbanBoards || []).map(item => {
+      const prefix = item.visibility === 'members' ? '🔒 ' : '';
+      const total = Number(item.total_cards || 0);
+      const done = Number(item.done_cards || 0);
+      const suffix = total ? ` (${done}/${total})` : '';
+      const selected = b && Number(item.id) === Number(b.id) ? ' selected' : '';
+      return `<option value="${Number(item.id)}"${selected}>${escHtml(`${prefix}${item.title}${suffix}`)}</option>`;
     }).join('');
   }
 
   if (banner) {
-    const b = _activeKanbanBoard;
     if (!b) {
       banner.classList.add('hidden');
       return;
     }
+    const isPriv = b.visibility === 'members';
+    // แสดงแถบโปรเจกต์เฉพาะเมื่อเป็นโปรเจกต์ที่สร้างแยก หรือเป็นโปรเจกต์ลับ (กระดานหลัก "งานทั่วไป" ไม่ต้องมีแถบรก)
+    const showBanner = isPriv || !b.is_default || !!b.description;
+    banner.classList.toggle('hidden', !showBanner);
+    if (!showBanner) return;
+
     const allCards = _board.flatMap(c => (c.cards || []).map(card => ({ card, done: isDoneColumn(c) || !!card.is_done })));
     const total = allCards.length;
     const doneCnt = allCards.filter(x => x.done).length;
     const pct = total ? Math.round((doneCnt / total) * 100) : 0;
-    const isPriv = b.visibility === 'members';
-    const showBanner = isPriv || !!b.description || !b.is_default || total > 0;
-    banner.classList.toggle('hidden', !showBanner);
-    if (!showBanner) return;
-
     const memList = (b.members || []).map(u => _teamUsers.find(x => String(x.username || '').toLowerCase() === String(u).toLowerCase()) || { username: u, display_name: u });
     const visHtml = isPriv
-      ? `<span class="kb-vis-pill"><i data-lucide="lock"></i>เฉพาะสมาชิก (${memList.length} คน)</span>
-         <span class="kc-faces">${memList.slice(0, 5).map(p => `<span class="ui-avatar" title="${escHtml(p.display_name)}">${faceHtml(p.avatar_url, p.display_name)}</span>`).join('')}${memList.length > 5 ? `<i>+${memList.length - 5}</i>` : ''}</span>`
+      ? `<span class="kb-vis-pill"><i data-lucide="lock"></i>เห็นเฉพาะ ${memList.length} คน</span>
+         <span class="kc-faces">${memList.slice(0, 4).map(p => `<span class="ui-avatar" title="${escHtml(p.display_name)}">${faceHtml(p.avatar_url, p.display_name)}</span>`).join('')}${memList.length > 4 ? `<i>+${memList.length - 4}</i>` : ''}</span>`
       : `<span class="kb-vis-pill"><i data-lucide="globe"></i>ทั้งองค์กร</span>`;
     banner.innerHTML = `
       <div class="kb-banner-left">
         ${visHtml}
         ${b.description ? `<span class="kb-banner-desc">${escHtml(b.description)}</span>` : ''}
       </div>
-      <div class="kb-banner-right">
-        ${total ? `
-          <div class="kb-progress" title="เสร็จแล้ว ${doneCnt} จาก ${total} งาน">
-            <span class="kb-progress-track"><span style="width:${pct}%"></span></span>
-            <small>เสร็จ ${doneCnt}/${total} (${pct}%)</small>
-          </div>` : ''}
-        ${b.can_manage && !b.is_default ? `<button type="button" class="ui-btn kb-mini-btn" onclick="openKanbanBoardModal(${Number(b.id)})"><i data-lucide="settings-2"></i>ตั้งค่าโปรเจกต์</button>` : ''}
-      </div>`;
+      ${total ? `
+        <div class="kb-progress" title="เสร็จแล้ว ${doneCnt} จาก ${total} งาน">
+          <span class="kb-progress-track"><span style="width:${pct}%"></span></span>
+          <small>${doneCnt}/${total} (${pct}%)</small>
+        </div>` : ''}`;
   }
 }
 
@@ -387,11 +394,36 @@ function renderKanbanBoard() {
   }
   const canDragAny = _board.some(c => (c.cards || []).some(card => card.can_edit !== false));
   const hasFilter = _kanbanFilter !== 'all' || !!_kanbanCardQuery.trim();
-  $('kanbanBoard').innerHTML = _board.map((col, i) => {
+  const colRows = _board.map((col, i) => ({
+    col,
+    i,
+    stage: kanbanStage(col, i),
+    shownCards: (col.cards || []).filter(card => _kanbanCardMatchesFilter(card, col)),
+  }));
+
+  // บนมือถือ: เลือกคอลัมน์เริ่มต้นอัตโนมัติ (คอลัมน์แรกที่มีงาน หรือคอลัมน์แรกสุด) เพื่อแสดงทีละคอลัมน์เต็มจอไม่งง
+  if (colRows.length && !colRows.some(x => Number(x.col.id) === Number(_kanbanMobileColId))) {
+    const firstWithCards = colRows.find(x => x.shownCards.length > 0) || colRows[0];
+    _kanbanMobileColId = Number(firstWithCards.col.id);
+  }
+  const stageTabsEl = $('kanbanMobileStageTabs');
+  if (stageTabsEl) {
+    stageTabsEl.innerHTML = colRows.map(({ col, stage, shownCards }) => {
+      const active = Number(col.id) === Number(_kanbanMobileColId);
+      return `
+        <button type="button" class="kb-stage-tab ${stage}${active ? ' active' : ''}" role="tab" aria-selected="${active ? 'true' : 'false'}" onclick="selectKanbanMobileCol(${Number(col.id)})">
+          <i class="kc-dot" aria-hidden="true"></i>
+          <span>${escHtml(col.title)}</span>
+          <small>${shownCards.length}</small>
+        </button>`;
+    }).join('');
+  }
+
+  $('kanbanBoard').innerHTML = colRows.map(({ col, i, stage, shownCards }) => {
     const canManageThisCol = col.can_manage ?? canManageCols;
-    const shownCards = (col.cards || []).filter(card => _kanbanCardMatchesFilter(card, col));
+    const isMobActive = Number(col.id) === Number(_kanbanMobileColId);
     return `
-    <section class="kanban-col ${kanbanStage(col, i)}">
+    <section class="kanban-col ${stage}${isMobActive ? ' mob-active' : ''}">
       <header>
         <h2><i class="kc-dot" aria-hidden="true"></i>${escHtml(col.title)}<span class="kc-count">${shownCards.length}</span></h2>
         ${canManageThisCol ? `<button type="button" class="ui-icon" onclick="kanbanColumnMenu(this, ${col.id})" title="จัดการคอลัมน์" aria-label="จัดการคอลัมน์ ${escHtml(col.title)}"><i data-lucide="ellipsis"></i></button>` : ''}
@@ -423,8 +455,17 @@ function _cardHasAssignee(card, username) {
   return (card.assignee || '').split(',').some(a => a.trim().toLowerCase() === target);
 }
 
+let _kanbanPersonColId = null;
+
+function selectKanbanPersonCol(colId) {
+  _kanbanPersonColId = Number(colId);
+  renderKanbanPeopleView();
+}
+window.selectKanbanPersonCol = selectKanbanPersonCol;
+
 function selectKanbanPerson(username) {
   _kanbanSelectedPerson = username || '';
+  _kanbanPersonColId = null;
   renderKanbanPeopleView();
 }
 window.selectKanbanPerson = selectKanbanPerson;
@@ -440,22 +481,15 @@ async function quickMoveKanbanCardCol(cardId, colId) {
 }
 window.quickMoveKanbanCardCol = quickMoveKanbanCardCol;
 
-function renderKanbanPeopleView() {
-  const box = $('kanbanPeopleView');
-  if (!box) return;
-  const canCreate = _boardMeta.can_create_card;
+function _buildKanbanPeopleData() {
   const myUser = String((typeof state !== 'undefined' && (state.user || state.username)) || '').trim();
   const myLow = myUser.toLowerCase();
-
-  // Flatten all cards with column info
   const allEntries = [];
   _board.forEach((col, colIdx) => {
     (col.cards || []).forEach(card => {
       allEntries.push({ card, col, colIdx, done: isDoneColumn(col) || !!card.is_done });
     });
   });
-
-  // Build ordered member list (scoped to project members when on a private board!)
   const isPrivateBoard = _activeKanbanBoard && _activeKanbanBoard.visibility === 'members';
   const allowedMemberSet = isPrivateBoard
     ? new Set((_activeKanbanBoard.members || []).map(u => String(u).trim().toLowerCase()))
@@ -473,7 +507,6 @@ function renderKanbanPeopleView() {
       position: u.position || '',
     });
   });
-  // Include any assignee referenced on existing cards even if not in list
   allEntries.forEach(({ card }) => {
     (card.assignee || '').split(',').map(a => a.trim()).filter(Boolean).forEach(uname => {
       if (!membersMap.has(uname.toLowerCase())) {
@@ -481,12 +514,110 @@ function renderKanbanPeopleView() {
       }
     });
   });
+  const openCountOf = uname => allEntries.filter(e => _cardHasAssignee(e.card, uname) && !e.done).length;
   const members = [...membersMap.values()].sort((a, b) => {
     const aMe = a.username.toLowerCase() === myLow ? 0 : 1;
     const bMe = b.username.toLowerCase() === myLow ? 0 : 1;
     if (aMe !== bMe) return aMe - bMe;
+    const diff = openCountOf(b.username) - openCountOf(a.username);
+    if (diff !== 0) return diff;
     return (a.display_name || a.username).localeCompare(b.display_name || b.username, 'th');
   });
+  return { myUser, myLow, allEntries, membersMap, members };
+}
+
+function _renderKanbanPeopleBody() {
+  const bodyEl = $('kpMembersBody');
+  if (!bodyEl) return;
+  const canCreate = _boardMeta.can_create_card;
+  const { myLow, allEntries, members } = _buildKanbanPeopleData();
+  const q = _kanbanPersonSearch.trim().toLowerCase();
+  const filteredMembers = members.filter(m =>
+    !q || `${m.display_name} ${m.username} ${m.department} ${m.position}`.toLowerCase().includes(q)
+  );
+  const unassigned = allEntries.filter(e => !(e.card.assignee || '').trim() && (!_kanbanHideDone || !e.done));
+
+  const renderTaskRow = ({ card, col, colIdx, done }) => {
+    const late = card.due_date && !done && card.due_date < localDateStr();
+    const locked = card.can_edit === false;
+    const stageCls = kanbanStage(col, colIdx);
+    const clTotal = Number(card.checklist_total || (Array.isArray(card.checklist) ? card.checklist.length : 0));
+    const clDone = Number(card.checklist_done || (Array.isArray(card.checklist) ? card.checklist.filter(x => x.done).length : 0));
+    return `
+      <div class="kp-task-row ${done ? 'is-done' : ''}">
+        <span class="kc-dot ${stageCls}" aria-hidden="true"></span>
+        <button type="button" class="kp-task-main" onclick="openKanbanCard(${card.id})">
+          <b class="${done ? 'done' : ''}">${escHtml(card.title)}</b>
+          <span class="kp-task-meta">
+            ${card.priority === 'high' && !done ? '<span class="kc-chip bad"><i data-lucide="flag"></i>สำคัญมาก</span>' : ''}
+            ${card.due_date ? `<span class="kc-chip ${late ? 'bad' : ''}"><i data-lucide="calendar"></i>${late ? 'เลยกำหนด ' : ''}${shortDate(card.due_date)}</span>` : ''}
+            ${clTotal > 0 ? `<span class="kc-chip${clDone === clTotal ? ' ok' : ''}"><i data-lucide="check-square"></i>${clDone}/${clTotal}</span>` : ''}
+          </span>
+        </button>
+        ${locked
+          ? `<span class="ui-tag">${escHtml(col.title)}</span>`
+          : `<span class="ui-tag kp-stage-badge">${escHtml(col.title)}</span>
+             <select class="ui-input kp-status-select" aria-label="เปลี่ยนสถานะงาน" onchange="quickMoveKanbanCardCol(${card.id}, Number(this.value))">
+              ${_board.map(c => `<option value="${c.id}" ${c.id == col.id ? 'selected' : ''}>${escHtml(c.title)}</option>`).join('')}
+            </select>`}
+      </div>`;
+  };
+
+  bodyEl.innerHTML = `
+    <div class="kp-members-grid">
+      ${filteredMembers.map(m => {
+        const allM = allEntries.filter(e => _cardHasAssignee(e.card, m.username));
+        const shown = _kanbanHideDone ? allM.filter(e => !e.done) : allM;
+        const openCnt = allM.filter(e => !e.done).length;
+        const doneCnt = allM.filter(e => e.done).length;
+        const isMe = m.username.toLowerCase() === myLow;
+        const subText = allM.length
+          ? [m.department, `ค้าง ${openCnt} · เสร็จ ${doneCnt}`].filter(Boolean).join(' · ')
+          : [m.department, 'ยังไม่มีงาน'].filter(Boolean).join(' · ');
+        return `
+          <section class="ui-card kp-member-card${shown.length ? '' : ' is-idle'}">
+            <div class="kp-member-head">
+              <button type="button" class="kp-member-ident" onclick="selectKanbanPerson('${_jsq(m.username)}')" title="ดูกระดานงานของ ${escHtml(m.display_name)}">
+                <span class="ui-avatar">${faceHtml(m.avatar_url, m.display_name)}</span>
+                <span class="kp-member-info">
+                  <b>${escHtml(m.display_name)}${isMe ? ' <small>(คุณ)</small>' : ''}</b>
+                  <small>${escHtml(subText)}</small>
+                </span>
+                <i data-lucide="chevron-right" class="kp-chev" aria-hidden="true"></i>
+              </button>
+              ${canCreate && _board.length ? `<button type="button" class="ui-btn kp-assign-btn" onclick="openKanbanCard(null, ${_board[0].id}, '${_jsq(m.username)}')"><i data-lucide="plus"></i>ให้งาน</button>` : ''}
+            </div>
+            ${shown.length ? `<div class="kp-task-list">${shown.map(renderTaskRow).join('')}</div>` : ''}
+          </section>`;
+      }).join('') || '<p class="ui-empty">ไม่พบสมาชิกที่ค้นหา</p>'}
+    </div>
+    ${!q && unassigned.length ? `
+      <section class="ui-card kp-member-card" style="margin-top:12px">
+        <div class="kp-member-head">
+          <div class="kp-member-ident" style="cursor:default">
+            <span class="ui-avatar"><i data-lucide="inbox" style="width:16px;height:16px"></i></span>
+            <span class="kp-member-info">
+              <b>ยังไม่ระบุผู้รับผิดชอบ</b>
+              <small>${unassigned.length} งาน — แตะที่งานเพื่อระบุคนทำ</small>
+            </span>
+          </div>
+        </div>
+        <div class="kp-task-list">${unassigned.map(renderTaskRow).join('')}</div>
+      </section>` : ''}`;
+  initIcons();
+}
+
+function setKanbanPersonSearch(q) {
+  _kanbanPersonSearch = q || '';
+  _renderKanbanPeopleBody();
+}
+window.setKanbanPersonSearch = setKanbanPersonSearch;
+
+function renderKanbanPeopleView() {
+  const box = $('kanbanPeopleView');
+  if (!box) return;
+  const canCreate = _boardMeta.can_create_card;
+  const { myUser, myLow, allEntries, membersMap } = _buildKanbanPeopleData();
 
   // Mode B: Focused Personal Kanban Board for ONE specific member
   if (_kanbanSelectedPerson) {
@@ -498,26 +629,47 @@ function renderKanbanPeopleView() {
     };
     const pLow = person.username.toLowerCase();
     const canDragAny = _board.some(c => (c.cards || []).some(card => _cardHasAssignee(card, pLow) && card.can_edit !== false));
-    const totalCount = allEntries.filter(e => _cardHasAssignee(e.card, pLow)).length;
+    const colRows = _board.map((col, i) => ({
+      col,
+      i,
+      stage: kanbanStage(col, i),
+      cards: (col.cards || []).filter(card => _cardHasAssignee(card, pLow)),
+    }));
+    if (colRows.length && !colRows.some(x => Number(x.col.id) === Number(_kanbanPersonColId))) {
+      const firstWith = colRows.find(x => x.cards.length > 0) || colRows[0];
+      _kanbanPersonColId = Number(firstWith.col.id);
+    }
     const openCount = allEntries.filter(e => _cardHasAssignee(e.card, pLow) && !e.done).length;
+    const totalCount = allEntries.filter(e => _cardHasAssignee(e.card, pLow)).length;
 
     box.innerHTML = `
       <div class="kp-focus-bar">
-        <button type="button" class="ui-btn" onclick="selectKanbanPerson('')"><i data-lucide="arrow-left"></i>สมาชิกทุกคน</button>
-        <div class="kp-focus-who">
+        <div class="kp-focus-top">
+          <button type="button" class="ui-icon" onclick="selectKanbanPerson('')" title="กลับไปดูทุกคน" aria-label="กลับไปดูทุกคน"><i data-lucide="arrow-left"></i></button>
           <span class="ui-avatar">${faceHtml(person.avatar_url, person.display_name)}</span>
-          <div>
+          <div class="kp-focus-info">
             <b>${escHtml(person.display_name)}${pLow === myLow ? ' <small>(คุณ)</small>' : ''}</b>
-            <small>${escHtml([person.department, `กำลังทำ/รอทำ ${openCount} งาน`, `ทั้งหมด ${totalCount} งาน`].filter(Boolean).join(' · '))}</small>
+            <small>${escHtml([person.department, `ค้าง ${openCount} · ทั้งหมด ${totalCount}`].filter(Boolean).join(' · '))}</small>
           </div>
+          ${canCreate && _board.length ? `<button type="button" class="ui-btn main kp-assign-btn" onclick="openKanbanCard(null, ${_board[0].id}, '${_jsq(person.username)}')"><i data-lucide="plus"></i>ให้งาน</button>` : ''}
         </div>
-        ${canCreate && _board.length ? `<button type="button" class="ui-btn main" onclick="openKanbanCard(null, ${_board[0].id}, '${_jsq(person.username)}')"><i data-lucide="plus"></i>มอบหมายงานให้คนนี้</button>` : ''}
+      </div>
+      <div class="kb-stage-tabs" role="tablist" aria-label="เลือกสถานะงานของ ${escHtml(person.display_name)}">
+        ${colRows.map(({ col, stage, cards }) => {
+          const active = Number(col.id) === Number(_kanbanPersonColId);
+          return `
+            <button type="button" class="kb-stage-tab ${stage}${active ? ' active' : ''}" role="tab" aria-selected="${active ? 'true' : 'false'}" onclick="selectKanbanPersonCol(${Number(col.id)})">
+              <i class="kc-dot" aria-hidden="true"></i>
+              <span>${escHtml(col.title)}</span>
+              <small>${cards.length}</small>
+            </button>`;
+        }).join('')}
       </div>
       <div class="kp-personal-board">
-        ${_board.map((col, i) => {
-          const cards = (col.cards || []).filter(card => _cardHasAssignee(card, pLow));
+        ${colRows.map(({ col, stage, cards }) => {
+          const isMobActive = Number(col.id) === Number(_kanbanPersonColId);
           return `
-            <section class="kanban-col ${kanbanStage(col, i)}">
+            <section class="kanban-col ${stage}${isMobActive ? ' mob-active' : ''}">
               <header>
                 <h2><i class="kc-dot" aria-hidden="true"></i>${escHtml(col.title)}<span class="kc-count">${cards.length}</span></h2>
               </header>
@@ -543,95 +695,21 @@ function renderKanbanPeopleView() {
     return;
   }
 
-  // Mode A: All-Members Overview (list per person with quick + Assign & quick status switch)
-  const q = _kanbanPersonSearch.trim().toLowerCase();
-  const filteredMembers = members.filter(m =>
-    !q || `${m.display_name} ${m.username} ${m.department} ${m.position}`.toLowerCase().includes(q)
-  );
+  // Mode A: All-Members Overview (toolbar stays mounted so Thai IME search never loses focus!)
   const myOpenCount = myLow ? allEntries.filter(e => _cardHasAssignee(e.card, myLow) && !e.done).length : 0;
-  const unassigned = allEntries.filter(e => !(e.card.assignee || '').trim() && (!_kanbanHideDone || !e.done));
-
-  const renderTaskRow = ({ card, col, colIdx, done }) => {
-    const late = card.due_date && !done && card.due_date < localDateStr();
-    const locked = card.can_edit === false;
-    const stageCls = kanbanStage(col, colIdx);
-    return `
-      <div class="kp-task-row ${done ? 'is-done' : ''}">
-        <span class="kc-dot ${stageCls}" aria-hidden="true"></span>
-        <button type="button" class="kp-task-main" onclick="openKanbanCard(${card.id})">
-          <b class="${done ? 'done' : ''}">${escHtml(card.title)}</b>
-          <span class="kp-task-meta">
-            ${card.priority === 'high' && !done ? '<span class="kc-chip bad"><i data-lucide="flag"></i>สำคัญมาก</span>' : ''}
-            ${card.due_date ? `<span class="kc-chip ${late ? 'bad' : ''}"><i data-lucide="calendar"></i>${late ? 'เลยกำหนด ' : ''}${shortDate(card.due_date)}</span>` : ''}
-            ${card.labels ? `<span class="kc-chip">${escHtml(card.labels)}</span>` : ''}
-          </span>
-        </button>
-        ${locked
-          ? `<span class="ui-tag">${escHtml(col.title)}</span>`
-          : `<select class="ui-input kp-status-select" aria-label="เปลี่ยนสถานะงาน" onchange="quickMoveKanbanCardCol(${card.id}, Number(this.value))">
-              ${_board.map(c => `<option value="${c.id}" ${c.id == col.id ? 'selected' : ''}>${escHtml(c.title)}</option>`).join('')}
-            </select>`}
-      </div>`;
-  };
-
   box.innerHTML = `
     <div class="kp-toolbar">
-      <div class="ui-search">
+      <div class="ui-search kp-search-box">
         <i data-lucide="search"></i>
-        <input class="ui-input" id="kanbanPersonSearchInput" type="search" value="${escHtml(_kanbanPersonSearch)}" placeholder="ค้นหาชื่อสมาชิกหรือแผนก..." aria-label="ค้นหาสมาชิก" oninput="_kanbanPersonSearch = this.value; renderKanbanPeopleView()">
+        <input class="ui-input" id="kanbanPersonSearchInput" type="search" value="${escHtml(_kanbanPersonSearch)}" placeholder="ค้นหาชื่อสมาชิก..." aria-label="ค้นหาสมาชิก" oninput="setKanbanPersonSearch(this.value)">
       </div>
       <div class="kp-toolbar-actions">
-        ${myUser ? `<button type="button" class="ui-btn" onclick="selectKanbanPerson('${_jsq(myUser)}')"><i data-lucide="user"></i>งานของฉัน (${myOpenCount})</button>` : ''}
-        <label class="ui-check kp-hide-done"><input type="checkbox" ${_kanbanHideDone ? 'checked' : ''} onchange="_kanbanHideDone = this.checked; renderKanbanPeopleView()">ซ่อนงานที่เสร็จแล้ว</label>
+        ${myUser ? `<button type="button" class="ui-btn kp-me-btn" onclick="selectKanbanPerson('${_jsq(myUser)}')"><i data-lucide="user"></i>งานของฉัน (${myOpenCount})</button>` : ''}
+        <label class="ui-check kp-hide-done"><input type="checkbox" ${_kanbanHideDone ? 'checked' : ''} onchange="_kanbanHideDone = this.checked; _renderKanbanPeopleBody()">ซ่อนที่เสร็จ</label>
       </div>
     </div>
-    <div class="kp-members-grid">
-      ${filteredMembers.map(m => {
-        const allM = allEntries.filter(e => _cardHasAssignee(e.card, m.username));
-        const shown = _kanbanHideDone ? allM.filter(e => !e.done) : allM;
-        const openCnt = allM.filter(e => !e.done).length;
-        const doneCnt = allM.filter(e => e.done).length;
-        const isMe = m.username.toLowerCase() === myLow;
-        return `
-          <section class="ui-card kp-member-card">
-            <header class="kp-member-head">
-              <button type="button" class="kp-member-ident" onclick="selectKanbanPerson('${_jsq(m.username)}')" title="เปิดกระดานงานของ ${escHtml(m.display_name)}">
-                <span class="ui-avatar">${faceHtml(m.avatar_url, m.display_name)}</span>
-                <span class="kp-member-info">
-                  <b>${escHtml(m.display_name)}${isMe ? ' <small>(คุณ)</small>' : ''}</b>
-                  <small>${escHtml([m.department, `ค้าง ${openCnt} · เสร็จ ${doneCnt}`].filter(Boolean).join(' · '))}</small>
-                </span>
-              </button>
-              <div class="kp-member-acts">
-                <button type="button" class="ui-btn" onclick="selectKanbanPerson('${_jsq(m.username)}')" title="ดูกระดาน Kanban ของคนนี้"><i data-lucide="kanban"></i>ดูกระดาน</button>
-                ${canCreate && _board.length ? `<button type="button" class="ui-btn main" onclick="openKanbanCard(null, ${_board[0].id}, '${_jsq(m.username)}')"><i data-lucide="plus"></i>ให้งาน</button>` : ''}
-              </div>
-            </header>
-            <div class="kp-task-list">
-              ${shown.length ? shown.map(renderTaskRow).join('') : `<p class="kp-empty-row">${allM.length ? 'งานทั้งหมดเสร็จแล้ว' : 'ยังไม่มีงานที่มอบหมาย'}</p>`}
-            </div>
-          </section>`;
-      }).join('') || '<p class="ui-empty">ไม่พบสมาชิกที่ค้นหา</p>'}
-    </div>
-    ${!q && unassigned.length ? `
-      <section class="ui-card kp-member-card" style="margin-top:14px">
-        <header class="kp-member-head">
-          <div class="kp-member-ident" style="cursor:default">
-            <span class="ui-avatar"><i data-lucide="inbox" style="width:16px;height:16px"></i></span>
-            <span class="kp-member-info">
-              <b>ยังไม่ระบุผู้รับผิดชอบ</b>
-              <small>${unassigned.length} งาน — กดที่งานเพื่อเลือกผู้รับผิดชอบ</small>
-            </span>
-          </div>
-        </header>
-        <div class="kp-task-list">${unassigned.map(renderTaskRow).join('')}</div>
-      </section>` : ''}`;
-  initIcons();
-  const sInp = $('kanbanPersonSearchInput');
-  if (sInp && _kanbanPersonSearch && document.activeElement !== sInp) {
-    sInp.focus();
-    sInp.setSelectionRange(sInp.value.length, sInp.value.length);
-  }
+    <div id="kpMembersBody"></div>`;
+  _renderKanbanPeopleBody();
 }
 window.renderKanbanPeopleView = renderKanbanPeopleView;
 

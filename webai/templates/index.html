@@ -146,14 +146,14 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=23')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=24')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
     }
   </script>
   <link rel="stylesheet" href="/static/css/components.css?v=9bbc12cc" />
-  <link rel="stylesheet" href="/static/css/mobile.css?v=20270101b" />
+  <link rel="stylesheet" href="/static/css/mobile.css?v=20270101h" />
  <link rel="stylesheet" href="/static/css/ui_harmony.css?v=28dd00b2" />
   <script>
     // Immediate Theme & Sidebar Check
@@ -225,7 +225,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20270101g" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270101h" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
@@ -1674,32 +1674,41 @@
         <!-- Kanban Board View -->
         <section id="view-kanban" class="view ui g-work hidden">
           <div class="ui-wrap fit">
-            <header class="ui-head">
+            <header class="ui-head kb-head">
               <h1>กระดานงาน</h1>
-              <button type="button" class="ui-btn hidden" id="kanbanPermsBtn" onclick="openKanbanPermissionsModal()"><i data-lucide="shield"></i>ตั้งค่าสิทธิ์</button>
-              <button type="button" class="ui-btn hidden" id="addKanbanBoardBtn" onclick="openKanbanBoardModal()"><i data-lucide="folder-plus"></i>สร้างโปรเจกต์</button>
-              <button type="button" class="ui-btn main" id="addKanbanCardBtn" onclick="openKanbanCard()"><i data-lucide="plus"></i>เพิ่มงาน</button>
+              <div class="kb-head-acts">
+                <button type="button" class="ui-btn hidden" id="kanbanPermsBtn" onclick="openKanbanPermissionsModal()" title="ตั้งค่าสิทธิ์กระดานงาน"><i data-lucide="shield"></i><span>ตั้งค่าสิทธิ์</span></button>
+                <button type="button" class="ui-btn main" id="addKanbanCardBtn" onclick="openKanbanCard()"><i data-lucide="plus"></i>เพิ่มงาน</button>
+              </div>
             </header>
-            <div id="kanbanBoardsBar" class="kb-boards-bar" role="tablist" aria-label="เลือกโปรเจกต์หรือกระดานงาน"></div>
+            <div class="kb-proj-row">
+              <div class="kb-proj-picker">
+                <i data-lucide="folder-kanban" id="kbProjIcon"></i>
+                <select id="kanbanBoardSelect" class="ui-input" aria-label="เลือกโปรเจกต์หรือกระดาน" onchange="selectKanbanBoard(this.value)"></select>
+              </div>
+              <button type="button" class="ui-btn hidden" id="editKanbanBoardBtn" onclick="openKanbanBoardModal(_activeKanbanBoardId)" title="ตั้งค่าโปรเจกต์และสมาชิก"><i data-lucide="settings-2"></i><span>สมาชิก</span></button>
+              <button type="button" class="ui-btn hidden" id="addKanbanBoardBtn" onclick="openKanbanBoardModal()" title="สร้างโปรเจกต์ใหม่"><i data-lucide="plus"></i><span>โปรเจกต์</span></button>
+            </div>
             <div id="kanbanBoardBanner" class="kb-board-banner hidden"></div>
             <div class="kb-controls-bar">
-              <div class="ui-tabs" id="kanbanViewTabs" role="tablist" aria-label="มุมมองกระดานงาน" style="margin:0">
-                <button type="button" class="active" data-kview="board" role="tab" aria-selected="true" onclick="switchKanbanView('board')">กระดานทั้งหมด</button>
+              <div class="kb-seg" id="kanbanViewTabs" role="tablist" aria-label="มุมมองกระดานงาน">
+                <button type="button" class="active" data-kview="board" role="tab" aria-selected="true" onclick="switchKanbanView('board')">กระดาน</button>
                 <button type="button" data-kview="people" role="tab" aria-selected="false" onclick="switchKanbanView('people')">รายบุคคล</button>
               </div>
               <div id="kanbanBoardFilters" class="kb-filters">
-                <div class="kb-filter-pills" role="group" aria-label="กรองงาน">
-                  <button type="button" class="active" data-kfilter="all" onclick="setKanbanFilter('all')">ทั้งหมด</button>
-                  <button type="button" data-kfilter="mine" onclick="setKanbanFilter('mine')">งานของฉัน</button>
-                  <button type="button" data-kfilter="high" onclick="setKanbanFilter('high')">สำคัญมาก</button>
-                  <button type="button" data-kfilter="overdue" onclick="setKanbanFilter('overdue')">เลยกำหนด</button>
-                </div>
+                <select id="kanbanFilterSelect" class="ui-input kb-filter-sel" aria-label="กรองงาน" onchange="setKanbanFilter(this.value)">
+                  <option value="all">แสดง: ทั้งหมด</option>
+                  <option value="mine">เฉพาะงานของฉัน</option>
+                  <option value="high">เฉพาะสำคัญมาก</option>
+                  <option value="overdue">เฉพาะเลยกำหนด</option>
+                </select>
                 <div class="ui-search kb-search">
                   <i data-lucide="search"></i>
                   <input class="ui-input" id="kanbanCardSearch" type="search" placeholder="ค้นหางาน..." aria-label="ค้นหางาน" oninput="setKanbanCardSearch(this.value)">
                 </div>
               </div>
             </div>
+            <div id="kanbanMobileStageTabs" class="kb-stage-tabs" role="tablist" aria-label="เลือกสถานะงาน"></div>
             <div id="kanbanBoard"></div>
             <div id="kanbanPeopleView" class="hidden"></div>
           </div>
@@ -2977,7 +2986,7 @@
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
   <script src="/static/js/chat.js?v=20270101g"></script>
-  <script src="/static/js/teamwork.js?v=20270101f"></script>
+  <script src="/static/js/teamwork.js?v=20270101h"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=20261229u3"></script>
