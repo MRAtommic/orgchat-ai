@@ -233,6 +233,52 @@ def test_expense_claim_multi_attachments_and_rbac(env):
     )
     assert r_too_many.status_code == 400
 
+    # 3b. Real-world phone/bank slip edge cases:
+    #     - genuine .jpg (\xff\xd8\xff)
+    #     - PNG bytes saved with .jpg filename (common on Thai bank apps & LINE)
+    #     - WebP bytes saved with .jpeg filename
+    #     - iPhone .heic photo
+    #     - extensionless mobile camera upload ("image") with JPEG bytes
+    jpg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+    webp_bytes = b"RIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00" + b"\x00" * 12
+    heic_bytes = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic"
+    r_phone_imgs = c_emp.post(
+        "/api/org/approvals",
+        data={
+            "title": "สลิปมือถือหลายรูปแบบ",
+            "amount": "550",
+            "files": [
+                (io.BytesIO(jpg_bytes), "photo.jpg"),
+                (io.BytesIO(png_bytes), "kplus_slip.jpg"),
+                (io.BytesIO(webp_bytes), "line_receipt.jpeg"),
+                (io.BytesIO(heic_bytes), "IMG_1024.HEIC"),
+                (io.BytesIO(jpg_bytes), "image"),
+            ],
+        },
+        headers=h_emp_mp,
+        content_type="multipart/form-data",
+    )
+    assert r_phone_imgs.status_code == 201, r_phone_imgs.get_data(as_text=True)
+    phone_req = r_phone_imgs.get_json()["request"]
+    assert phone_req["attachment_count"] == 5
+    # kplus_slip.jpg (actually PNG) gets served with true image/png MIME
+    assert phone_req["attachments"][1]["mime"] == "image/png"
+    assert phone_req["attachments"][2]["mime"] == "image/webp"
+    assert phone_req["attachments"][4]["is_image"] is True
+
+    # Still blocks disguised SVG/HTML XSS renamed to .jpg -> 400
+    r_svg_jpg = c_emp.post(
+        "/api/org/approvals",
+        data={
+            "title": "Evil SVG",
+            "amount": "100",
+            "files": [(io.BytesIO(b"<svg onload=alert(1)></svg>"), "fake.jpg")],
+        },
+        headers=h_emp_mp,
+        content_type="multipart/form-data",
+    )
+    assert r_svg_jpg.status_code == 400
+
     # 4. Valid multi-file upload (PNG slip + PDF invoice) -> 201
     r_ok = c_emp.post(
         "/api/org/approvals",

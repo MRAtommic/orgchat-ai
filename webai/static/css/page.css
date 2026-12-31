@@ -1392,9 +1392,127 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 .kp-focus-who small { color: var(--muted); font-size: .82rem; }
 .kp-personal-board { display: flex; align-items: flex-start; gap: 16px; padding-bottom: 12px; overflow-x: auto; }
 @media (max-width: 640px) {
-  .kp-members-grid { grid-template-columns: 1fr; }
-  .kp-toolbar > .ui-search { max-width: none; width: 100%; }
-  .kp-status-select { min-width: 92px; max-width: 112px; }
+  /* Kanban header: clean 2-row action layout on phones */
+  #view-kanban .ui-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #view-kanban .ui-head > h1 { flex: 1 1 auto; min-width: 140px; }
+  #view-kanban #kanbanPermsBtn { padding: 0 10px; min-height: 36px; font-size: .82rem; }
+  #view-kanban #addKanbanBoardBtn,
+  #view-kanban #addKanbanCardBtn { flex: 1 1 calc(50% - 4px); justify-content: center; min-height: 38px; font-size: .86rem; }
+
+  /* Project pills & banner: neat horizontal swipe, no awkward wrap */
+  .kb-boards-bar { gap: 6px; padding-bottom: 6px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .kb-boards-bar::-webkit-scrollbar { display: none; }
+  .kb-board-pill { padding: 6px 12px; font-size: .82rem; }
+  .kb-board-banner { padding: 10px 12px; gap: 8px; }
+  .kb-banner-right { width: 100%; justify-content: space-between; }
+  .kb-progress { flex: 1; }
+  .kb-progress-track { flex: 1; min-width: 72px; max-width: 140px; }
+
+  /* View switcher (50/50) + single-line filter chips + full-width search */
+  .kb-controls-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  #kanbanViewTabs { display: flex; width: 100%; }
+  #kanbanViewTabs > button { flex: 1; justify-content: center; text-align: center; }
+  .kb-filters { flex-direction: column; align-items: stretch; gap: 8px; }
+  .kb-filter-pills { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding-bottom: 2px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .kb-filter-pills::-webkit-scrollbar { display: none; }
+  .kb-filter-pills button { flex: 0 0 auto; padding: 6px 12px; }
+  .kb-search { flex: none; width: 100%; max-width: none; }
+
+  /* Kanban columns: crisp native scroll-snap cards (1 column + peek of next) */
+  #kanbanBoard,
+  .kp-personal-board { gap: 12px; scroll-snap-type: x mandatory; scroll-padding-inline: 2px; -webkit-overflow-scrolling: touch; padding-bottom: 14px; }
+  #kanbanBoard .kanban-col,
+  .kp-personal-board .kanban-col { flex: 0 0 calc(100% - 28px); min-width: 0; max-width: 340px; scroll-snap-align: start; }
+
+  /* Per-person view: spacious member header & readable task rows */
+  .kp-members-grid { grid-template-columns: 1fr; gap: 12px; }
+  .kp-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .kp-toolbar > .ui-search { max-width: none; width: 100%; flex: none; }
+  .kp-toolbar-actions { justify-content: space-between; }
+  .kp-member-head { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; }
+  .kp-member-acts { width: 100%; }
+  .kp-member-acts .ui-btn { flex: 1; justify-content: center; }
+  .kp-task-row { flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 10px 12px; }
+  .kp-task-row .kc-dot { margin-top: 6px; }
+  .kp-task-main { flex: 1 1 calc(100% - 24px); }
+  .kp-status-select { width: 100%; max-width: none; min-width: 0; margin-left: 18px; }
+  .kp-focus-bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; }
+  .kp-focus-bar > .ui-btn { justify-content: center; width: 100%; }
+}
+
+/* ขอเบิกเงิน & ดูหลักฐาน (Desktop + Mobile responsive) */
+.exp-att-field { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.exp-att-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .875rem; font-weight: 500; }
+.exp-att-head small { color: var(--muted); font-weight: 400; }
+.exp-dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; padding: 14px 12px; border: 1.5px dashed var(--field-line); border-radius: 12px; background: color-mix(in srgb, var(--fill) 50%, transparent); color: var(--text); text-align: center; cursor: pointer; white-space: normal; line-height: 1.4; transition: border-color .15s, background .15s; }
+.exp-dropzone:hover:not(:disabled) { border-color: var(--link); background: var(--fill); }
+.exp-dropzone:disabled { opacity: .5; cursor: not-allowed; }
+.exp-dz-title { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; font-weight: 600; }
+.exp-dz-title svg { width: 16px; height: 16px; }
+.exp-dropzone small { color: var(--muted); font-size: .78rem; }
+.exp-file-list { display: flex; flex-direction: column; gap: 8px; }
+.exp-file-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill); min-width: 0; }
+.exp-file-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; flex-shrink: 0; border: 1px solid var(--line); }
+.exp-file-ic { width: 40px; height: 40px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--muted); }
+.exp-file-ic svg { width: 18px; height: 18px; }
+.exp-file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.exp-file-meta b { font-size: .85rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-file-meta small { color: var(--muted); font-size: .76rem; }
+.exp-file-acts { display: flex; gap: 6px; flex-shrink: 0; }
+.exp-file-acts .ui-btn { min-height: 32px; padding: 0 10px; font-size: .8rem; text-decoration: none; }
+
+.exp-detail-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.exp-detail-title h2 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+.exp-detail-body { display: flex; flex-direction: column; gap: 16px; }
+.exp-detail-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.exp-detail-main { flex: 1; min-width: 180px; }
+.exp-detail-main h3 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.exp-detail-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .84rem; color: var(--muted); }
+.exp-detail-meta b { color: var(--text); font-weight: 500; }
+.exp-detail-amt { text-align: right; flex-shrink: 0; }
+.exp-detail-amt small { display: block; font-size: .76rem; color: var(--muted); }
+.exp-detail-amt strong { font-size: 1.35rem; font-family: var(--num); font-variant-numeric: tabular-nums; }
+.exp-detail-sec { display: flex; flex-direction: column; gap: 8px; }
+.exp-sec-lbl { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; font-weight: 600; color: var(--muted); }
+.exp-sec-lbl svg { width: 14px; height: 14px; }
+.exp-detail-note-box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--fill); white-space: pre-wrap; font-size: .88rem; line-height: 1.5; overflow-wrap: anywhere; }
+.exp-decision-info { white-space: normal; display: flex; flex-direction: column; gap: 4px; font-size: .85rem; }
+.exp-muted { color: var(--muted); font-size: .82rem; margin-right: auto; }
+.exp-att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.exp-att-card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--fill); display: flex; flex-direction: column; }
+.exp-att-preview { border: 0; padding: 0; background: rgba(0, 0, 0, .2); cursor: pointer; display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; }
+.exp-att-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.exp-att-cap { padding: 7px 9px; display: flex; align-items: center; gap: 6px; }
+.exp-att-cap > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.exp-att-cap b { font-size: .78rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-att-cap small { font-size: .72rem; color: var(--muted); }
+.exp-att-cap a { text-decoration: none; flex-shrink: 0; }
+
+.exp-lightbox { z-index: 2100; }
+.exp-lightbox-title { margin: 0; font-size: .98rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-lightbox-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.exp-lightbox-acts a { text-decoration: none; min-height: 34px; padding: 0 10px; font-size: .82rem; }
+.exp-lightbox-body { display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); padding: 14px !important; }
+.exp-lightbox-body img { max-width: 100%; max-height: 74dvh; object-fit: contain; border-radius: 8px; }
+
+.exp-req-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.exp-req-card:last-child { border-bottom: 0; }
+.exp-req-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex: 1; min-width: 220px; cursor: pointer; }
+.exp-req-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.exp-req-info b { font-size: .95rem; font-weight: 600; overflow-wrap: anywhere; }
+.exp-req-info small { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.exp-req-amt { font-size: 1rem; font-family: var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+.exp-req-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; }
+.exp-req-acts .ui-btn { min-height: 34px; padding: 0 12px; font-size: .84rem; }
+
+@media (max-width: 639.98px) {
+  .exp-detail-amt { text-align: left; width: 100%; display: flex; align-items: baseline; justify-content: space-between; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .exp-att-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exp-req-top { width: 100%; min-width: 0; }
+  .exp-req-acts { width: 100%; justify-content: flex-end; }
+  .exp-req-acts .ui-btn { flex: 1 1 auto; justify-content: center; }
+  .exp-lightbox-acts span { display: none; }
+  .exp-detail-foot .ui-btn { flex: 1 1 auto; justify-content: center; }
 }
 
 /* วิกิ */

@@ -34,9 +34,9 @@ _APP_START_TIME = time.time()
 # ─── Allowed File Extensions ─────────────────────────────────
 ALLOWED_EXTENSIONS = {
     # Documents
-    ".pdf", ".csv", ".txt", ".md", ".docx", ".xlsx", ".pptx", ".ppt",
-    # Images
-    ".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".webp", ".gif",
+    ".pdf", ".csv", ".txt", ".md", ".doc", ".docx", ".xls", ".xlsx", ".pptx", ".ppt",
+    # Images (including phone camera / bank slip formats)
+    ".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".tiff", ".webp", ".gif", ".heic", ".heif",
     # Audio (Voice Messages)
     ".webm", ".mp3", ".ogg", ".wav", ".m4a", ".aac",
     # Video
@@ -733,6 +733,29 @@ def _configure_gemini(api_key: str):
 # File Validation
 # ═══════════════════════════════════════════════════════════════
 
+def detect_safe_image_format(header: bytes) -> tuple[str, str] | None:
+    """Detect real raster image format from magic bytes (handles phone/bank apps that save PNG/WebP/HEIC as .jpg)."""
+    if not header:
+        return None
+    if header.startswith(b'\xff\xd8\xff') or b'\xff\xd8\xff' in header[:16]:
+        return ".jpg", "image/jpeg"
+    if header.startswith(b'\x89PNG\r\n\x1a\n'):
+        return ".png", "image/png"
+    if header.startswith(b'RIFF') and len(header) >= 12 and header[8:12] == b'WEBP':
+        return ".webp", "image/webp"
+    if header.startswith(b'GIF87a') or header.startswith(b'GIF89a'):
+        return ".gif", "image/gif"
+    if header.startswith(b'BM'):
+        return ".bmp", "image/bmp"
+    if header.startswith(b'II*\x00') or header.startswith(b'MM\x00*'):
+        return ".tiff", "image/tiff"
+    if len(header) >= 12 and header[4:8] == b'ftyp':
+        brand = header[8:12].lower()
+        if brand in (b'heic', b'heix', b'hevc', b'hevx', b'mif1', b'msf1', b'avif', b'avis'):
+            return ".heic", "image/heic"
+    return None
+
+
 def validate_uploaded_file(file_stream, filename) -> tuple[bool, str]:
     """
     Validates an uploaded file strictly based on:
@@ -757,7 +780,15 @@ def validate_uploaded_file(file_stream, filename) -> tuple[bool, str]:
     # 🛡️ Global Executable & Script Signature Blocker (even if renamed to allowed extension)
     if header.startswith(b'MZ') or header.startswith(b'\x7fELF') or header.startswith(b'\xca\xfe\xba\xbe'):
         return False, "ตรวจพบลายเซ็นต์ไฟล์โปรแกรม Executable / Binary ที่เป็นอันตราย"
-    if header.startswith(b'<?php') or header.startswith(b'#!') or b'<script' in header.lower():
+    hdr_low = header[:512].lstrip().lower()
+    if (
+        hdr_low.startswith(b'<?php')
+        or hdr_low.startswith(b'#!')
+        or hdr_low.startswith(b'<svg')
+        or hdr_low.startswith(b'<!doctype html')
+        or hdr_low.startswith(b'<html')
+        or b'<script' in header.lower()
+    ):
         return False, "ตรวจพบโค้ดสคริปต์แฝงในไฟล์อัปโหลด"
 
     # Plain text / CSV / Markdown
@@ -767,28 +798,16 @@ def validate_uploaded_file(file_stream, filename) -> tuple[bool, str]:
 
     # PDF
     elif ext == '.pdf':
-        if not header.startswith(b'%PDF'):
+        if not header.lstrip().startswith(b'%PDF'):
             return False, "โครงสร้างไฟล์ PDF ไม่ถูกต้อง (ลายเซ็นต์ไฟล์ไม่ตรงกับมาตรฐาน %PDF)"
 
-    # Images
-    elif ext == '.png':
-        if not header.startswith(b'\x89PNG\r\n\x1a\n'):
-            return False, "โครงสร้างไฟล์ PNG ไม่ถูกต้อง"
-    elif ext in ['.jpg', '.jpeg']:
-        if not header.startswith(b'\xff\xd8\xff'):
-            return False, "โครงสร้างไฟล์ JPEG/JPG ไม่ถูกต้อง"
-    elif ext == '.webp':
-        if not (header.startswith(b'RIFF') and len(header) >= 12 and header[8:12] == b'WEBP'):
-            return False, "โครงสร้างไฟล์ WebP ไม่ถูกต้อง"
-    elif ext == '.gif':
-        if not (header.startswith(b'GIF87a') or header.startswith(b'GIF89a')):
-            return False, "โครงสร้างไฟล์ GIF ไม่ถูกต้อง"
-    elif ext == '.bmp':
-        if not header.startswith(b'BM'):
-            return False, "โครงสร้างไฟล์ BMP ไม่ถูกต้อง"
+    # Images: accept any safe raster image signature (many phone/bank apps export PNG/WebP/HEIC under .jpg/.jpeg)
+    elif ext in ['.png', '.jpg', '.jpeg', '.jfif', '.webp', '.gif', '.bmp', '.tiff', '.heic', '.heif']:
+        if not detect_safe_image_format(header):
+            return False, "ไฟล์รูปภาพเสียหายหรือไม่ใช่ไฟล์รูปภาพที่รองรับ"
 
     # Office Documents (ZIP container PK\x03\x04 or legacy OLE b'\xd0\xcf\x11\xe0')
-    elif ext in ['.docx', '.xlsx']:
+    elif ext in ['.doc', '.docx', '.xls', '.xlsx']:
         if not (header.startswith(b'PK\x03\x04') or header.startswith(b'\xd0\xcf\x11\xe0')):
             return False, "โครงสร้างไฟล์เอกสาร Office ไม่ถูกต้อง"
 

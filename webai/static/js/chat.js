@@ -4403,20 +4403,19 @@ function _fmtApprovalFileSize(bytes) {
 
 function _openApprovalImageLightbox(url, name) {
   const box = document.createElement('div');
-  box.className = 'ui ui-modal wide';
-  box.style.zIndex = '10050';
+  box.className = 'ui ui-modal wide exp-lightbox';
   box.innerHTML = `
-    <div role="dialog" aria-modal="true" aria-label="${escHtml(name || 'ดูรูปหลักฐาน')}" style="background:var(--surface,#161b22);border:1px solid var(--border,#2d333b);border-radius:14px;max-width:92vw;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;width:min(860px,92vw)">
-      <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border,#2d333b)">
-        <span style="font-weight:600;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(name || 'รูปหลักฐาน')}</span>
-        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-          <a class="ui-btn" href="${escHtml(url)}?download=1" download="${escHtml(name || 'receipt')}" style="text-decoration:none"><i data-lucide="download"></i>ดาวน์โหลด</a>
-          <a class="ui-btn" href="${escHtml(url)}" target="_blank" rel="noopener" style="text-decoration:none"><i data-lucide="external-link"></i>เปิดแท็บใหม่</a>
+    <div role="dialog" aria-modal="true" aria-label="${escHtml(name || 'ดูรูปหลักฐาน')}" class="exp-lightbox-dialog">
+      <header>
+        <h2 class="exp-lightbox-title">${escHtml(name || 'รูปหลักฐาน')}</h2>
+        <div class="exp-lightbox-acts">
+          <a class="ui-btn" href="${escHtml(url)}?download=1" download="${escHtml(name || 'receipt')}"><i data-lucide="download"></i><span>ดาวน์โหลด</span></a>
+          <a class="ui-btn" href="${escHtml(url)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i><span>แท็บใหม่</span></a>
           <button type="button" class="ui-icon" data-close aria-label="ปิด"><i data-lucide="x"></i></button>
         </div>
       </header>
-      <div style="padding:16px;overflow:auto;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);flex:1;min-height:240px">
-        <img src="${escHtml(url)}" alt="${escHtml(name || 'หลักฐาน')}" style="max-width:100%;max-height:74vh;object-fit:contain;border-radius:8px">
+      <div class="body exp-lightbox-body">
+        <img src="${escHtml(url)}" alt="${escHtml(name || 'หลักฐาน')}">
       </div>
     </div>`;
   const close = () => { document.removeEventListener('keydown', onKey); box.remove(); };
@@ -4435,7 +4434,7 @@ function openExpenseClaimModal() {
   }
   const MAX_FILES = 5;
   const MAX_BYTES = 10 * 1024 * 1024;
-  const ALLOWED_RE = /\.(jpe?g|png|webp|gif|pdf|docx|xlsx|csv|txt)$/i;
+  const ALLOWED_RE = /\.(jpe?g|jfif|png|webp|gif|bmp|heic|heif|pdf|docx?|xlsx?|csv|txt)$/i;
   const selectedFiles = [];
   const previewUrls = new Map();
 
@@ -4443,17 +4442,17 @@ function openExpenseClaimModal() {
     <label>รายการที่ขอเบิก<input class="ui-input" name="title" required maxlength="120" placeholder="เช่น ค่าเดินทางพบลูกค้า, ค่าอุปกรณ์สำนักงาน"></label>
     <label>จำนวนเงิน (บาท)<input class="ui-input" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" max="10000000" required placeholder="0.00"></label>
     <label>รายละเอียด / เลขที่ใบเสร็จ (ถ้ามี)<textarea class="ui-input" name="detail" rows="3" maxlength="500" placeholder="ระบุวันที่ ชื่อร้าน หรือหมายเหตุเพิ่มเติมให้ฝ่ายการเงินพิจารณา"></textarea></label>
-    <div class="exp-att-field" style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <span style="font-size:.875rem;font-weight:500">หลักฐานประกอบการเบิก (ใบเสร็จ / สลิป / เอกสาร)</span>
-        <small id="expAttCounter" style="color:var(--muted,#8b949e)">0 / ${MAX_FILES} ไฟล์</small>
+    <div class="exp-att-field">
+      <div class="exp-att-head">
+        <span>หลักฐานประกอบการเบิก</span>
+        <small id="expAttCounter">0 / ${MAX_FILES} ไฟล์</small>
       </div>
-      <input type="file" id="expClaimFileInput" multiple accept="image/jpeg,image/png,image/webp,image/gif,.pdf,.docx,.xlsx,.csv,.txt" style="display:none">
-      <button type="button" id="expClaimAddFileBtn" class="ui-btn" style="justify-content:center;border-style:dashed;width:100%">
-        <i data-lucide="paperclip"></i>เลือกไฟล์หลักฐาน (แนบได้สูงสุด ${MAX_FILES} ไฟล์ · ไฟล์ละไม่เกิน 10 MB)
+      <input type="file" id="expClaimFileInput" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" style="display:none">
+      <button type="button" id="expClaimAddFileBtn" class="exp-dropzone">
+        <span class="exp-dz-title"><i data-lucide="paperclip"></i>แนบใบเสร็จ / สลิป / เอกสาร</span>
+        <small>รองรับรูปภาพ (JPG, PNG, WebP, HEIC), PDF, Word, Excel · สูงสุด ${MAX_FILES} ไฟล์</small>
       </button>
-      <div id="expClaimFileList" style="display:flex;flex-direction:column;gap:6px"></div>
-      <small style="color:var(--muted,#8b949e)">รองรับ JPG, PNG, WebP, GIF, PDF, DOCX, XLSX, CSV, TXT — กดเลือกเพิ่มได้หลายครั้ง</small>
+      <div id="expClaimFileList" class="exp-file-list"></div>
     </div>`,
   async f => {
     const title = (f.elements.title?.value || '').trim();
@@ -4465,7 +4464,7 @@ function openExpenseClaimModal() {
     fd.append('title', title);
     fd.append('amount', String(amount));
     fd.append('detail', detail);
-    selectedFiles.forEach(file => fd.append('files', file, file.name));
+    selectedFiles.forEach(file => fd.append('files', file, file.name || 'receipt.jpg'));
     const res = await apiFetch('/api/org/approvals', { method: 'POST', body: fd });
     if (res && res.ok === false) throw new Error(res.error || res.message || 'ส่งคำขอเบิกเงินไม่สำเร็จ');
     previewUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch {} });
@@ -4500,19 +4499,19 @@ function openExpenseClaimModal() {
       return;
     }
     listEl.innerHTML = selectedFiles.map((file, idx) => {
-      const isImg = /^image\//i.test(file.type) || /\.(jpe?g|png|webp|gif)$/i.test(file.name);
-      let thumb = `<span style="width:36px;height:36px;border-radius:6px;background:var(--surface-2,rgba(255,255,255,.06));display:inline-flex;align-items:center;justify-content:center;flex-shrink:0"><i data-lucide="file-text" style="width:16px;height:16px"></i></span>`;
+      const isImg = /^image\//i.test(file.type) || /\.(jpe?g|jfif|png|webp|gif|bmp)$/i.test(file.name);
+      let thumb = `<span class="exp-file-ic"><i data-lucide="file-text"></i></span>`;
       if (isImg) {
         let u = previewUrls.get(file);
         if (!u) { u = URL.createObjectURL(file); previewUrls.set(file, u); }
-        thumb = `<img src="${u}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px;flex-shrink:0;border:1px solid var(--border,#2d333b)">`;
+        thumb = `<img class="exp-file-thumb" src="${u}" alt="">`;
       }
       return `
-        <div style="display:flex;align-items:center;gap:10px;padding:6px 10px;border:1px solid var(--border,#2d333b);border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03))">
+        <div class="exp-file-item">
           ${thumb}
-          <div style="flex:1;min-width:0">
-            <div style="font-size:.85rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(file.name)}</div>
-            <small style="color:var(--muted,#8b949e)">${escHtml(_fmtApprovalFileSize(file.size))}</small>
+          <div class="exp-file-meta">
+            <b>${escHtml(file.name || 'รูปหลักฐาน')}</b>
+            <small>${escHtml(_fmtApprovalFileSize(file.size))}</small>
           </div>
           <button type="button" class="ui-icon" data-rm-idx="${idx}" title="ลบไฟล์นี้" aria-label="ลบไฟล์นี้"><i data-lucide="x"></i></button>
         </div>`;
@@ -4541,8 +4540,9 @@ function openExpenseClaimModal() {
           toast(`แนบหลักฐานได้สูงสุด ${MAX_FILES} ไฟล์ต่อคำขอ`, 'warning');
           break;
         }
-        if (!ALLOWED_RE.test(file.name)) {
-          toast(`ไฟล์ ${file.name} ไม่รองรับ (รองรับรูปภาพ, PDF, DOCX, XLSX, CSV, TXT)`, 'warning');
+        const isImgMime = /^image\//i.test(file.type || '');
+        if (!isImgMime && !ALLOWED_RE.test(file.name || '')) {
+          toast(`ไฟล์ ${file.name} ไม่รองรับ (รองรับรูปภาพ, PDF, Word, Excel, CSV, TXT)`, 'warning');
           continue;
         }
         if (file.size <= 0) {
@@ -4592,34 +4592,34 @@ async function openExpenseApprovalDetail(reqId, onUpdated) {
   const docAtts = atts.filter(a => !a.is_image);
 
   const imgGridHtml = imgAtts.length ? `
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-bottom:${docAtts.length ? '10px' : '0'}">
+    <div class="exp-att-grid">
       ${imgAtts.map((a, i) => `
-        <div style="border:1px solid var(--border,#2d333b);border-radius:10px;overflow:hidden;background:var(--surface-2,rgba(255,255,255,.03));display:flex;flex-direction:column">
-          <button type="button" data-preview-img="${i}" style="border:0;padding:0;background:rgba(0,0,0,.25);cursor:pointer;display:block;width:100%;aspect-ratio:4/3;overflow:hidden" title="คลิกเพื่อขยายดูรูปเต็ม">
-            <img src="${escHtml(a.url)}" alt="${escHtml(a.name)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block">
+        <div class="exp-att-card">
+          <button type="button" class="exp-att-preview" data-preview-img="${i}" title="แตะเพื่อขยายดูรูปเต็ม">
+            <img src="${escHtml(a.url)}" alt="${escHtml(a.name)}" loading="lazy">
           </button>
-          <div style="padding:7px 9px;display:flex;align-items:center;gap:6px">
-            <div style="flex:1;min-width:0">
-              <div style="font-size:.78rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(a.name)}">${escHtml(a.name)}</div>
-              <small style="color:var(--muted,#8b949e);font-size:.72rem">${escHtml(_fmtApprovalFileSize(a.size))}</small>
+          <div class="exp-att-cap">
+            <div>
+              <b title="${escHtml(a.name)}">${escHtml(a.name)}</b>
+              <small>${escHtml(_fmtApprovalFileSize(a.size))}</small>
             </div>
-            <a class="ui-icon" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}" title="ดาวน์โหลด" style="text-decoration:none;flex-shrink:0"><i data-lucide="download"></i></a>
+            <a class="ui-icon" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}" title="ดาวน์โหลด"><i data-lucide="download"></i></a>
           </div>
         </div>`).join('')}
     </div>` : '';
 
   const docListHtml = docAtts.length ? `
-    <div style="display:flex;flex-direction:column;gap:8px">
+    <div class="exp-file-list">
       ${docAtts.map(a => `
-        <div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border,#2d333b);border-radius:10px;background:var(--surface-2,rgba(255,255,255,.03));flex-wrap:wrap">
-          <span style="width:34px;height:34px;border-radius:8px;background:var(--surface,rgba(255,255,255,.05));display:inline-flex;align-items:center;justify-content:center;flex-shrink:0"><i data-lucide="file-text" style="width:16px;height:16px"></i></span>
-          <div style="flex:1;min-width:140px">
-            <div style="font-size:.86rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(a.name)}">${escHtml(a.name)}</div>
-            <small style="color:var(--muted,#8b949e)">${escHtml(_fmtApprovalFileSize(a.size))}</small>
+        <div class="exp-file-item">
+          <span class="exp-file-ic"><i data-lucide="file-text"></i></span>
+          <div class="exp-file-meta">
+            <b title="${escHtml(a.name)}">${escHtml(a.name)}</b>
+            <small>${escHtml(_fmtApprovalFileSize(a.size))}</small>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0">
-            ${a.is_pdf ? `<a class="ui-btn" href="${escHtml(a.url)}" target="_blank" rel="noopener" style="text-decoration:none"><i data-lucide="external-link"></i>เปิดดู</a>` : ''}
-            <a class="ui-btn" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}" style="text-decoration:none"><i data-lucide="download"></i>ดาวน์โหลด</a>
+          <div class="exp-file-acts">
+            ${a.is_pdf ? `<a class="ui-btn" href="${escHtml(a.url)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i>เปิดดู</a>` : ''}
+            <a class="ui-btn" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}"><i data-lucide="download"></i>โหลด</a>
           </div>
         </div>`).join('')}
     </div>` : '';
@@ -4633,66 +4633,60 @@ async function openExpenseApprovalDetail(reqId, onUpdated) {
   const modal = document.createElement('div');
   modal.className = 'ui ui-modal wide';
   modal.innerHTML = `
-    <div role="dialog" aria-modal="true" aria-label="รายละเอียดคำขอเบิกเงิน" style="background:var(--surface,#161b22);border:1px solid var(--border,#2d333b);border-radius:14px;width:min(680px,94vw);max-height:90vh;display:flex;flex-direction:column;overflow:hidden">
-      <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border,#2d333b)">
-        <div style="display:flex;align-items:center;gap:10px;min-width:0">
-          <h2 style="margin:0;font-size:1.05rem;font-weight:600">รายละเอียดคำขอเบิกเงิน</h2>
+    <div role="dialog" aria-modal="true" aria-label="รายละเอียดคำขอเบิกเงิน" class="exp-detail-dialog">
+      <header>
+        <div class="exp-detail-title">
+          <h2>คำขอเบิกเงิน</h2>
           <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>
         </div>
         <button type="button" class="ui-icon" data-close aria-label="ปิด"><i data-lucide="x"></i></button>
       </header>
-      <div class="body" style="padding:18px;overflow-y:auto;display:flex;flex-direction:column;gap:16px">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--border,#2d333b)">
-          <div style="min-width:0;flex:1">
-            <div style="font-size:1.05rem;font-weight:600;margin-bottom:4px;word-break:break-word">${escHtml(r.title || 'คำขอเบิกเงิน')}</div>
-            <div style="font-size:.84rem;color:var(--muted,#8b949e);display:flex;flex-wrap:wrap;gap:6px 12px">
-              <span>ผู้ขอเบิก: <strong style="color:var(--text,#e6edf3);font-weight:500">${escHtml(requesterLabel)}</strong></span>
-              ${r.created_at ? `<span>ยื่นเมื่อ: ${escHtml(fmtDt(r.created_at))}</span>` : ''}
-            </div>
+      <div class="body exp-detail-body">
+        <div class="exp-detail-hero">
+          <div class="exp-detail-main">
+            <h3>${escHtml(r.title || 'คำขอเบิกเงิน')}</h3>
+            <p class="exp-detail-meta">
+              <span>ผู้ขอเบิก: <b>${escHtml(requesterLabel)}</b></span>
+              ${r.created_at ? `<span>ยื่นเมื่อ ${escHtml(fmtDt(r.created_at))}</span>` : ''}
+            </p>
           </div>
-          <div style="text-align:right;flex-shrink:0">
-            <small style="display:block;color:var(--muted,#8b949e);font-size:.76rem">ยอดขอเบิก</small>
-            <strong style="font-size:1.3rem;font-variant-numeric:tabular-nums">${escHtml(amtFmt)}</strong>
+          <div class="exp-detail-amt">
+            <small>ยอดขอเบิก</small>
+            <strong>${escHtml(amtFmt)}</strong>
           </div>
         </div>
 
         ${r.detail ? `
-          <div>
-            <div style="font-size:.82rem;color:var(--muted,#8b949e);margin-bottom:6px">รายละเอียด / เลขที่ใบเสร็จ</div>
-            <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border,#2d333b);background:var(--surface-2,rgba(255,255,255,.03));white-space:pre-wrap;font-size:.9rem;line-height:1.5;word-break:break-word">${escHtml(r.detail)}</div>
+          <div class="exp-detail-sec">
+            <small class="exp-sec-lbl">รายละเอียด / เลขที่ใบเสร็จ</small>
+            <div class="exp-detail-note-box">${escHtml(r.detail)}</div>
           </div>` : ''}
 
-        <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-            <span style="font-size:.84rem;font-weight:600;display:inline-flex;align-items:center;gap:6px"><i data-lucide="paperclip" style="width:15px;height:15px"></i>หลักฐานแนบ (${atts.length} ไฟล์)</span>
-          </div>
+        <div class="exp-detail-sec">
+          <small class="exp-sec-lbl"><i data-lucide="paperclip"></i>หลักฐานแนบ (${atts.length} ไฟล์)</small>
           ${atts.length
             ? `${imgGridHtml}${docListHtml}`
             : '<p class="ui-empty" style="margin:0;padding:14px">ไม่มีไฟล์หลักฐานแนบมากับคำขอนี้</p>'}
         </div>
 
         ${(approverLabel || r.note || r.sheet_logged) ? `
-          <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border,#2d333b);background:var(--surface-2,rgba(255,255,255,.02));font-size:.85rem;display:flex;flex-direction:column;gap:4px">
-            ${approverLabel ? `<div>พิจารณาโดย: <strong>${escHtml(approverLabel)}</strong>${r.decided_at ? ` · ${escHtml(fmtDt(r.decided_at))}` : ''}</div>` : ''}
+          <div class="exp-detail-note-box exp-decision-info">
+            ${approverLabel ? `<div>พิจารณาโดย: <b>${escHtml(approverLabel)}</b>${r.decided_at ? ` · ${escHtml(fmtDt(r.decided_at))}` : ''}</div>` : ''}
             ${r.note ? `<div>หมายเหตุ: ${escHtml(r.note)}</div>` : ''}
-            ${r.sheet_logged ? `<div style="color:var(--muted,#8b949e)">บันทึกลง Google Sheets แล้ว</div>` : ''}
+            ${r.sheet_logged ? `<div class="exp-muted">บันทึกลง Google Sheets แล้ว</div>` : ''}
           </div>` : ''}
 
         ${r.can_decide ? `
-          <div style="padding-top:4px;border-top:1px solid var(--border,#2d333b);display:flex;flex-direction:column;gap:8px">
-            <label style="font-size:.84rem;color:var(--muted,#8b949e);display:flex;flex-direction:column;gap:6px">
-              หมายเหตุประกอบการพิจารณา (ไม่บังคับ)
-              <input type="text" id="expDetailDecideNote" class="ui-input" maxlength="300" placeholder="เช่น ตรวจสอบใบเสร็จถูกต้องแล้ว / ขอใบกำกับภาษีเพิ่มเติม">
-            </label>
+          <div class="exp-detail-sec">
+            <label class="exp-sec-lbl" for="expDetailDecideNote">หมายเหตุประกอบการพิจารณา (ไม่บังคับ)</label>
+            <input type="text" id="expDetailDecideNote" class="ui-input" maxlength="300" placeholder="เช่น ตรวจสอบใบเสร็จถูกต้องแล้ว / ขอใบกำกับภาษีเพิ่ม">
           </div>` : ''}
       </div>
-      <footer style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;border-top:1px solid var(--border,#2d333b);flex-wrap:wrap">
-        <span style="font-size:.82rem;color:var(--muted,#8b949e)">${isOwnPending ? 'คำขอของคุณ · รอผู้มีสิทธิ์ท่านอื่นพิจารณาอนุมัติ' : ''}</span>
-        <div style="display:flex;gap:8px;margin-left:auto">
-          ${r.can_decide
-            ? `<button type="button" class="ui-btn danger" data-decide="reject">ไม่อนุมัติ</button><button type="button" class="ui-btn main" data-decide="approve">อนุมัติ</button>`
-            : `<button type="button" class="ui-btn" data-close>ปิด</button>`}
-        </div>
+      <footer class="exp-detail-foot">
+        ${isOwnPending ? '<span class="exp-muted">คำขอของคุณ · รอผู้มีสิทธิ์ท่านอื่นพิจารณา</span>' : ''}
+        ${r.can_decide
+          ? `<button type="button" class="ui-btn danger" data-decide="reject">ไม่อนุมัติ</button><button type="button" class="ui-btn main" data-decide="approve">อนุมัติ</button>`
+          : `<button type="button" class="ui-btn" data-close>ปิด</button>`}
       </footer>
     </div>`;
 

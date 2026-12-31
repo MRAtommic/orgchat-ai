@@ -110,14 +110,18 @@ async function loadExpApprovalsTab() {
           : `<span class="ui-tag">คำขอของคุณ · รอผู้อื่นอนุมัติ</span>`)
         : `<span class="ui-tag ${(stMap[r.status] || [''])[0]}">${escHtml((stMap[r.status] || ['', r.status])[1])}</span>`;
       return `
-      <div class="ui-row wrap">
-        <span class="grow" style="cursor:pointer" onclick="openExpenseApprovalDetail(${Number(r.id)}, loadExpApprovalsTab)">
-          <b>${escHtml(r.title)}</b>
-          <small>${escHtml(meta)}</small>
-        </span>
-        <b>${fmt(r.amount)}</b>
-        <button type="button" class="ui-btn" onclick="openExpenseApprovalDetail(${Number(r.id)}, loadExpApprovalsTab)"><i data-lucide="${attCnt > 0 ? 'paperclip' : 'eye'}"></i>${attCnt > 0 ? `หลักฐาน (${attCnt})` : 'รายละเอียด'}</button>
-        ${actionHtml}
+      <div class="exp-req-card">
+        <div class="exp-req-top" onclick="openExpenseApprovalDetail(${Number(r.id)}, loadExpApprovalsTab)">
+          <div class="exp-req-info">
+            <b>${escHtml(r.title)}</b>
+            <small>${escHtml(meta)}</small>
+          </div>
+          <b class="exp-req-amt">${fmt(r.amount)}</b>
+        </div>
+        <div class="exp-req-acts">
+          <button type="button" class="ui-btn" onclick="openExpenseApprovalDetail(${Number(r.id)}, loadExpApprovalsTab)"><i data-lucide="${attCnt > 0 ? 'paperclip' : 'eye'}"></i>${attCnt > 0 ? `หลักฐาน (${attCnt})` : 'รายละเอียด'}</button>
+          ${actionHtml}
+        </div>
       </div>`;
     }).join('') || '<p class="ui-empty">ยังไม่มีคำขอเบิกเงิน</p>');
     if (typeof initIcons === 'function') initIcons();

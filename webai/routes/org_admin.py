@@ -29,6 +29,7 @@ import database
 from db import org_security, org_features
 from routes.shared import (
     can_access_financial,
+    detect_safe_image_format,
     get_client_ip,
     get_current_org_id,
     is_effective_org_admin,
@@ -384,8 +385,8 @@ def usage_dashboard():
 # ───────────────────────── คำขออนุมัติ (เว็บ) ─────────────────────────
 _APPROVAL_MAX_FILES = 5
 _APPROVAL_MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB per file
-_APPROVAL_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-_APPROVAL_ALLOWED_EXTS = _APPROVAL_IMAGE_EXTS | {".pdf", ".docx", ".xlsx", ".csv", ".txt"}
+_APPROVAL_IMAGE_EXTS = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif"}
+_APPROVAL_ALLOWED_EXTS = _APPROVAL_IMAGE_EXTS | {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt"}
 
 
 def _approval_upload_dir(org_id: int) -> Path:
@@ -528,11 +529,6 @@ def create_approval_request():
     for f in uploaded_files:
         orig_name = os.path.basename((f.filename or "").replace("\\", "/")).strip()[:160]
         ext = os.path.splitext(orig_name)[1].lower()
-        if ext not in _APPROVAL_ALLOWED_EXTS:
-            return jsonify({
-                "ok": False,
-                "error": f"ไฟล์ {orig_name} ไม่รองรับ (รองรับรูปภาพ JPG/PNG/WebP/GIF, PDF, DOCX, XLSX, CSV, TXT)",
-            }), 400
         f.stream.seek(0, os.SEEK_END)
         size = f.stream.tell()
         f.stream.seek(0)
@@ -540,11 +536,30 @@ def create_approval_request():
             return jsonify({"ok": False, "error": f"ไฟล์ {orig_name} ว่างเปล่า"}), 400
         if size > _APPROVAL_MAX_FILE_BYTES:
             return jsonify({"ok": False, "error": f"ไฟล์ {orig_name} มีขนาดเกิน 10 MB"}), 400
+
+        header = f.stream.read(2048)
+        f.stream.seek(0)
+        detected_img = detect_safe_image_format(header)
+        # Mobile browsers sometimes send camera photos without an extension (e.g. "image")
+        if not ext and detected_img:
+            ext = detected_img[0]
+            orig_name = f"{orig_name or 'receipt'}{ext}"
+
+        if ext not in _APPROVAL_ALLOWED_EXTS:
+            return jsonify({
+                "ok": False,
+                "error": f"ไฟล์ {orig_name} ไม่รองรับ (รองรับรูปภาพ JPG/PNG/WebP/HEIC, PDF, DOC/DOCX, XLS/XLSX, CSV, TXT)",
+            }), 400
         valid, err_msg = validate_uploaded_file(f.stream, orig_name)
         if not valid:
             return jsonify({"ok": False, "error": f"ไฟล์ {orig_name}: {err_msg}"}), 400
+
+        # If a phone/bank app saved PNG/WebP bytes with a .jpg filename, store the real MIME & ext for crisp browser preview
+        store_ext = ext
         mime = mimetypes.guess_type(orig_name)[0] or f.mimetype or "application/octet-stream"
-        validated_files.append((f, orig_name, ext, size, mime))
+        if ext in _APPROVAL_IMAGE_EXTS and detected_img:
+            store_ext, mime = detected_img
+        validated_files.append((f, orig_name, store_ext, size, mime))
 
     saved_attachments = []
     written_paths = []
