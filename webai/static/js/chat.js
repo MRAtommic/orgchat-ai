@@ -868,6 +868,7 @@ async function loadDashboard() {
       lucide.createIcons();
     }
     loadHomePendingApprovals();
+    loadHomeMyRequests();
   } catch (e) {
     console.error('Dash Error:', e);
   }
@@ -4298,6 +4299,80 @@ async function loadHomePendingApprovals() {
   }
 }
 
+async function loadHomeMyRequests() {
+  const card = $('homeMyRequestsCard');
+  const list = $('homeMyRequestsList');
+  const badge = $('homeMyRequestsBadge');
+  if (!card || !list) return;
+  try {
+    const d = await apiFetch('/api/home/my-requests');
+    const items = (d && d.ok && Array.isArray(d.items)) ? d.items : [];
+    if (!d || !d.ok || !d.show || !items.length) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    if (badge) {
+      if (d.pending_count > 0) {
+        badge.textContent = `รออนุมัติ ${d.pending_count}`;
+        badge.className = 'ui-tag warn';
+      } else {
+        badge.textContent = `ล่าสุด ${items.length} รายการ`;
+        badge.className = 'ui-tag';
+      }
+    }
+    const LEAVE_TH = {
+      sick: 'ลาป่วย', personal: 'ลากิจ', annual: 'ลาพักร้อน', vacation: 'ลาพักร้อน',
+      maternity: 'ลาคลอด', ordination: 'ลาบวช', military: 'ลารับราชการทหาร', other: 'ลาอื่นๆ'
+    };
+    const STATUS_MAP = {
+      pending: ['warn', 'รออนุมัติ'],
+      approved: ['ok', 'อนุมัติแล้ว'],
+      rejected: ['bad', 'ไม่อนุมัติ'],
+      cancelled: ['', 'ยกเลิกแล้ว'],
+    };
+    const canOpenFin = !!(state.isSuperAdmin || state.isOrgOwner || state.canViewFinancial);
+    list.innerHTML = items.map(it => {
+      const [tagCls, tagLbl] = STATUS_MAP[it.status] || ['', it.status || ''];
+      if (it.kind === 'leave') {
+        const ltKey = String(it.leave_type || '').trim().toLowerCase();
+        const ltLabel = LEAVE_TH[ltKey] || it.leave_type || 'ลางาน';
+        const range = it.end_date && it.end_date !== it.start_date ? `${it.start_date} – ${it.end_date}` : (it.start_date || '');
+        const metaParts = [range];
+        if (it.status !== 'pending' && it.approver_name) metaParts.push(`โดย ${it.approver_name}`);
+        if (it.note) metaParts.push(it.note);
+        else if (it.reason) metaParts.push(it.reason);
+        return `
+          <button type="button" class="ui-row" onclick="showView('leave')">
+            <span class="kp-ic g-work"><i data-lucide="calendar-off"></i></span>
+            <span class="grow">
+              <b>${escHtml(ltLabel)}</b>
+              <small>${escHtml(metaParts.filter(Boolean).join(' · '))}</small>
+            </span>
+            <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>
+          </button>`;
+      }
+      const amt = '฿' + new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(it.amount || 0);
+      const metaParts = ['คำขอเบิกเงิน'];
+      if (it.status !== 'pending' && it.approver_name) metaParts.push(`โดย ${it.approver_name}`);
+      if (it.note) metaParts.push(it.note);
+      const inner = `
+        <span class="kp-ic g-money"><i data-lucide="receipt"></i></span>
+        <span class="grow">
+          <b>${escHtml(it.title)} (${escHtml(amt)})</b>
+          <small>${escHtml(metaParts.filter(Boolean).join(' · '))}</small>
+        </span>
+        <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>`;
+      return canOpenFin
+        ? `<button type="button" class="ui-row" onclick="showView('dashboard'); if (typeof switchTab === 'function') switchTab('approvals');">${inner}</button>`
+        : `<div class="ui-row">${inner}</div>`;
+    }).join('');
+    if (typeof initIcons === 'function') initIcons();
+  } catch {
+    card.classList.add('hidden');
+  }
+}
+
 async function applyRealtimePermissionSync(showNotice = false) {
   try {
     if (typeof window.invalidateMySettingsCache === 'function') window.invalidateMySettingsCache();
@@ -4305,6 +4380,7 @@ async function applyRealtimePermissionSync(showNotice = false) {
     // Refresh currently open sensitive widgets/views immediately
     if (state.currentView === 'home') {
       loadHomePendingApprovals();
+      loadHomeMyRequests();
     } else if (state.currentView === 'settings' && typeof loadMySettings === 'function') {
       loadMySettings(true);
     } else if (state.currentView === 'attendance' && typeof loadAttendanceOrgSummary === 'function') {

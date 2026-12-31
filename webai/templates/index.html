@@ -740,6 +740,15 @@
               <div id="homePendingApprovalsList" class="ui-list"></div>
             </section>
 
+            <section class="ui-card hidden" id="homeMyRequestsCard" aria-label="คำขอของฉัน">
+              <header>
+                <h2><i data-lucide="clipboard-list"></i>คำขอของฉัน</h2>
+                <span class="ui-tag" id="homeMyRequestsBadge"></span>
+                <button type="button" class="ui-link" onclick="showView('leave')">ดูใบลาทั้งหมด</button>
+              </header>
+              <div id="homeMyRequestsList" class="ui-list"></div>
+            </section>
+
             <div class="home-grid">
               <section class="ui-card week">
                 <header><h2>7 วันข้างหน้า</h2><span class="wk-key" aria-hidden="true"><span><i class="g-main"></i>ประชุม</span><span><i class="g-work"></i>งาน</span><span><i class="g-know"></i>กิจกรรม</span><span><i class="hol"></i>วันหยุด</span></span><button type="button" class="ui-link" onclick="showView('calendar')">เปิดปฏิทิน</button></header>

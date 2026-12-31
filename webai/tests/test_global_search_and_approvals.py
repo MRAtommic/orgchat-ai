@@ -162,3 +162,58 @@ def test_global_search_rbac_modules_and_isolation(sa_env):
     assert r_dis["crm"] == []
     assert len(r_dis["wiki"]) == 1
     org_security.set_disabled_modules(org_a, [], "a_owner")
+
+
+def test_home_my_requests_status_and_isolation(sa_env):
+    org_a, org_b = sa_env["org_a"], sa_env["org_b"]
+    org_security.set_disabled_modules(org_a, [], "a_owner")
+
+    # Seed an approved leave for a_plain (with approver_name) and another user's rejected leave
+    conn = database._get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO leave_requests (org_id, username, leave_type, start_date, end_date, reason, status, approved_by, approver_note) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'approved', 'a_hr', 'Approved OK')",
+            (org_a, "a_plain", "Sick", "2027-01-05", "2027-01-05", "Fever"),
+        )
+        conn.execute(
+            "INSERT INTO leave_requests (org_id, username, leave_type, start_date, end_date, reason, status, approved_by, approver_note) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'rejected', 'a_hr', 'Peak period')",
+            (org_a, "a_sales", "Personal", "2027-01-20", "2027-01-20", "Errand"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # a_plain sees ONLY their own 2 leaves (1 pending + 1 approved) + 1 pending expense; NEVER a_sales's leave
+    r_plain = _client("a_plain", org_a).get("/api/home/my-requests").get_json()
+    assert r_plain["ok"] is True
+    assert r_plain["show"] is True
+    assert r_plain["pending_count"] == 2
+    assert len(r_plain["leaves"]) == 2
+    assert len(r_plain["expenses"]) == 1
+    approved_leaves = [l for l in r_plain["leaves"] if l["status"] == "approved"]
+    assert len(approved_leaves) == 1
+    assert approved_leaves[0]["approver_name"] == "Alpha A_HR"
+    assert approved_leaves[0]["note"] == "Approved OK"
+    # Pending items come first in unified items list
+    assert r_plain["items"][0]["status"] == "pending"
+
+    # a_hr (who submitted nothing) sees show=False (card stays hidden!)
+    r_hr = _client("a_hr", org_a).get("/api/home/my-requests").get_json()
+    assert r_hr["ok"] is True
+    assert r_hr["show"] is False
+    assert r_hr["items"] == []
+
+    # Multi-org user: add a_plain to Org B and switch to Org B -> must see ZERO requests from Org A
+    database.add_org_member(org_b, "a_plain", role="member", invited_by="b_owner", department="Ops")
+    r_other_org = _client("a_plain", org_b).get("/api/home/my-requests").get_json()
+    assert r_other_org["show"] is False
+    assert r_other_org["items"] == []
+
+    # Disabling dashboard hides expense requests from my-requests while keeping leave requests
+    org_security.set_disabled_modules(org_a, ["dashboard"], "a_owner")
+    r_dis = _client("a_plain", org_a).get("/api/home/my-requests").get_json()
+    assert r_dis["expenses"] == []
+    assert len(r_dis["leaves"]) == 2
+    org_security.set_disabled_modules(org_a, [], "a_owner")

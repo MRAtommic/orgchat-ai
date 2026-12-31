@@ -295,7 +295,7 @@ def get_request(req_id: int):
         conn.close()
 
 
-def list_requests(org_id: int, status: str = None, limit: int = 100) -> list:
+def list_requests(org_id: int, status: str = None, limit: int = 100, requester: str = None) -> list:
     conn = _get_conn()
     try:
         _ensure(conn)
@@ -303,6 +303,9 @@ def list_requests(org_id: int, status: str = None, limit: int = 100) -> list:
         if status:
             sql += " AND status = ?"
             params.append(status)
+        if requester:
+            sql += " AND LOWER(requester) = LOWER(?)"
+            params.append(str(requester).strip())
         sql += " ORDER BY id DESC LIMIT ?"
         params.append(max(1, min(int(limit), 500)))
         return [_row_to_req(r) for r in conn.execute(sql, params).fetchall()]

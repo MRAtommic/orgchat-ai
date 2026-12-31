@@ -586,6 +586,123 @@ def home_pending_approvals():
     })
 
 
+@misc_bp.route("/api/home/my-requests", methods=["GET"])
+@login_required
+def home_my_requests():
+    """Return the current user's own Leave & Expense requests (pending/approved/rejected)
+    for the Home tracker widget, strictly isolated to (current org, current user)."""
+    from db import org_security, org_features
+
+    username = session.get("user")
+    org_id = get_current_org_id()
+    if not username or not org_id:
+        return jsonify({
+            "ok": True, "show": False, "pending_count": 0, "total_count": 0,
+            "leaves": [], "expenses": [], "items": [],
+        })
+
+    disabled = set(org_security.get_disabled_modules(org_id))
+    leaves = []
+    expenses = []
+    conn = database._get_conn()
+    try:
+        # 1. User's own leave requests in current org (pending first, then newest)
+        rows = conn.execute(
+            """
+            SELECT lr.id,
+                   COALESCE(lr.leave_type, lr.type, 'ลา') AS leave_type,
+                   lr.start_date, lr.end_date, lr.reason,
+                   COALESCE(lr.status, 'pending') AS status,
+                   lr.approved_by,
+                   COALESCE(up.display_name, lr.approved_by, '') AS approver_name,
+                   COALESCE(lr.approver_note, '') AS approver_note,
+                   COALESCE(lr.timestamp, '') AS ts
+            FROM leave_requests lr
+            LEFT JOIN user_profiles up
+              ON lr.approved_by IS NOT NULL AND lr.approved_by != '' AND LOWER(up.username) = LOWER(lr.approved_by)
+            WHERE lr.org_id = ? AND LOWER(lr.username) = LOWER(?)
+            ORDER BY CASE WHEN COALESCE(lr.status, 'pending') = 'pending' THEN 0 ELSE 1 END,
+                     lr.id DESC
+            LIMIT 8
+            """,
+            (org_id, username),
+        ).fetchall()
+        seen_ids = set()
+        for r in rows:
+            if r[0] in seen_ids:
+                continue
+            seen_ids.add(r[0])
+            leaves.append({
+                "kind": "leave",
+                "id": r[0],
+                "leave_type": r[1] or "ลา",
+                "start_date": r[2] or "",
+                "end_date": r[3] or "",
+                "reason": (r[4] or "")[:80],
+                "status": (r[5] or "pending").lower(),
+                "approver": r[6] or "",
+                "approver_name": r[7] or r[6] or "",
+                "note": (r[8] or "")[:100],
+                "timestamp": str(r[9] or ""),
+            })
+
+        # 2. User's own expense requests in current org (if finance/dashboard module is enabled)
+        if "dashboard" not in disabled:
+            try:
+                my_reqs = org_features.list_requests(org_id, requester=username, limit=12) or []
+                approver_usernames = {req.get("approver") for req in my_reqs if req.get("approver")}
+                approver_names = {}
+                for au in approver_usernames:
+                    try:
+                        row_u = conn.execute(
+                            "SELECT display_name FROM user_profiles WHERE LOWER(username) = LOWER(?) LIMIT 1",
+                            (au,),
+                        ).fetchone()
+                        if row_u and row_u[0]:
+                            approver_names[au.lower()] = row_u[0]
+                    except Exception:
+                        pass
+                # Sort pending first, then newest id
+                my_reqs.sort(key=lambda x: (0 if (x.get("status") or "pending").lower() == "pending" else 1, -(x.get("id") or 0)))
+                for req in my_reqs[:8]:
+                    app_u = req.get("approver") or ""
+                    expenses.append({
+                        "kind": "expense",
+                        "id": req.get("id"),
+                        "title": (req.get("title") or "คำขอเบิกเงิน")[:80],
+                        "amount": float(req.get("amount") or 0),
+                        "status": (req.get("status") or "pending").lower(),
+                        "approver": app_u,
+                        "approver_name": approver_names.get(app_u.lower(), app_u) if app_u else "",
+                        "note": (req.get("note") or "")[:100],
+                        "timestamp": str(req.get("decided_at") or req.get("created_at") or ""),
+                    })
+            except Exception as e:
+                logger.debug(f"home_my_requests expenses skipped: {e}")
+    except Exception as e:
+        logger.debug(f"home_my_requests error: {e}")
+    finally:
+        conn.close()
+
+    # Merge & sort: pending first, then newest timestamp/id, cap to 6 items for clean Home card
+    merged = leaves + expenses
+    merged.sort(key=lambda x: (0 if x.get("status") == "pending" else 1, x.get("timestamp") or "", x.get("id") or 0), reverse=False)
+    # Within each status bucket (pending=0, decided=1), sort newest first
+    pending_items = sorted([x for x in merged if x.get("status") == "pending"], key=lambda x: (x.get("timestamp") or "", x.get("id") or 0), reverse=True)
+    decided_items = sorted([x for x in merged if x.get("status") != "pending"], key=lambda x: (x.get("timestamp") or "", x.get("id") or 0), reverse=True)
+    items = (pending_items + decided_items)[:6]
+
+    return jsonify({
+        "ok": True,
+        "show": len(items) > 0,
+        "pending_count": len(pending_items),
+        "total_count": len(merged),
+        "leaves": leaves,
+        "expenses": expenses,
+        "items": items,
+    })
+
+
 @misc_bp.route("/api/command-search", methods=["GET"])
 @login_required
 def global_command_search():
