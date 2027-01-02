@@ -154,7 +154,7 @@
   .ui-wrap > .ui-head { position: sticky; top: 0; }
   .ui-wrap > .ui-head + .ui-tabs { position: sticky; top: 72px; }
 }
-.ui-cols { display: grid; gap: 20px; align-items: start; }
+.ui-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .ui-cols > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 @media (min-width: 1200px) { .ui-cols { grid-template-columns: minmax(0, 1fr) 340px; } }
 
@@ -514,11 +514,12 @@ button.kp:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; 
   .view.ui :is(.ui-cols, .ui-cols > div, .ui-stack, .feed-side, #feedPosts, #notificationsContainer, .side-cols, .kb-cols, .home-grid, .home-side) { gap: 8px; }
   .ui-card { padding: 12px 16px; border: 0; border-radius: 0; }
   .ui-wrap > .ui-card { margin: 0 0 8px; }
-  :not(.ui-wrap) > .ui-card { margin: 0 -16px; }
+  :not(.ui-wrap) > .ui-card { margin: 0 -16px; max-width: none !important; width: auto; }
   .ui-wrap > :is(.ui-cols, .ui-stack, .kb-cols, .side-cols, .home-grid) { margin-bottom: 8px; }
   .view.ui :is(#kanbanBoard, .side-cols > nav, #kbCategorySidebar, .ui-wrap > p, .doc-side) { padding-block: 12px; }
   .view.ui :is(#kbCategorySidebar, .side-cols > nav) { padding-bottom: 4px; }
-  .paper-box { border: 0; }
+  .doc-side { position: static; min-width: 0; max-width: 100%; }
+  .paper-box { border: 0; max-width: 100%; overflow: hidden; }
   .view.ui#view-chat, .view.ui#view-whiteboard { --page: var(--card); }
   .ui.ui :is(.ai-head, .wb-head) { min-height: 60px; padding-inline: 16px !important; }
   #addScheduleBtn { padding: 0 11px; }
