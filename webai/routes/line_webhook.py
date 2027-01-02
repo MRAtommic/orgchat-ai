@@ -4122,7 +4122,22 @@ def process_line_command(text, user_id, reply_token, group_id=None):
                 day_of_week = days_th[now_local.weekday()]
                 time_context = f"วันเวลาปัจจุบันของระบบ: {now_str} ({day_of_week})\n"
 
+                live_ops_context = ""
+                try:
+                    import live_org_context as _loc
+                    _live_line = _loc.build_live_org_context(
+                        org_id=_line_org_id,
+                        username=sender_username,
+                        question=text,
+                        channel="line",
+                    )
+                    live_ops_context = _live_line.get("context_text") or ""
+                except Exception as _loe:
+                    logger.warning(f"[live_org_context] line inject failed: {_loe}")
+
                 combined_context = ""
+                if live_ops_context:
+                    combined_context += live_ops_context + "\n"
                 if context:
                     combined_context += context + "\n"
                 if members_context:

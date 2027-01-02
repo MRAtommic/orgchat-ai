@@ -614,6 +614,10 @@ async function loadStatus() {
     }
 
     toggleAdminFeatures(state.isAdmin, state.isSuperAdmin);
+    if (typeof updateDynamicSuggestions === 'function') {
+      const _sug = document.getElementById('suggestions');
+      if (_sug && !_sug.classList.contains('hidden')) updateDynamicSuggestions();
+    }
 
     // Join personal WebRTC / realtime notification room
     if (socket && state.user) {
@@ -2018,12 +2022,61 @@ function updateDynamicSuggestions(lastBotText = '', userQuery = '') {
   const suggestionsBox = document.getElementById('suggestions');
   if (!suggestionsBox) return;
 
-  const defaultChips = [
-    { label: 'สรุปวันนี้', hint: 'งาน นัด และข่าวในองค์กร', icon: 'sun', query: 'สรุปความเคลื่อนไหววันนี้ให้หน่อย' },
-    { label: 'เช็คคิวพรุ่งนี้', hint: 'ประชุมและนัดหมายของฉัน', icon: 'calendar-clock', query: 'พรุ่งนี้ฉันมีประชุมหรือนัดหมายอะไรบ้าง' },
-    { label: 'ร่างประกาศ', hint: 'เขียนข่าวกิจกรรมแจ้งทีม', icon: 'megaphone', query: 'ร่างประกาศข่าวกิจกรรมบริษัทให้หน่อย' },
-    { label: 'สรุปไฟล์ล่าสุด', hint: 'ไฟล์ที่เพิ่งอัปโหลด', icon: 'file-text', query: 'ช่วยสรุปไฟล์ PDF ล่าสุดที่ฉันอัปโหลด' }
-  ];
+  const dis = state.disabledModules || new Set();
+  const canAtt = !!(state.canManageAttendance || state.isOrgOwner || state.isSuperAdmin);
+  const canLeaveMgr = !!(state.canManageLeave || state.isOrgOwner || state.isSuperAdmin);
+  const canFin = !!(state.canViewFinancial || state.isOrgOwner || state.isSuperAdmin);
+
+  const defaultChips = [];
+  if (canAtt || canLeaveMgr) {
+    defaultChips.push({
+      label: 'เช็กเข้างาน & ลาวันนี้',
+      hint: 'ใครยังไม่เข้างาน มาสาย หรือลาบ้าง',
+      icon: 'user-check',
+      query: 'วันนี้ใครยังไม่เข้างาน มีใครมาสาย หรือมีใครลาบ้าง'
+    });
+  } else {
+    defaultChips.push({
+      label: 'สรุปวันนี้ของฉัน',
+      hint: 'เวลาเข้างาน วันลา และนัดหมาย',
+      icon: 'sun',
+      query: 'สรุปเวลาเข้างาน สิทธิ์วันลา และนัดหมายวันนี้ของฉันให้หน่อย'
+    });
+  }
+
+  if (!dis.has('kanban')) {
+    defaultChips.push({
+      label: 'งาน Kanban ค้าง/เลยกำหนด',
+      hint: 'ติดตามงานที่ต้องเร่งทำ',
+      icon: 'kanban',
+      query: 'งาน Kanban ที่ฉันเข้าถึงได้ มีงานไหนค้างหรือเลยกำหนดบ้าง'
+    });
+  }
+
+  if (canFin && !dis.has('dashboard')) {
+    defaultChips.push({
+      label: 'คำขอเบิกค้างอนุมัติ',
+      hint: 'ยอดรอพิจารณาและภาพรวมเดือนนี้',
+      icon: 'receipt',
+      query: 'เดือนนี้มีใบขอเบิกเงินค้างอนุมัติกี่รายการ ยอดรวมเท่าไหร่'
+    });
+  } else {
+    defaultChips.push({
+      label: 'เช็กสถานะคำขอของฉัน',
+      hint: 'ใบลาและใบขอเบิกเงินล่าสุด',
+      icon: 'clipboard-check',
+      query: 'เช็กสถานะใบลาและคำขอเบิกเงินล่าสุดของฉันให้หน่อย'
+    });
+  }
+
+  if (defaultChips.length < 4) {
+    defaultChips.push({
+      label: 'สรุปไฟล์ล่าสุด',
+      hint: 'ค้นหาและสรุปเอกสารในคลัง',
+      icon: 'file-text',
+      query: 'ช่วยสรุปไฟล์เอกสารล่าสุดในคลังความรู้'
+    });
+  }
 
   let chips = [];
   const text = (lastBotText + ' ' + userQuery).toLowerCase();

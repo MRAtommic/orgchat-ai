@@ -1999,6 +1999,22 @@ def chat():
             system_prompt += f"- {s['date']} {s['time']}: {s['title']} ({s['desc']})\n"
     system_prompt += "=== สิ้นสุดข้อมูลปฏิทิน ===\n\n"
 
+    live_org_ctx = ""
+    try:
+        import live_org_context as _loc
+        _live_res = _loc.build_live_org_context(
+            org_id=current_org_id,
+            username=current_user,
+            question=question,
+            channel="web",
+        )
+        live_org_ctx = _live_res.get("context_text") or ""
+    except Exception as _le:
+        logger.warning(f"[live_org_context] web inject failed: {_le}")
+
+    if live_org_ctx:
+        system_prompt += "\n" + live_org_ctx + "\n\n"
+
     if context:
         system_prompt += (
             "=== ข้อมูลอ้างอิงจากเอกสารองค์กร (ใช้ข้อมูลนี้ในการวิเคราะห์และตอบคำถามอย่างแม่นยำ) ===\n"
@@ -2006,7 +2022,7 @@ def chat():
             + "\n=== สิ้นสุดข้อมูลอ้างอิง ===\n"
             + "หมายเหตุ: วิเคราะห์ข้อมูลจากเอกสารอ้างอิงด้านบนเพื่อตอบคำถามอย่างมั่นใจและตรงประเด็นค่ะ\n"
         )
-    else:
+    elif not live_org_ctx:
         system_prompt += "\n(ขณะนี้ยังไม่มีเอกสารอ้างอิงที่เกี่ยวข้องกับคำถามนี้)\n"
 
     try:
