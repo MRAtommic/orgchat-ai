@@ -4175,25 +4175,59 @@ function initSocket() {
     _syncSocketPresence();
   });
 
-  if (socket.connected) _syncSocketPresence();
+  if (socket.connected) {
+    _hideConnBanner();
+    _syncSocketPresence();
+  }
 
   socket.on('disconnect', (reason) => {
     console.warn("⚠️ Socket disconnected:", reason);
-    if (reason !== 'io client disconnect') _showConnBanner();
+    if (reason === 'io client disconnect') return;
+    // Socket.IO v4 ไม่ต่อใหม่อัตโนมัติเมื่อฝั่งเซิร์ฟเวอร์ตัดสาย (เช่น รีสตาร์ตเซิร์ฟเวอร์)
+    if (reason === 'io server disconnect') {
+      setTimeout(() => {
+        try { if (socket && !socket.connected) socket.connect(); } catch (_) {}
+      }, 1000);
+    }
+    if (!document.hidden) _scheduleConnBanner();
   });
 
-  socket.on('reconnect_attempt', (n) => {
-    const el = document.getElementById('_connBanner');
-    if (el) {
-      const sp = el.querySelector('span');
-      if (sp) sp.textContent = `กำลังเชื่อมต่อใหม่... (${n})`;
-      else el.textContent = `กำลังเชื่อมต่อใหม่... (${n})`;
+  // Socket.IO v4 ส่ง reconnect_attempt / reconnect บน Manager (socket.io) ไม่ใช่บน socket โดยตรง
+  if (socket.io && typeof socket.io.on === 'function') {
+    socket.io.on('reconnect_attempt', (n) => {
+      const el = document.getElementById('_connBanner');
+      if (el) {
+        const sp = el.querySelector('span');
+        const txt = `การเชื่อมต่อขาดหาย กำลังต่อใหม่ (${n})...`;
+        if (sp) sp.textContent = txt;
+        else el.textContent = txt;
+      }
+    });
+
+    socket.io.on('reconnect', () => {
+      const hadBanner = !!document.getElementById('_connBanner');
+      _hideConnBanner();
+      if (hadBanner) toast('เชื่อมต่อสำเร็จแล้วค่ะ', 'success');
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      _cancelConnBannerTimer();
+      return;
+    }
+    if (socket && !socket.connected) {
+      try { socket.connect(); } catch (_) {}
+      _scheduleConnBanner();
+    } else {
+      _hideConnBanner();
     }
   });
 
-  socket.on('reconnect', () => {
-    _hideConnBanner();
-    toast('เชื่อมต่อสำเร็จแล้วค่ะ', 'success');
+  window.addEventListener('online', () => {
+    if (socket && !socket.connected) {
+      try { socket.connect(); } catch (_) {}
+    }
   });
 
   socket.on('new_message', (data) => {
@@ -10903,12 +10937,27 @@ function showUpgradePrompt({ error, message, current_plan = 'free', required_pla
   sendBtn.disabled = msgInput.disabled = state.sending = false;
 }
 
-// ─── แถบบอกว่าเน็ตหลุด ───
+// ─── แถบบอกว่าเน็ตหลุด (หน่วง 3.5 วิ เพื่อไม่ให้กระพริบตอนสลับสัญญาณหรือปลุกหน้าจอมือถือ) ───
+let _connBannerTimer = null;
+function _cancelConnBannerTimer() {
+  if (_connBannerTimer) {
+    clearTimeout(_connBannerTimer);
+    _connBannerTimer = null;
+  }
+}
+function _scheduleConnBanner() {
+  _cancelConnBannerTimer();
+  _connBannerTimer = setTimeout(() => {
+    _connBannerTimer = null;
+    if (!document.hidden && socket && !socket.connected) _showConnBanner();
+  }, 3500);
+}
 function _showConnBanner() {
   if ($('_connBanner')) return;
   document.body.prepend(Object.assign(document.createElement('div'), { id: '_connBanner', role: 'status', textContent: 'การเชื่อมต่อขาดหาย กำลังต่อใหม่' }));
 }
 function _hideConnBanner() {
+  _cancelConnBannerTimer();
   $('_connBanner')?.remove();
 }
 
