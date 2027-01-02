@@ -388,6 +388,33 @@ function cachedFetch(url, ttlMs = 600000) {
   return e.p.then(r => r.clone());
 }
 
+function _sanitizeApiErrorText(status, errData, rawText, statusText) {
+  const fromJson = errData && (errData.message || errData.error);
+  const candidate = typeof fromJson === 'string' ? fromJson.trim() : '';
+  const looksLikeHtml = s => /<!doctype|<html|<head|<body|<div|<span|<script|<style/i.test(s);
+  if (candidate && !looksLikeHtml(candidate) && candidate.length <= 300) {
+    return candidate;
+  }
+  const byStatus = {
+    400: 'ข้อมูลที่ส่งไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
+    403: 'คุณไม่มีสิทธิ์ดำเนินการนี้',
+    404: 'ไม่พบข้อมูลที่ร้องขอ',
+    408: 'คำขอใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง',
+    413: 'ไฟล์มีขนาดใหญ่เกินกำหนด',
+    429: 'ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่',
+    500: 'เกิดข้อผิดพลาดภายในระบบ กรุณาลองใหม่อีกครั้ง',
+    502: 'เซิร์ฟเวอร์กำลังรีสตาร์ตหรือขัดข้องชั่วคราว กรุณารอสักครู่แล้วลองใหม่',
+    503: 'ระบบกำลังปรับปรุงชั่วคราว กรุณารอสักครู่แล้วลองใหม่',
+    504: 'เซิร์ฟเวอร์ตอบสนองช้ากว่าปกติ กรุณาลองใหม่อีกครั้ง',
+  };
+  if (byStatus[status]) return byStatus[status];
+  const plain = typeof rawText === 'string' ? rawText.trim() : '';
+  if (plain && !looksLikeHtml(plain) && plain.length <= 180) return plain;
+  return statusText && !looksLikeHtml(statusText)
+    ? `ไม่สามารถเชื่อมต่อได้ (${status || statusText}) กรุณาลองใหม่อีกครั้ง`
+    : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง';
+}
+
 async function _apiFetchRaw(url, options = {}) {
   // Ensure Content-Type is set for POST/PUT/PATCH if body is present, UNLESS it's FormData.
   if (options.body && !(options.body instanceof FormData)) {
@@ -408,6 +435,7 @@ async function _apiFetchRaw(url, options = {}) {
   } catch (err) {
     clearTimeout(timer);
     if (err.name === 'AbortError') throw new Error('คำขอใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง');
+    if (err instanceof TypeError) throw new Error('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
     throw err;
   }
   clearTimeout(timer);
@@ -444,8 +472,14 @@ async function _apiFetchRaw(url, options = {}) {
       billingErr.displayMessage = errData.message || 'ถึงขีดจำกัดของแพ็กเกจปัจจุบันแล้ว กรุณาอัปเกรดแพ็กเกจ';
       throw billingErr;
     }
-    const errorMsg = (errData && (errData.message || errData.error)) || text || res.statusText;
-    throw new Error(errorMsg);
+    throw new Error(_sanitizeApiErrorText(res.status, errData, text, res.statusText));
+  }
+  const ct = (res.headers && res.headers.get('content-type')) || '';
+  if (!ct.includes('application/json')) {
+    const raw = await res.text();
+    try { return JSON.parse(raw); } catch (_) {
+      throw new Error('เซิร์ฟเวอร์ตอบกลับผิดรูปแบบชั่วคราว กรุณาลองใหม่อีกครั้ง');
+    }
   }
   return await res.json();
 }
