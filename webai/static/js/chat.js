@@ -686,7 +686,7 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
     if (m) m.classList.toggle('hidden', !show);
   };
   const _modOn = mod => !(state.disabledModules && state.disabledModules.has(mod));
-  _toggleBoth('nav-salary-cert', canSalaryCert && _modOn('salary-cert'));
+  _toggleBoth('nav-salary-cert', _modOn('salary-cert'));
   _toggleBoth('nav-kanban', _modOn('kanban'));
   _toggleBoth('nav-meetings', _modOn('meetings'));
   _toggleBoth('nav-whiteboard', _modOn('whiteboard'));
@@ -823,6 +823,13 @@ function fileTile(f) {
 }
 const sizeText = b => !b ? '' : b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`;
 
+function _formatThaiHonorific(rawName) {
+  const n = String(rawName || '').trim();
+  if (!n) return '';
+  if (/^(คุณ|นาย|นางสาว|นาง|ดร\.|นพ\.|ทพ\.|พญ\.|ผศ\.|รศ\.|ศ\.)/.test(n)) return n;
+  return `คุณ ${n}`;
+}
+
 async function loadDashboard() {
   const setText = (id, value) => { const el = $(id); if (el) el.textContent = value; };
   const setList = (id, rows, empty) => { const el = $(id); if (el) el.innerHTML = rows.join('') || `<p class="ui-empty">${empty}</p>`; };
@@ -836,7 +843,8 @@ async function loadDashboard() {
       $('sky').classList.remove('morning', 'evening', 'night');
       if (time) $('sky').classList.add(time);
       $('sky').style.setProperty('--sun', `${Math.abs(hour - 12) * 14 - 40}px`);   // เที่ยงอยู่สูงสุด
-      setText('dashGreeting', `${hello} คุณ ${state.displayName || state.username || state.user || ''}`);
+      const _greetWho = _formatThaiHonorific(state.displayName || state.username || state.user || '');
+      setText('dashGreeting', _greetWho ? `${hello} ${_greetWho}` : hello);
 
       setText('dashDate', new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' }));
       setText('lunchAsk', `${hour < 10 ? 'เช้า' : hour < 15 ? 'เที่ยง' : 'เย็น'}นี้กินอะไรดี`);
@@ -4310,7 +4318,7 @@ function _isCurrentViewStillAllowed() {
   const full = !!(state.isSuperAdmin || state.isOrgOwner);
   if (v === 'dashboard' || v === 'wht' || v === 'drive') return full || !!state.canViewFinancial;
   if (v === 'quotation' || v === 'crm') return full || !!state.canManageSales;
-  if (v === 'salary-cert') return full || !!state.canIssueSalaryCert;
+  if (v === 'salary-cert') return true;
   if (v === 'viz' || v === 'kb' || v === 'wiki') return full || !!state.canViewKB;
   if (v === 'plan') return full || !!state.isOrgAdmin;
   if (v === 'org') return full || !!state.isOrgAdmin || !!state.isAdmin;
@@ -5808,7 +5816,8 @@ loginBtn.onclick = async () => {
       }
       window._sessionExpired = false;
       loginOverlay.classList.add('hidden');
-      toast(`ยินดีต้อนรับคุณ ${state.username}`, 'success');
+      const _welcomeName = _formatThaiHonorific(data.display_name || (data.user && data.user.display_name) || state.displayName || state.username);
+      toast(`ยินดีต้อนรับ${_welcomeName ? ' ' + _welcomeName : ''}`, 'success');
 
       // Notify backend that user is online
       if (socket) {
@@ -5888,7 +5897,8 @@ async function handleGoogleLogin(response) {
       }
       window._sessionExpired = false;
       loginOverlay.classList.add('hidden');
-      toast(`ยินดีต้อนรับคุณ ${state.username}`, 'success');
+      const _welcomeName = _formatThaiHonorific(data.display_name || (data.user && data.user.display_name) || state.displayName || state.username);
+      toast(`ยินดีต้อนรับ${_welcomeName ? ' ' + _welcomeName : ''}`, 'success');
 
       if (socket) {
         socket.emit('user_online', {
@@ -10157,7 +10167,8 @@ async function showQRLogin() {
               return;
             }
             $('loginOverlay').classList.add('hidden');
-            toast(`ยินดีต้อนรับคุณ ${pollData.user} (QR Login)`, 'success');
+            const _qrName = _formatThaiHonorific(pollData.display_name || pollData.user);
+      toast(`ยินดีต้อนรับ${_qrName ? ' ' + _qrName : ''} (QR Login)`, 'success');
             initAppContent();
             loadNotifications();
             loadChatList();
@@ -10598,7 +10609,8 @@ async function initAuth() {
         return;
       }
 
-      toast(`ยินดีต้อนรับคุณ ${state.username}`, 'success');
+      const _welcomeName = _formatThaiHonorific(data.display_name || (data.user && data.user.display_name) || state.displayName || state.username);
+      toast(`ยินดีต้อนรับ${_welcomeName ? ' ' + _welcomeName : ''}`, 'success');
 
       // Reload page so browser receives and attaches all session cookies cleanly
       setTimeout(() => {

@@ -1150,10 +1150,10 @@ def send_unified_message():
                 notification_db.notify_users(
                     target_usernames, 'mention', f'ถูก Mention ในห้อง {room_name}',
                     f'{display_name} กล่าวถึงคุณ: "{t[:40]}"',
-                    link='#chat',
+                    link='#messages',
                     org_id=_org_id,
                 )
-                batch_send_push_notification(target_usernames, f'Mention ใน {room_name}', f'{display_name}: {t[:40]}', url='#chat')
+                batch_send_push_notification(target_usernames, f'Mention ใน {room_name}', f'{display_name}: {t[:40]}', url='/#messages')
                 
                 # --- LINE Push for Mentions in Group ---
                 for target in target_usernames:
@@ -1210,11 +1210,11 @@ def send_unified_message():
             if t and (f"@{target_user_lower}" in t.lower() or (target_display_lower and f"@{target_display_lower}" in t.lower())):
                 notification_db.add_notification(
                     target_id, 'mention', f'ถูก Mention จาก {display_name}',
-                    preview, link='#chat', org_id=_org_id
+                    preview, link='#messages', org_id=_org_id
                 )
             
             # For DMs, we ALWAYS send a push notification
-            send_push_notification(target_id, f'ข้อความใหม่จาก {display_name}', preview, url='#chat')
+            send_push_notification(target_id, f'ข้อความใหม่จาก {display_name}', preview, url='/#messages')
             
             # --- LINE Push for DMs ---
             threading.Thread(target=send_line_push_notification, args=(target_id, f'ข้อความใหม่จาก {display_name}', preview), kwargs={"org_id": _org_id}).start()

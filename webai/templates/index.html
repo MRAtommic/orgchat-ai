@@ -146,7 +146,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=31')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=32')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -233,7 +233,7 @@
   <link rel="stylesheet" href="/static/css/shell.css?v=20270102b" />
   <link rel="stylesheet" href="/static/css/login.css?v=multi2026b" />
   <link rel="stylesheet" href="/static/css/help.css?v=guide2026g" />
-  <link rel="stylesheet" href="/static/css/consent.css?v=a92d23ee" />
+  <link rel="stylesheet" href="/static/css/consent.css?v=20270102e" />
 </head>
 
 <body class="h-full h-[100dvh] overflow-hidden bg-surface-50 dark:bg-surface-950 dark:text-surface-100">
@@ -527,7 +527,7 @@
           <summary title="งานบุคคล (HR)"><i data-lucide="user-check"></i><span>งานบุคคล (HR)</span></summary>
           {{ nav('attendance', 'clock', 'ลงเวลาเข้างาน') }}
           {{ nav('leave', 'umbrella', 'ลางาน') }}
-          {{ nav('salary-cert', 'badge-check', 'หนังสือรับรองเงินเดือน', '' if (is_org_admin or is_admin or is_superadmin) else 'hidden') }}
+          {{ nav('salary-cert', 'badge-check', 'หนังสือรับรองเงินเดือน') }}
         </details>
         <details class="g-know" id="nav-group-work">
           <summary title="งานและคลังความรู้"><i data-lucide="briefcase"></i><span>งานและคลังความรู้</span></summary>
@@ -2181,11 +2181,14 @@
       <div class="ui-wrap fit">
         <header class="ui-head">
           <h1>หนังสือรับรองเงินเดือน</h1>
-          <button type="button" class="ui-btn" onclick="salaryCertExport('drive', this)">บันทึกและเก็บลง Drive</button>
-          <button type="button" class="ui-btn main" onclick="salaryCertExport('save', this)">ดาวน์โหลด PDF</button>
+          <div id="scHrHeadActions" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="ui-btn" onclick="salaryCertExport('drive', this)">บันทึกและเก็บลง Drive</button>
+            <button type="button" class="ui-btn main" onclick="salaryCertExport('save', this)">ดาวน์โหลด PDF</button>
+          </div>
         </header>
-        <div class="ui-tabs">
+        <div class="ui-tabs" id="scHrTabs">
           <button type="button" id="scTabForm" class="active" onclick="switchScTab('form')">ออกเอกสาร</button>
+          <button type="button" id="scTabRequests" onclick="switchScTab('requests')">คำขอจากพนักงาน <span id="scPendingReqBadge"></span></button>
           <button type="button" id="scTabHistory" onclick="switchScTab('history')">ประวัติที่เคยออก</button>
         </div>
 
@@ -2206,6 +2209,7 @@
                 <input type="hidden" name="lang" value="th">
                 <input type="hidden" name="sign_mode" value="wet">
                 <input type="hidden" name="employee_username" value="">
+                <input type="hidden" name="request_id" value="">
                 <div class="ui-form two">
                   <label>เลขที่เอกสาร<input name="doc_no" class="ui-input" required></label>
                   <label>วันที่ออกหนังสือ<input type="date" name="issue_date" class="ui-input" required></label>
@@ -2305,8 +2309,51 @@
           </div>
         </form>
 
+        <div id="scRequestsPanel" class="ui-card hidden">
+          <div id="scRequestsBody"><p class="ui-empty">ยังไม่มีคำขอหนังสือรับรองเงินเดือนจากพนักงาน</p></div>
+        </div>
+
         <div id="scHistoryPanel" class="ui-card hidden">
           <div id="scHistoryBody"><p class="ui-empty">ยังไม่มีประวัติหนังสือรับรองเงินเดือน</p></div>
+        </div>
+
+        <div id="scEmployeePanel" class="ui-stack hidden">
+          <section class="ui-card ui-form">
+            <h2>ยื่นคำขอหนังสือรับรองเงินเดือน</h2>
+            <p class="ui-muted">ส่งคำขอถึงฝ่ายบุคคล (HR) เมื่อดำเนินการเสร็จระบบจะแจ้งเตือนและแสดงเอกสารให้ดาวน์โหลดที่นี่ทันที</p>
+            <form id="scEmpRequestForm" class="ui-form two" onsubmit="event.preventDefault(); submitMySalaryCertRequest(this)">
+              <label>ภาษาเอกสาร
+                <select name="lang" class="ui-input">
+                  <option value="th">ภาษาไทย</option>
+                  <option value="en">English (ภาษาอังกฤษ)</option>
+                </select>
+              </label>
+              <label>วัตถุประสงค์
+                <select name="purpose" class="ui-input" onchange="const b=document.getElementById('scEmpCustomPurpose'); if(b) b.classList.toggle('hidden', this.value!=='custom')">
+                  <option value="bank_loan">ขอสินเชื่อ / บัตรเครดิต</option>
+                  <option value="visa">ขอวีซ่าเดินทางต่างประเทศ</option>
+                  <option value="general">ทำธุรกรรมทั่วไป</option>
+                  <option value="custom">ระบุเอง</option>
+                </select>
+              </label>
+              <label id="scEmpCustomPurpose" class="all hidden">ระบุวัตถุประสงค์<input name="purpose_custom" class="ui-input" placeholder="เช่น ยื่นประกอบการเช่าที่พัก"></label>
+              <label class="all">เรียน (ผู้รับหนังสือ)<input name="addressee" class="ui-input" placeholder="เช่น ผู้เกี่ยวข้อง / ธนาคารกสิกรไทย / สถานทูตญี่ปุ่น"></label>
+              <label class="all">หมายเหตุเพิ่มเติมถึง HR (ถ้ามี)<textarea name="note" class="ui-input" rows="2" placeholder="เช่น ต้องการใช้ภายในวันศุกร์นี้"></textarea></label>
+              <div class="all ui-actions">
+                <button type="submit" class="ui-btn main" id="scEmpSubmitBtn">ส่งคำขอถึง HR</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="ui-card">
+            <header><h2>หนังสือรับรองที่ HR ออกให้ฉัน</h2></header>
+            <div id="scEmpCertsBody"><p class="ui-empty">ยังไม่มีหนังสือรับรองเงินเดือนที่ออกให้คุณ</p></div>
+          </section>
+
+          <section class="ui-card">
+            <header><h2>คำขอของฉัน</h2></header>
+            <div id="scEmpReqsBody"><p class="ui-empty">ยังไม่มีคำขอหนังสือรับรองเงินเดือน</p></div>
+          </section>
         </div>
       </div>
     </section>
@@ -3037,7 +3084,7 @@
   <script src="/static/js/core.js?v=20270101b"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20270102c"></script>
+  <script src="/static/js/chat.js?v=20270102e"></script>
   <script src="/static/js/teamwork.js?v=20270101h"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
@@ -3053,7 +3100,7 @@
   <script src="/static/js/plans-modal.js?v=20261228fix1"></script>
   <script src="/static/js/sheets-reconcile.js?v=20270102a"></script>
   <script src="/static/js/financial-dashboard.js?v=20270102a"></script>
-  <script src="/static/js/salary-cert.js?v=sc2026b"></script>
+  <script src="/static/js/salary-cert.js?v=20270102e"></script>
   <!-- 🌩️ Weather Detail Modal -->
   <div id="weatherDetailModal" class="ui ui-modal hidden">
     <div role="dialog" aria-modal="true" aria-labelledby="weatherTitle">

@@ -458,6 +458,17 @@ def send_usage_alert_if_needed(org_id: int, metric: str, current: int, limit: in
         )
     import threading
     threading.Thread(target=_push_line_to_org_groups, args=(org_id, msg), daemon=True).start()
+    # ส่งแจ้งเตือนลงกระดิ่งในแอปให้ผู้ดูแลองค์กรด้วย (ไม่ใช่แค่กลุ่ม LINE)
+    try:
+        import database as _db
+        import notification_db as _ndb
+        admins = [m["username"] for m in (_db.get_org_members(org_id) or []) if m.get("role") == "admin"]
+        n_title = f"โควต้า{metric_name}หมดแล้ว" if threshold == 100 else f"โควต้า{metric_name}ใช้ไปแล้ว {threshold}%"
+        n_body = f"ใช้ไป {current}/{limit} ครั้งในเดือนนี้ — ตรวจสอบหรืออัปเกรดแพ็กเกจได้ที่หน้าแพ็กเกจ"
+        for adm in admins[:10]:
+            _ndb.add_notification(adm, "system", n_title, n_body, link="#plan", org_id=org_id)
+    except Exception as _qne:
+        logger.debug(f"Quota in-app notify skipped for org {org_id}: {_qne}")
 
 
 def send_monthly_summary_to_org(org_id: int) -> None:

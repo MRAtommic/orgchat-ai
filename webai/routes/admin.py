@@ -3952,9 +3952,9 @@ def api_leave_add_comment():
             ]
             n_title = f"ข้อความใหม่ในคำขอ{leave_type_th}{date_part}"
             for admin_u in targets:
-                notification_db.add_notification(admin_u, "leave_comment", n_title, n_body, "#org", org_id=leave_org_id)
+                notification_db.add_notification(admin_u, "leave_comment", n_title, n_body, "#org-leave", org_id=leave_org_id)
                 try:
-                    send_push_notification(admin_u, n_title, n_body, url="/#org")
+                    send_push_notification(admin_u, n_title, n_body, url="/#org-leave")
                 except Exception:
                     pass
         else:

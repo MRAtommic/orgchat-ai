@@ -84,7 +84,7 @@ class TestNotificationsOverhaul(unittest.TestCase):
         self.assertEqual(r1.status_code, 200, r1.get_data(as_text=True))
         adm_n = [n for n in self._notifs_for("boss_u") if n.get("type") == "leave_comment"]
         self.assertTrue(adm_n)
-        self.assertEqual(adm_n[0]["link"], "#org")
+        self.assertEqual(adm_n[0]["link"], "#org-leave")
         self.assertIn("ลาป่วย", adm_n[0]["title"])
         self.assertIn("สมชาย ฝ่ายขาย", adm_n[0]["message"])
 
@@ -187,6 +187,72 @@ class TestNotificationsOverhaul(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         self.assertIn("[Voice Call Mode", captured.get("system_prompt", ""))
         self.assertIn("ห้ามใส่อีโมจิ", captured.get("system_prompt", ""))
+
+    def test_07_salary_cert_employee_request_and_self_only_isolation(self):
+        # Employee submits salary certificate request -> HR (boss_u) notified
+        c_emp = self._as("staff_u", "member")
+        r_req = c_emp.post(
+            "/api/hr/salary-certificates/requests",
+            json={"lang": "th", "purpose": "bank_loan", "addressee": "ธนาคารกสิกรไทย", "note": "ขอใช้ยื่นกู้บ้าน"},
+            headers=c_emp._csrf_hdr,
+        )
+        self.assertEqual(r_req.status_code, 201, r_req.get_data(as_text=True))
+        req_id = r_req.get_json()["request"]["id"]
+        hr_notifs = [n for n in self._notifs_for("boss_u") if n.get("title") == "คำขอหนังสือรับรองเงินเดือนใหม่"]
+        self.assertTrue(hr_notifs, "Expected HR notification for employee salary cert request")
+        self.assertIn("สมชาย ฝ่ายขาย", hr_notifs[0]["message"])
+
+        # HR issues cert for staff_u linked to req_id AND another cert for boss_u
+        c_boss = self._as("boss_u", "admin")
+        r_iss = c_boss.post(
+            "/api/hr/salary-certificates",
+            json={
+                "employee_name": "สมชาย ฝ่ายขาย",
+                "employee_username": "staff_u",
+                "position": "Sales",
+                "base_salary": 35000,
+                "request_id": req_id,
+            },
+            headers=c_boss._csrf_hdr,
+        )
+        self.assertIn(r_iss.status_code, (200, 201), r_iss.get_data(as_text=True))
+        c_boss.post(
+            "/api/hr/salary-certificates",
+            json={"employee_name": "คุณบอส ผู้บริหาร", "employee_username": "boss_u", "base_salary": 99000},
+            headers=c_boss._csrf_hdr,
+        )
+
+        # Employee hits /mine -> sees ONLY their own cert + request marked 'issued', NEVER boss_u's salary!
+        r_mine = c_emp.get("/api/hr/salary-certificates/mine")
+        self.assertEqual(r_mine.status_code, 200)
+        mine = r_mine.get_json()
+        self.assertFalse(mine["can_issue"])
+        self.assertTrue(all(x["employee_username"] == "staff_u" for x in mine["certificates"]))
+        self.assertFalse(any(x["employee_username"] == "boss_u" for x in mine["certificates"]))
+        matched_req = next((x for x in mine["requests"] if x["id"] == req_id), None)
+        self.assertIsNotNone(matched_req)
+        self.assertEqual(matched_req["status"], "issued")
+
+        # Employee still blocked from HR-only full list (403)
+        self.assertEqual(c_emp.get("/api/hr/salary-certificates").status_code, 403)
+
+    def test_08_system_health_alerts_disk_and_drive(self):
+        fake_quota = {
+            "connected": True,
+            "limit_bytes": 10 * (1024 ** 3),
+            "usage_bytes": int(9.1 * (1024 ** 3)),
+            "used_percent": 91.0,
+            "warning_msg": "พื้นที่ Google Drive ใกล้เต็ม (91.0%)",
+        }
+        with patch("google_drive_service.get_storage_quota", return_value=fake_quota):
+            res = autopilot_service.run_system_health_alerts(
+                org_id=self.org_id, force=True, disk_warn_mb=10_000_000.0, drive_warn_pct=85.0
+            )
+        self.assertGreaterEqual(res["sent_disk"], 1)
+        self.assertGreaterEqual(res["sent_drive"], 1)
+        titles = [n.get("title", "") for n in self._notifs_for("boss_u")]
+        self.assertTrue(any("พื้นที่ดิสก์" in t for t in titles))
+        self.assertTrue(any("Google Drive" in t for t in titles))
 
 
 if __name__ == "__main__":

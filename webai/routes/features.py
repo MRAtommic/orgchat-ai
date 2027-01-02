@@ -1704,6 +1704,16 @@ def salary_cert_create_api():
 
     data["issued_by"] = me
     cert = database.salary_cert_create(org_id, data)
+    raw_req_id = data.get("request_id")
+    if raw_req_id:
+        try:
+            database.salary_cert_request_decide(
+                int(raw_req_id), org_id, "issued", me,
+                note=f"ออกเอกสารเลขที่ {cert.get('doc_no') or ''}",
+                issued_cert_id=cert.get("id"),
+            )
+        except Exception as _rqe:
+            logger.debug(f"salary_cert_create link request skipped: {_rqe}")
     drive_link = ""
     drive_warning = ""
 
@@ -1822,3 +1832,151 @@ def salary_cert_delete_api(cert_id):
     except Exception:
         pass
     return jsonify({"ok": True})
+
+
+@features_bp.route("/api/hr/salary-certificates/mine", methods=["GET"])
+@login_required
+def salary_cert_mine_api():
+    """Employee self-service view: returns ONLY current user's own issued certificates and own requests in this org."""
+    org_id = _org()
+    me = _user()
+    if not org_id or not database.is_org_member(org_id, me):
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    my_certs = database.salary_cert_list_for_user(org_id, me, limit=50)
+    my_reqs = database.salary_cert_request_list(org_id, username=me, limit=50)
+    org_profile = database.get_org_profile(org_id) or {}
+    org_info = database.get_org(org_id) or {}
+    return jsonify({
+        "ok": True,
+        "can_issue": _can_issue_salary_cert(org_id, me),
+        "org_name": org_info.get("name", ""),
+        "org_profile": org_profile,
+        "certificates": my_certs,
+        "requests": my_reqs,
+    })
+
+
+@features_bp.route("/api/hr/salary-certificates/requests", methods=["GET"])
+@login_required
+def salary_cert_requests_list_api():
+    """List salary cert requests: HR/Admin sees all org requests (enriched); employee sees own only."""
+    org_id = _org()
+    me = _user()
+    if not org_id or not database.is_org_member(org_id, me):
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    is_hr = _can_issue_salary_cert(org_id, me)
+    status_filter = (request.args.get("status") or "").strip() or None
+    rows = database.salary_cert_request_list(
+        org_id,
+        username=None if is_hr else me,
+        status=status_filter,
+        limit=100,
+    )
+    mem_map = {
+        str(m.get("username") or "").lower(): m
+        for m in (database.get_org_members(org_id) or [])
+    }
+    for r in rows:
+        m = mem_map.get(str(r.get("username") or "").lower(), {})
+        r["display_name"] = m.get("display_name") or r.get("username") or ""
+        r["department"] = m.get("department") or ""
+        r["position"] = m.get("position") or ""
+    pending_count = sum(1 for r in rows if r.get("status") == "pending")
+    return jsonify({"ok": True, "requests": rows, "pending_count": pending_count, "can_issue": is_hr})
+
+
+@features_bp.route("/api/hr/salary-certificates/requests", methods=["POST"])
+@login_required
+@_limiter.limit("20 per minute")
+def salary_cert_request_create_api():
+    """Any active org member submits a request for a salary certificate; notifies HR/Admin."""
+    org_id = _org()
+    me = _user()
+    if not org_id or not database.is_org_member(org_id, me):
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
+    data = request.get_json(silent=True) or {}
+    req_obj = database.salary_cert_request_create(org_id, me, data)
+    try:
+        import notification_db
+        from routes.shared import send_push_notification
+        from routes.line_webhook import send_line_push_notification
+        prof = database.get_user_profile(me, org_id=org_id) or {}
+        emp_name = prof.get("display_name") or me
+        purpose_map = {
+            "bank_loan": "ขอสินเชื่อ / บัตรเครดิต",
+            "visa": "ขอวีซ่าเดินทางต่างประเทศ",
+            "general": "ทำธุรกรรมทั่วไป",
+            "custom": req_obj.get("purpose_custom") or "ระบุเอง",
+        }
+        p_label = purpose_map.get(req_obj.get("purpose"), req_obj.get("purpose") or "-")
+        lang_lbl = "EN" if req_obj.get("lang") == "en" else "TH"
+        n_title = "คำขอหนังสือรับรองเงินเดือนใหม่"
+        n_body = f"{emp_name} ขอหนังสือรับรองเงินเดือน ({p_label} · {lang_lbl})" + (f" · {req_obj['note'][:60]}" if req_obj.get("note") else "")
+        targets = []
+        for m in (database.get_org_members(org_id) or []):
+            u = (m.get("username") or "").strip()
+            if u and u.lower() != me.lower() and _can_issue_salary_cert(org_id, u):
+                targets.append(u)
+        for t in targets[:10]:
+            notification_db.add_notification(t, "salary_cert", n_title, n_body, link="#salary-cert", org_id=org_id)
+            try:
+                send_push_notification(t, n_title, n_body, url="/#salary-cert")
+            except Exception:
+                pass
+            try:
+                threading.Thread(
+                    target=send_line_push_notification,
+                    args=(t, "📄 คำขอหนังสือรับรองเงินเดือนใหม่", n_body),
+                    kwargs={"org_id": org_id},
+                    daemon=True,
+                ).start()
+            except Exception:
+                pass
+    except Exception as _rne:
+        logger.debug(f"salary_cert_request_create notify skipped: {_rne}")
+    database.log_event(f"Salary cert requested by {me} (#{req_obj.get('id')})", user=me, org_id=org_id)
+    return jsonify({"ok": True, "request": req_obj}), 201
+
+
+@features_bp.route("/api/hr/salary-certificates/requests/<int:req_id>/decide", methods=["POST"])
+@login_required
+@_limiter.limit("30 per minute")
+def salary_cert_request_decide_api(req_id):
+    """HR/Admin marks a salary certificate request as 'issued' or 'rejected' and notifies employee."""
+    org_id = _org()
+    me = _user()
+    if not org_id or not _can_issue_salary_cert(org_id, me):
+        return jsonify({"ok": False, "error": "เฉพาะ HR หรือผู้ดูแลองค์กรเท่านั้นที่พิจารณาคำขอนี้ได้"}), 403
+    req_obj = database.salary_cert_request_get(req_id, org_id)
+    if not req_obj:
+        return jsonify({"ok": False, "error": "ไม่พบคำขอนี้ในองค์กร"}), 404
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision") or data.get("status") or "").strip().lower()
+    status = "issued" if decision in ("issue", "issued", "approve", "approved") else "rejected" if decision in ("reject", "rejected") else None
+    if not status:
+        return jsonify({"ok": False, "error": "decision ต้องเป็น issued หรือ rejected"}), 400
+    note = str(data.get("note") or "").strip()[:300]
+    issued_cert_id = data.get("issued_cert_id")
+    if not database.salary_cert_request_decide(req_id, org_id, status, me, note=note, issued_cert_id=issued_cert_id):
+        return jsonify({"ok": False, "error": "คำขอนี้ถูกดำเนินการไปแล้ว"}), 409
+    try:
+        import notification_db
+        from routes.shared import send_push_notification
+        from routes.line_webhook import send_line_push_notification
+        prof = database.get_user_profile(me, org_id=org_id) or {}
+        aname = prof.get("display_name") or me
+        n_title = "ออกหนังสือรับรองเงินเดือนตามคำขอแล้ว" if status == "issued" else "ไม่อนุมัติคำขอหนังสือรับรองเงินเดือน"
+        n_body = f"โดย {aname}" + (f" · หมายเหตุ: {note}" if note else "")
+        target_u = req_obj.get("username") or ""
+        if target_u and target_u.lower() != me.lower():
+            notification_db.add_notification(target_u, "salary_cert", n_title, n_body, link="#salary-cert", org_id=org_id)
+            send_push_notification(target_u, n_title, n_body, url="/#salary-cert")
+            threading.Thread(
+                target=send_line_push_notification,
+                args=(target_u, f"📄 {n_title}", n_body),
+                kwargs={"org_id": org_id},
+                daemon=True,
+            ).start()
+    except Exception as _dne:
+        logger.debug(f"salary_cert_request_decide notify skipped: {_dne}")
+    return jsonify({"ok": True, "status": status})

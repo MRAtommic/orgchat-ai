@@ -8,7 +8,17 @@ let _scOrgProfile = null;
 let _scOrgName = '';
 let _scMembers = [];
 let _scHistory = [];
+let _scRequests = [];
+let _scMyCerts = [];
+let _scMyRequests = [];
 let _scLoaded = false;
+
+const _SC_PURPOSE_TH = {
+  bank_loan: 'ขอสินเชื่อ / บัตรเครดิต',
+  visa: 'ขอวีซ่าเดินทางต่างประเทศ',
+  general: 'ทำธุรกรรมทั่วไป',
+  custom: 'ระบุเอง',
+};
 
 function _scEsc(s) {
   if (typeof escHtml === 'function') return escHtml(s);
@@ -141,15 +151,23 @@ function _scScalePaper() {
 
 function switchScTab(tab) {
   const formPanel = _scEl('scFormPanel');
+  const reqPanel = _scEl('scRequestsPanel');
   const histPanel = _scEl('scHistoryPanel');
   const tabForm = _scEl('scTabForm');
+  const tabReq = _scEl('scTabRequests');
   const tabHist = _scEl('scTabHistory');
+  const isReq = tab === 'requests';
   const isHist = tab === 'history';
-  if (formPanel) formPanel.classList.toggle('hidden', isHist);
+  const isForm = !isReq && !isHist;
+  if (formPanel) formPanel.classList.toggle('hidden', !isForm);
+  if (reqPanel) reqPanel.classList.toggle('hidden', !isReq);
   if (histPanel) histPanel.classList.toggle('hidden', !isHist);
-  if (tabForm) tabForm.classList.toggle('active', !isHist);
+  if (tabForm) tabForm.classList.toggle('active', isForm);
+  if (tabReq) tabReq.classList.toggle('active', isReq);
   if (tabHist) tabHist.classList.toggle('active', isHist);
-  if (isHist) {
+  if (isReq) {
+    loadSalaryCertRequests();
+  } else if (isHist) {
     loadSalaryCertHistory();
   } else {
     setTimeout(_scScalePaper, 30);
@@ -206,14 +224,42 @@ function scFillCompanyFields() {
   if (!el.hr_phone.value) el.hr_phone.value = p.phone || '';
 }
 
+function _scIsHrUser() {
+  return !!(window.state && (state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || state.isAdmin || state.canIssueSalaryCert));
+}
+
 async function initSalaryCertView() {
+  const isHr = _scIsHrUser();
+  const hrHead = _scEl('scHrHeadActions');
+  const hrTabs = _scEl('scHrTabs');
+  const hrForm = _scEl('salaryCertForm');
+  const hrReqPanel = _scEl('scRequestsPanel');
+  const hrHistPanel = _scEl('scHistoryPanel');
+  const empPanel = _scEl('scEmployeePanel');
+
+  if (hrHead) hrHead.classList.toggle('hidden', !isHr);
+  if (hrTabs) hrTabs.classList.toggle('hidden', !isHr);
+  if (hrForm) hrForm.classList.toggle('hidden', !isHr);
+  if (empPanel) empPanel.classList.toggle('hidden', isHr);
+  if (!isHr) {
+    if (hrReqPanel) hrReqPanel.classList.add('hidden');
+    if (hrHistPanel) hrHistPanel.classList.add('hidden');
+    await loadMySalaryCertPortal();
+    return;
+  }
+
   const f = _scEl('salaryCertForm');
   if (!f) return;
   switchScTab('form');
   try {
     const res = await apiFetch('/api/hr/salary-certificates/next-no');
     if (!res || !res.ok) {
-      if (typeof toast === 'function') toast((res && res.error) || 'คุณไม่มีสิทธิ์เข้าถึงหน้านี้', 'error');
+      // Fallback gracefully to employee portal if backend says no HR permission
+      if (hrHead) hrHead.classList.add('hidden');
+      if (hrTabs) hrTabs.classList.add('hidden');
+      if (hrForm) hrForm.classList.add('hidden');
+      if (empPanel) empPanel.classList.remove('hidden');
+      await loadMySalaryCertPortal();
       return;
     }
     _scOrgProfile = res.org_profile || {};
@@ -239,6 +285,11 @@ async function initSalaryCertView() {
     }
     scFillCompanyFields();
     salaryCertDraw();
+    // Refresh pending employee requests badge silently
+    apiFetch('/api/hr/salary-certificates/requests?status=pending').then(r => {
+      const badge = _scEl('scPendingReqBadge');
+      if (badge && r && r.ok) badge.textContent = r.pending_count ? `(${r.pending_count})` : '';
+    }).catch(() => {});
   } catch (e) {
     if (typeof toast === 'function') toast(e.message || 'โหลดข้อมูลหนังสือรับรองไม่สำเร็จ', 'error');
   }
@@ -508,17 +559,22 @@ async function salaryCertExport(how, btn) {
       body.append('cert_data', JSON.stringify(data));
       const res = await apiFetch('/api/hr/salary-certificates', { method: 'POST', body });
       if (res && res.ok) {
+        if (f.elements.request_id) f.elements.request_id.value = '';
         if (res.drive_file_link) {
           if (typeof toast === 'function') toast('บันทึกประวัติและอัปโหลดลง Google Drive แล้ว', 'success');
         } else {
           if (typeof toast === 'function') toast(res.drive_warning || 'บันทึกประวัติเรียบร้อยแล้ว', 'warning');
         }
-        // Advance doc_no for next certificate
+        // Advance doc_no for next certificate + refresh pending request badge
         const nextRes = await apiFetch('/api/hr/salary-certificates/next-no');
         if (nextRes && nextRes.ok) {
           f.elements.doc_no.value = nextRes.next_doc_no || '';
           salaryCertDraw();
         }
+        apiFetch('/api/hr/salary-certificates/requests?status=pending').then(r => {
+          const badge = _scEl('scPendingReqBadge');
+          if (badge && r && r.ok) badge.textContent = r.pending_count ? `(${r.pending_count})` : '';
+        }).catch(() => {});
       } else {
         if (typeof toast === 'function') toast((res && res.error) || 'บันทึกไม่สำเร็จ', 'error');
       }
@@ -641,3 +697,229 @@ window.addEventListener('resize', () => {
   const v = _scEl('view-salary-cert');
   if (v && !v.classList.contains('hidden')) _scScalePaper();
 });
+
+// ─── HR: Employee Salary Certificate Requests Management ──────────────
+async function loadSalaryCertRequests() {
+  const wrap = _scEl('scRequestsBody');
+  if (!wrap) return;
+  wrap.innerHTML = '<p class="ui-empty">กำลังโหลดคำขอจากพนักงาน...</p>';
+  try {
+    const res = await apiFetch('/api/hr/salary-certificates/requests');
+    if (!res || !res.ok) {
+      wrap.innerHTML = `<p class="ui-empty">${_scEsc((res && res.error) || 'โหลดคำขอไม่สำเร็จ')}</p>`;
+      return;
+    }
+    _scRequests = Array.isArray(res.requests) ? res.requests : [];
+    const badge = _scEl('scPendingReqBadge');
+    if (badge) badge.textContent = res.pending_count ? `(${res.pending_count})` : '';
+    if (!_scRequests.length) {
+      wrap.innerHTML = '<p class="ui-empty">ยังไม่มีคำขอหนังสือรับรองเงินเดือนจากพนักงาน</p>';
+      return;
+    }
+    wrap.innerHTML = _scRequests.map(r => {
+      const pLabel = r.purpose === 'custom' ? (r.purpose_custom || 'ระบุเอง') : (_SC_PURPOSE_TH[r.purpose] || r.purpose || '-');
+      const stCls = r.status === 'issued' ? 'ok' : r.status === 'rejected' ? 'bad' : 'warn';
+      const stText = r.status === 'issued' ? 'ออกเอกสารแล้ว' : r.status === 'rejected' ? 'ไม่อนุมัติ' : 'รอดำเนินการ';
+      const meta = [
+        `${r.lang === 'en' ? 'English' : 'ภาษาไทย'} · ${pLabel}`,
+        r.addressee ? `เรียน: ${r.addressee}` : '',
+        r.note ? `หมายเหตุ: ${r.note}` : '',
+        r.decided_note ? `HR: ${r.decided_note}` : '',
+      ].filter(Boolean).join(' · ');
+      return `
+        <div class="ui-row" style="flex-wrap:wrap;gap:10px">
+          <div class="grow">
+            <b>${_scEsc(r.display_name || r.username)}</b>
+            <small>${_scEsc(meta)}</small>
+            <small>${_scEsc((r.created_at || '').slice(0, 16))}</small>
+          </div>
+          <span class="ui-tag ${stCls}">${stText}</span>
+          ${r.status === 'pending' ? `
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="ui-btn main" onclick="scFillFromRequest(${Number(r.id)})">นำเข้าฟอร์มออกใบ</button>
+              <button type="button" class="ui-btn danger" onclick="scRejectRequest(${Number(r.id)})">ไม่อนุมัติ</button>
+            </div>
+          ` : ''}
+        </div>`;
+    }).join('');
+  } catch (e) {
+    wrap.innerHTML = `<p class="ui-empty">${_scEsc(e.message || 'โหลดคำขอไม่สำเร็จ')}</p>`;
+  }
+}
+
+function scFillFromRequest(reqId) {
+  const r = _scRequests.find(x => Number(x.id) === Number(reqId));
+  const f = _scEl('salaryCertForm');
+  if (!r || !f) return;
+  const sel = _scEl('scMemberSelect');
+  if (sel) {
+    sel.value = r.username || '';
+    scPickMember(sel);
+  }
+  f.elements.employee_username.value = r.username || '';
+  if (!f.elements.employee_name.value) f.elements.employee_name.value = r.display_name || r.username || '';
+  if (f.elements.request_id) f.elements.request_id.value = String(r.id);
+  f.elements.purpose.value = r.purpose || 'bank_loan';
+  if (f.elements.purpose_custom) f.elements.purpose_custom.value = r.purpose_custom || '';
+  if (r.addressee) f.elements.addressee.value = r.addressee;
+  scSetLang(r.lang || 'th');
+  switchScTab('form');
+  salaryCertDraw();
+  if (typeof toast === 'function') toast(`ดึงคำขอของ ${r.display_name || r.username} เข้าฟอร์มแล้ว — กรอกเงินเดือนแล้วกดดาวน์โหลด/เก็บลง Drive ได้เลย`, 'info');
+}
+
+async function scRejectRequest(reqId) {
+  const note = prompt('ระบุเหตุผลที่ไม่อนุมัติ (ไม่บังคับ):', '') ?? null;
+  if (note === null) return;
+  try {
+    const res = await apiFetch(`/api/hr/salary-certificates/requests/${Number(reqId)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision: 'rejected', note }),
+    });
+    if (res && res.ok) {
+      if (typeof toast === 'function') toast('อัปเดตสถานะคำขอแล้ว', 'success');
+      loadSalaryCertRequests();
+    } else {
+      if (typeof toast === 'function') toast((res && res.error) || 'ดำเนินการไม่สำเร็จ', 'error');
+    }
+  } catch (e) {
+    if (typeof toast === 'function') toast(e.message || 'เกิดข้อผิดพลาด', 'error');
+  }
+}
+
+// ─── Employee Self-Service Salary Certificate Portal ────────────────
+async function loadMySalaryCertPortal() {
+  const certsWrap = _scEl('scEmpCertsBody');
+  const reqsWrap = _scEl('scEmpReqsBody');
+  if (certsWrap) certsWrap.innerHTML = '<p class="ui-empty">กำลังโหลด...</p>';
+  if (reqsWrap) reqsWrap.innerHTML = '<p class="ui-empty">กำลังโหลด...</p>';
+  try {
+    const res = await apiFetch('/api/hr/salary-certificates/mine');
+    if (!res || !res.ok) {
+      if (certsWrap) certsWrap.innerHTML = `<p class="ui-empty">${_scEsc((res && res.error) || 'โหลดข้อมูลไม่สำเร็จ')}</p>`;
+      return;
+    }
+    _scOrgProfile = res.org_profile || {};
+    _scOrgName = res.org_name || '';
+    _scMyCerts = Array.isArray(res.certificates) ? res.certificates : [];
+    _scMyRequests = Array.isArray(res.requests) ? res.requests : [];
+
+    if (certsWrap) {
+      if (!_scMyCerts.length) {
+        certsWrap.innerHTML = '<p class="ui-empty">ยังไม่มีหนังสือรับรองเงินเดือนที่ HR ออกให้คุณ</p>';
+      } else {
+        certsWrap.innerHTML = _scMyCerts.map(c => `
+          <div class="ui-row" style="flex-wrap:wrap;gap:10px">
+            <div class="grow">
+              <b>${_scEsc(c.doc_no)} · ${c.lang === 'en' ? 'English' : 'ภาษาไทย'}</b>
+              <small>วันที่ออก: ${_scEsc(c.issue_date)} · รายได้รวม ฿${_scFmt(c.total_income)}${c.addressee ? ' · เรียน ' + _scEsc(c.addressee) : ''}</small>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${c.drive_file_link ? `<a class="ui-btn" href="${_scEsc(c.drive_file_link)}" target="_blank" rel="noopener">เปิดไฟล์ Drive</a>` : ''}
+              <button type="button" class="ui-btn main" onclick="scDownloadMyCert(${Number(c.id)})">เปิด/พิมพ์ PDF</button>
+            </div>
+          </div>`).join('');
+      }
+    }
+
+    if (reqsWrap) {
+      if (!_scMyRequests.length) {
+        reqsWrap.innerHTML = '<p class="ui-empty">ยังไม่มีประวัติคำขอของคุณ</p>';
+      } else {
+        reqsWrap.innerHTML = _scMyRequests.map(r => {
+          const pLabel = r.purpose === 'custom' ? (r.purpose_custom || 'ระบุเอง') : (_SC_PURPOSE_TH[r.purpose] || r.purpose || '-');
+          const stCls = r.status === 'issued' ? 'ok' : r.status === 'rejected' ? 'bad' : 'warn';
+          const stText = r.status === 'issued' ? 'ออกเอกสารแล้ว' : r.status === 'rejected' ? 'ไม่อนุมัติ' : 'รอดำเนินการ';
+          return `
+            <div class="ui-row">
+              <div class="grow">
+                <b>${_scEsc(pLabel)} (${r.lang === 'en' ? 'EN' : 'TH'})</b>
+                <small>${_scEsc((r.created_at || '').slice(0, 16))}${r.addressee ? ' · เรียน ' + _scEsc(r.addressee) : ''}${r.decided_note ? ' · HR: ' + _scEsc(r.decided_note) : ''}</small>
+              </div>
+              <span class="ui-tag ${stCls}">${stText}</span>
+            </div>`;
+        }).join('');
+      }
+    }
+  } catch (e) {
+    if (certsWrap) certsWrap.innerHTML = `<p class="ui-empty">${_scEsc(e.message || 'โหลดข้อมูลไม่สำเร็จ')}</p>`;
+  }
+}
+
+async function submitMySalaryCertRequest(formEl) {
+  const btn = _scEl('scEmpSubmitBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const fd = new FormData(formEl);
+    const payload = {
+      lang: fd.get('lang') || 'th',
+      purpose: fd.get('purpose') || 'bank_loan',
+      purpose_custom: fd.get('purpose_custom') || '',
+      addressee: fd.get('addressee') || '',
+      note: fd.get('note') || '',
+    };
+    const res = await apiFetch('/api/hr/salary-certificates/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res && res.ok) {
+      formEl.reset();
+      const cb = _scEl('scEmpCustomPurpose');
+      if (cb) cb.classList.add('hidden');
+      if (typeof toast === 'function') toast('ส่งคำขอหนังสือรับรองเงินเดือนถึง HR เรียบร้อยแล้ว', 'success');
+      await loadMySalaryCertPortal();
+    } else {
+      if (typeof toast === 'function') toast((res && res.error) || 'ส่งคำขอไม่สำเร็จ', 'error');
+    }
+  } catch (e) {
+    if (typeof toast === 'function') toast(e.message || 'เกิดข้อผิดพลาด', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function scDownloadMyCert(certId) {
+  const c = _scMyCerts.find(x => Number(x.id) === Number(certId));
+  const f = _scEl('salaryCertForm');
+  if (!c || !f) return;
+  const el = f.elements;
+  el.doc_no.value = c.doc_no || '';
+  el.issue_date.value = c.issue_date || _scTodayIso();
+  el.employee_username.value = c.employee_username || '';
+  el.employee_prefix.value = c.employee_prefix || '';
+  el.employee_name.value = c.employee_name || '';
+  el.id_card_or_passport.value = c.id_card_or_passport || '';
+  el.nationality.value = c.nationality || '';
+  el.position.value = c.position || '';
+  el.department.value = c.department || '';
+  el.employment_type.value = c.employment_type || 'full_time';
+  el.start_date.value = c.start_date || '';
+  el.base_salary.value = c.base_salary || '';
+  el.allowance_position.value = c.allowance_position || '';
+  el.allowance_other.value = c.allowance_other || '';
+  el.allowance_other_label.value = c.allowance_other_label || '';
+  el.addressee.value = c.addressee || '';
+  el.purpose.value = c.purpose || 'bank_loan';
+  if (el.purpose_custom) el.purpose_custom.value = c.purpose_custom || '';
+  el.signatory_name.value = c.signatory_name || '';
+  el.signatory_position.value = c.signatory_position || '';
+  el.hr_phone.value = c.hr_phone || '';
+  scFillCompanyFields();
+  scSetLang(c.lang || 'th');
+  scSetSignMode(c.sign_mode || 'wet');
+  const wasHidden = f.classList.contains('hidden');
+  const prevStyle = f.getAttribute('style') || '';
+  if (wasHidden) {
+    f.classList.remove('hidden');
+    f.style.cssText = 'position:fixed;left:-9999px;top:0;width:820px;opacity:0;pointer-events:none;';
+  }
+  try {
+    salaryCertDraw();
+    await salaryCertExport('save');
+  } finally {
+    if (wasHidden) {
+      f.setAttribute('style', prevStyle);
+      f.classList.add('hidden');
+    }
+  }
+}

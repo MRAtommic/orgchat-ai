@@ -979,4 +979,75 @@ def run_sales_followup_reminders(
     return {"ok": True, "sent_quotes": sent_quotes, "sent_invoices": sent_invoices, "sent_deals": sent_deals, "events": events}
 
 
+def run_system_health_alerts(
+    org_id: int | None = None,
+    now: datetime | None = None,
+    force: bool = False,
+    push_fn=None,
+    disk_warn_mb: float = 300.0,
+    drive_warn_pct: float = 85.0,
+) -> dict:
+    """Alert org admins/caretakers (In-App + Web Push + LINE) when server disk is low or org Google Drive is >=85% full."""
+    import shutil
+    now_bkk = _now_bkk(now)
+    today_str = now_bkk.date().strftime("%Y-%m-%d")
+
+    org_ids = [int(org_id)] if org_id else [int(o["id"]) for o in (database.get_all_orgs_with_stats() or [])]
+    sent_disk = 0
+    sent_drive = 0
+    events: list[dict] = []
+
+    # Check local server disk once
+    disk_free_mb = None
+    try:
+        target_dir = os.environ.get("DATA_DIR") or os.path.dirname(os.path.abspath(__file__))
+        disk_free_mb = shutil.disk_usage(target_dir).free / (1024 * 1024)
+    except Exception:
+        disk_free_mb = None
+
+    for oid in org_ids:
+        try:
+            cfg = autopilot_db.get_settings(oid)
+            caretakers = [u for u in (cfg.get("caretaker_usernames") or []) if database.is_org_member_active(oid, u)]
+            recipients = list(dict.fromkeys(_org_admin_and_owner_usernames(oid) + caretakers))
+            if not recipients:
+                continue
+
+            # 1) Server disk low warning
+            if disk_free_mb is not None and disk_free_mb < float(disk_warn_mb):
+                if force or autopilot_db.claim_dispatch_slot(oid, "sys_disk_low", "disk", today_str):
+                    n_title = "พื้นที่ดิสก์เซิร์ฟเวอร์เหลือน้อย"
+                    n_msg = f"พื้นที่ว่างคงเหลือ {disk_free_mb:.0f} MB (ต่ำกว่าเกณฑ์ {int(disk_warn_mb)} MB) — ควรตรวจสอบไฟล์สำรองและพื้นที่จัดเก็บ"
+                    if _dispatch_user_alert(oid, recipients, "system", n_title, n_msg, link="#org", push_fn=push_fn):
+                        sent_disk += 1
+                        events.append({"org_id": oid, "kind": "disk_low", "free_mb": round(disk_free_mb, 1), "recipients": recipients})
+
+            # 2) Org Google Drive storage >= 85%
+            try:
+                import google_drive_service
+                q = google_drive_service.get_storage_quota(org_id=oid) or {}
+                if q.get("connected"):
+                    pct = q.get("used_percent")
+                    limit_b = float(q.get("limit_bytes") or q.get("limit") or 0)
+                    usage_b = float(q.get("usage_bytes") or q.get("usage") or 0)
+                    if pct is None and limit_b > 0:
+                        pct = (usage_b / limit_b) * 100.0
+                    if pct is not None and float(pct) >= float(drive_warn_pct):
+                        if force or autopilot_db.claim_dispatch_slot(oid, "sys_drive_quota", "drive", today_str):
+                            n_title = f"พื้นที่ Google Drive องค์กรใกล้เต็ม ({float(pct):.0f}%)"
+                            n_msg = (
+                                q.get("warning_msg")
+                                or f"ใช้ไปแล้ว {usage_b / (1024 ** 3):.2f} / {limit_b / (1024 ** 3):.2f} GB — ควรลบไฟล์เก่าหรือเพิ่มพื้นที่เพื่อไม่ให้การอัปโหลดเอกสาร/สลิปสะดุด"
+                            )
+                            if _dispatch_user_alert(oid, recipients, "system", n_title, n_msg, link="#dashboard", push_fn=push_fn):
+                                sent_drive += 1
+                                events.append({"org_id": oid, "kind": "drive_quota", "pct": round(float(pct), 1), "recipients": recipients})
+            except Exception as _de:
+                logger.debug(f"[Autopilot] drive quota check skipped org={oid}: {_de}")
+        except Exception as e:
+            logger.warning(f"[Autopilot] health alert err org={oid}: {e}")
+
+    return {"ok": True, "sent_disk": sent_disk, "sent_drive": sent_drive, "events": events}
+
+
 

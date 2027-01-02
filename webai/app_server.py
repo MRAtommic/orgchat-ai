@@ -1210,6 +1210,11 @@ try:
             autopilot_service.run_sales_followup_reminders()
         except Exception as _sre:
             logger.warning(f"[Autopilot] sales reminder error: {_sre}")
+        try:
+            import autopilot_service
+            autopilot_service.run_system_health_alerts()
+        except Exception as _hre:
+            logger.warning(f"[Autopilot] system health alert error: {_hre}")
 
     _scheduler.add_job(_scheduled_approval_escalation, 'interval', minutes=60, id='autopilot_escalation')
     _scheduler.add_job(_scheduled_weekly_digest, 'interval', minutes=30, id='autopilot_weekly_digest')

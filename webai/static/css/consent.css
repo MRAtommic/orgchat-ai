@@ -46,7 +46,7 @@
   position: fixed;
   right: 96px; /* เว้นที่ให้ปุ่มช่วยเหลือกับปุ่มแชทในแอป */
   bottom: 24px;
-  z-index: 7000;
+  z-index: 150;
   width: 380px;
   padding: 16px;
   border: 1px solid var(--line);
@@ -72,9 +72,15 @@ body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner { right: auto; bottom: 1
   body:has(#loginOverlay:not(.hidden)) #pdpaConsentBanner .ck-actions button { min-height: 40px !important; }
   body:has(#pdpaConsentBanner:not(.hidden)) #loginOverlay > .lx-shell { padding-bottom: calc(140px + env(safe-area-inset-bottom)); }
 }
-/* มือถือในแอป: อยู่ใต้แถบบน ไม่บังช่องพิมพ์แชท */
+/* มือถือในแอป: วางเหนือแถบล่างและอยู่ใต้เมนูเพิ่มเติม/Modal เพื่อไม่บังส่วนสลับองค์กร */
 @media (max-width: 639.98px) {
-  body:not(:has(#loginOverlay:not(.hidden))) #pdpaConsentBanner { top: 3.5rem; right: 8px; bottom: auto; left: 8px; width: auto; }
+  body:not(:has(#loginOverlay:not(.hidden))) #pdpaConsentBanner {
+    top: auto;
+    right: 8px;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    left: 8px;
+    width: auto;
+  }
 }
 
 /* ── หน้าตั้งค่า ─────────────────────────────────────────── */

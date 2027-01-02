@@ -197,3 +197,158 @@ def salary_cert_delete(cert_id: int, org_id: int) -> bool:
         return cur.rowcount > 0
     finally:
         conn.close()
+
+
+def salary_cert_list_for_user(org_id: int, username: str, limit: int = 50) -> list[dict]:
+    """List ONLY salary certificates issued to this specific user inside this organization."""
+    if not org_id or not username:
+        return []
+    conn = _get_conn()
+    try:
+        cur = conn.cursor()
+        rows = cur.execute(
+            """SELECT * FROM salary_certificates
+               WHERE org_id = ? AND LOWER(TRIM(COALESCE(employee_username, ''))) = LOWER(TRIM(?))
+               ORDER BY id DESC LIMIT ?""",
+            (int(org_id), str(username), max(1, min(int(limit or 50), 200))),
+        ).fetchall()
+        return [_row_to_dict(cur, r) for r in rows]
+    finally:
+        conn.close()
+
+
+def _ensure_sc_requests_table(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS salary_cert_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            username TEXT NOT NULL,
+            lang TEXT DEFAULT 'th',
+            purpose TEXT DEFAULT 'bank_loan',
+            purpose_custom TEXT DEFAULT '',
+            addressee TEXT DEFAULT '',
+            note TEXT DEFAULT '',
+            status TEXT DEFAULT 'pending',
+            issued_cert_id INTEGER,
+            decided_by TEXT DEFAULT '',
+            decided_note TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            decided_at TEXT DEFAULT ''
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sc_req_org_status ON salary_cert_requests(org_id, status, id DESC)"
+    )
+
+
+def salary_cert_request_create(org_id: int, username: str, data: dict) -> dict:
+    """Create a new employee salary certificate request scoped to (org_id, username)."""
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lang = "en" if str(data.get("lang") or "th").strip().lower() == "en" else "th"
+    purpose = str(data.get("purpose") or "bank_loan").strip()[:40]
+    if purpose not in ("bank_loan", "visa", "general", "custom"):
+        purpose = "general"
+    purpose_custom = str(data.get("purpose_custom") or "").strip()[:200]
+    addressee = str(data.get("addressee") or "").strip()[:200]
+    note = str(data.get("note") or "").strip()[:500]
+
+    conn = _get_conn()
+    try:
+        _ensure_sc_requests_table(conn)
+        cur = conn.cursor()
+        cur.execute(
+            """INSERT INTO salary_cert_requests
+               (org_id, username, lang, purpose, purpose_custom, addressee, note, status, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+            (int(org_id), str(username).strip(), lang, purpose, purpose_custom, addressee, note, now_str),
+        )
+        rid = cur.lastrowid
+        conn.commit()
+        row = cur.execute(
+            "SELECT * FROM salary_cert_requests WHERE id = ? AND org_id = ?",
+            (rid, int(org_id)),
+        ).fetchone()
+        return _row_to_dict(cur, row)
+    finally:
+        conn.close()
+
+
+def salary_cert_request_list(
+    org_id: int,
+    username: str | None = None,
+    status: str | None = None,
+    limit: int = 100,
+) -> list[dict]:
+    """List salary certificate requests scoped strictly by org_id (and optional username/status)."""
+    conn = _get_conn()
+    try:
+        _ensure_sc_requests_table(conn)
+        cur = conn.cursor()
+        where = ["org_id = ?"]
+        params: list = [int(org_id)]
+        if username:
+            where.append("LOWER(username) = LOWER(?)")
+            params.append(str(username).strip())
+        if status:
+            where.append("LOWER(status) = LOWER(?)")
+            params.append(str(status).strip())
+        params.append(max(1, min(int(limit or 100), 300)))
+        rows = cur.execute(
+            f"SELECT * FROM salary_cert_requests WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
+            tuple(params),
+        ).fetchall()
+        return [_row_to_dict(cur, r) for r in rows]
+    finally:
+        conn.close()
+
+
+def salary_cert_request_get(req_id: int, org_id: int) -> dict | None:
+    conn = _get_conn()
+    try:
+        _ensure_sc_requests_table(conn)
+        cur = conn.cursor()
+        row = cur.execute(
+            "SELECT * FROM salary_cert_requests WHERE id = ? AND org_id = ?",
+            (int(req_id), int(org_id)),
+        ).fetchone()
+        return _row_to_dict(cur, row)
+    finally:
+        conn.close()
+
+
+def salary_cert_request_decide(
+    req_id: int,
+    org_id: int,
+    status: str,
+    decided_by: str,
+    note: str = "",
+    issued_cert_id: int | None = None,
+) -> bool:
+    """Atomically transition a pending salary certificate request to 'issued' or 'rejected'."""
+    if status not in ("issued", "rejected"):
+        return False
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = _get_conn()
+    try:
+        _ensure_sc_requests_table(conn)
+        cur = conn.cursor()
+        cur.execute(
+            """UPDATE salary_cert_requests
+               SET status = ?, decided_by = ?, decided_note = ?, issued_cert_id = ?, decided_at = ?
+               WHERE id = ? AND org_id = ? AND status = 'pending'""",
+            (
+                status,
+                str(decided_by or "").strip(),
+                str(note or "").strip()[:300],
+                int(issued_cert_id) if issued_cert_id else None,
+                now_str,
+                int(req_id),
+                int(org_id),
+            ),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()

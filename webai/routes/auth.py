@@ -3274,7 +3274,7 @@ def org_announcements_api():
         database.log_event(f"Created org announcement: {title}", user=me, org_id=org_id)
         try:
             import notification_db
-            notification_db.notify_org_members_except(org_id, me, 'system', f"📢 ประกาศองค์กร: {title}", content, '#org-announcements')
+            notification_db.notify_org_members_except(org_id, me, 'broadcast', f"📢 ประกาศองค์กร: {title}", content, '#home')
         except Exception as e:
             logger.error(f"⚠️ Failed to send in-app announcement notification: {e}")
 
