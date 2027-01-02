@@ -421,7 +421,7 @@ const itemsRead = f => [...f.querySelectorAll('.items > .item-row')].map(r => {
 /* ─── ใบเสนอราคาและใบแจ้งหนี้ ─── */
 let _qtList = [], _qtStatus = '';
 const QT_STATUS = { draft: 'ร่าง', sent: 'ส่งแล้ว', approved: 'อนุมัติแล้ว', paid: 'ชำระแล้ว', rejected: 'ไม่อนุมัติ' };
-const QT_TYPE = { quotation: 'ใบเสนอราคา', invoice: 'ใบแจ้งหนี้' };
+const QT_TYPE = { quotation: 'ใบเสนอราคา', invoice: 'ใบแจ้งหนี้', receipt: 'ใบเสร็จรับเงิน' };
 
 function switchQtTab(tab) {
   $('qtListPanel').classList.toggle('hidden', tab === 'doc');
@@ -443,17 +443,79 @@ function renderQuotations() {
     return `<button type="button" class="${k === _qtStatus ? 'active' : ''}" onclick="_qtStatus='${k}'; renderQuotations()">${label}${n ? ` (${n})` : ''}</button>`;
   }).join('');
   $('qtSum').textContent = list.length ? `${list.length} ฉบับ รวม ${_fmt(list.reduce((a, x) => a + Number(x.total || 0), 0))} บาท` : '';
-  $('quotation-list').innerHTML = list.map(x => `
-    <div class="ui-row">
-      <button type="button" class="grow" onclick="openQuotationModal(${x.id})"><b>${escHtml(x.customer_name || 'ไม่ระบุลูกค้า')}</b><small>${escHtml(x.quotation_no)} · ${QT_TYPE[x.type] || ''} · ${serverDate(x.created_at).toLocaleDateString('th-TH', { dateStyle: 'medium' }).replace(/ /g, '\u00a0')}</small></button>
+  $('quotation-list').innerHTML = list.map(x => {
+    const paidAmt = Number(x.paid_amount || 0);
+    const totalAmt = Number(x.total || 0);
+    const payMeta = x.payment_status === 'partial' && totalAmt > 0
+      ? ` · ชำระแล้ว ${_fmt(paidAmt)} / ${_fmt(totalAmt)}`
+      : (x.parent_no ? ` · อ้างอิง ${x.parent_no}` : '');
+    const chainBtn = x.type === 'quotation'
+      ? `<button type="button" class="ui-btn" onclick="convertSalesDoc(${x.id}, 'invoice')" title="แปลงเป็นใบแจ้งหนี้">ออกใบแจ้งหนี้</button>`
+      : (x.type === 'invoice' && x.status !== 'paid'
+        ? `<button type="button" class="ui-btn main" onclick="openSalesPaymentModal(${x.id})">รับชำระเงิน</button>`
+        : '');
+    return `
+    <div class="ui-row wrap">
+      <button type="button" class="grow" onclick="openQuotationModal(${x.id})"><b>${escHtml(x.customer_name || 'ไม่ระบุลูกค้า')}</b><small>${escHtml(x.quotation_no)} · ${QT_TYPE[x.type] || ''}${escHtml(payMeta)} · ${serverDate(x.created_at).toLocaleDateString('th-TH', { dateStyle: 'medium' }).replace(/ /g, '\u00a0')}</small></button>
       <span class="side"><b>${_fmt(x.total)}</b><small class="phone qt-st ${escHtml(x.status)}">${QT_STATUS[x.status] || escHtml(x.status)}</small></span>
+      ${chainBtn}
       <select class="ui-input desk qt-st ${escHtml(x.status)}" onchange="changeQuotationStatus(${x.id}, this.value)" aria-label="สถานะ">
         ${QT_STATUS[x.status] ? '' : `<option>${escHtml(x.status)}</option>`}${Object.entries(QT_STATUS).map(([k, v]) => `<option value="${k}" ${k === x.status ? 'selected' : ''}>${v}</option>`).join('')}
       </select>
       <button type="button" class="ui-icon" onclick="downloadQtPdf(${x.id})" title="ดาวน์โหลด PDF" aria-label="ดาวน์โหลด PDF ${escHtml(x.quotation_no)}"><i data-lucide="download"></i></button>
-    </div>`).join('') || `<p class="ui-empty">${_qtList.length ? 'ไม่พบเอกสารที่ตรงกับที่เลือก' : 'ยังไม่มีเอกสาร กด "สร้างเอกสาร" เพื่อเริ่มใบแรก'}</p>`;
+    </div>`;
+  }).join('') || `<p class="ui-empty">${_qtList.length ? 'ไม่พบเอกสารที่ตรงกับที่เลือก' : 'ยังไม่มีเอกสาร กด "สร้างเอกสาร" เพื่อเริ่มใบแรก'}</p>`;
   initIcons();
 }
+
+async function convertSalesDoc(id, targetType) {
+  const lbl = targetType === 'receipt' ? 'ใบเสร็จรับเงิน' : 'ใบแจ้งหนี้';
+  try {
+    const res = await sendJson(`/api/quotations/${id}/convert`, 'POST', { target_type: targetType });
+    const q = res.quotation || {};
+    toast(res.already_existed ? `มี${lbl} ${q.quotation_no || ''} อยู่แล้ว` : `สร้าง${lbl} ${q.quotation_no || ''} เรียบร้อยแล้ว`, 'success');
+    loadQuotations();
+  } catch (e) { failed(e); }
+}
+window.convertSalesDoc = convertSalesDoc;
+
+function openSalesPaymentModal(id) {
+  const doc = _qtList.find(x => Number(x.id) === Number(id));
+  if (!doc) return;
+  const total = Number(doc.total || 0);
+  const paid = Number(doc.paid_amount || 0);
+  const rem = Math.max(0, Math.round((total - paid) * 100) / 100);
+  openFormModal(`บันทึกรับชำระเงิน · ${doc.quotation_no}`, `
+    <p class="ui-muted" style="margin:0 0 8px">ยอดรวม ${_fmt(total)} บาท · ชำระแล้ว ${_fmt(paid)} บาท · คงเหลือ <b>${_fmt(rem)} บาท</b></p>
+    <div class="ui-form half">
+      <label>ยอดรับชำระครั้งนี้ (บาท)<input class="ui-input" type="number" step="0.01" min="0.01" name="amount" value="${rem || total}" required></label>
+      <label>วิธีชำระเงิน
+        <select class="ui-input" name="payment_method">
+          <option value="transfer">โอนบัญชีธนาคาร</option>
+          <option value="promptpay">พร้อมเพย์</option>
+          <option value="cash">เงินสด</option>
+          <option value="cheque">เช็ค</option>
+        </select>
+      </label>
+    </div>
+    <label>หมายเหตุ / เลขที่อ้างอิง<input class="ui-input" name="payment_note" maxlength="300" placeholder="เช่น โอนเข้า กสิกรไทย"></label>
+    <label class="ui-row" style="cursor:pointer;margin-top:6px">
+      <input type="checkbox" name="issue_receipt" value="1" checked>
+      <span class="grow"><b>ออกใบเสร็จรับเงิน (RC) อัตโนมัติ</b><small>สร้างใบเสร็จเชื่อมโยงจากใบแจ้งหนี้นี้ทันที</small></span>
+    </label>
+  `, async (v) => {
+    const res = await sendJson(`/api/quotations/${id}/payment`, 'POST', {
+      amount: Number(v.amount || 0),
+      payment_method: v.payment_method || 'transfer',
+      payment_note: v.payment_note || '',
+      issue_receipt: !!v.issue_receipt,
+    });
+    const rcNo = res.receipt && res.receipt.quotation_no ? ` และออกใบเสร็จ ${res.receipt.quotation_no}` : '';
+    toast(`บันทึกรับชำระเงินเรียบร้อยแล้ว${rcNo}`, 'success');
+    loadQuotations();
+  }, { ok: 'บันทึกการรับชำระ' });
+}
+window.openSalesPaymentModal = openSalesPaymentModal;
 
 async function changeQuotationStatus(id, status) {
   try { await sendJson(`/api/quotations/${id}/status`, 'POST', { status }); toast('เปลี่ยนสถานะแล้ว', 'success'); }
@@ -752,7 +814,7 @@ async function loadCrmDeals(stage = _crmStage) {
   }).join('');
   $('crm-deals-list').innerHTML = _crmDeals.filter(d => !stage || d.stage === stage).map(d => `
     <button type="button" class="ui-row" onclick="openCrmDealModal(${d.id})">
-      <span class="grow"><b>${escHtml(d.title)}</b><small>${[d.customer_name, d.customer_company, d.expected_close && 'คาดว่าปิด ' + expDay(d.expected_close)].filter(Boolean).map(escHtml).join(' · ')}</small></span>
+      <span class="grow"><b>${escHtml(d.title)}</b><small>${[d.customer_name, d.customer_company, d.next_followup_date && 'นัดติดตาม ' + expDay(d.next_followup_date), d.expected_close && 'คาดว่าปิด ' + expDay(d.expected_close)].filter(Boolean).map(escHtml).join(' · ')}</small></span>
       <span class="side"><b>${_fmt(d.value)}</b><small>${DEAL_STAGES[d.stage] || escHtml(d.stage)} · โอกาส ${Number(d.probability) || 0}%</small></span>
     </button>`).join('') || `<p class="ui-empty">${stage ? 'ไม่มีงานขายในขั้นนี้' : 'ยังไม่มีงานขาย'}</p>`;
 }

@@ -4658,8 +4658,13 @@ async function openExpenseApprovalDetail(reqId, onUpdated) {
   }
 
   const r = data.request;
-  const stMap = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
+  const stMap = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว · รอโอน'], paid: ['ok', 'โอนเงินแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
   const [tagCls, tagLbl] = stMap[r.status] || ['', r.status || ''];
+  const payoutAtts = Array.isArray(r.payout_attachments) ? r.payout_attachments : [];
+  const payoutImgs = payoutAtts.filter(a => a.is_image);
+  const payoutDocs = payoutAtts.filter(a => !a.is_image);
+  const payerLabel = r.paid_by_name || r.paid_by || '';
+  const payoutMethodMap = { transfer: 'โอนบัญชีธนาคาร', promptpay: 'พร้อมเพย์', cash: 'เงินสด' };
   const amtFmt = `฿${Number(r.amount || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const fmtDt = ts => {
     if (!ts) return '';
@@ -4757,6 +4762,39 @@ async function openExpenseApprovalDetail(reqId, onUpdated) {
             ${r.sheet_logged ? `<div class="exp-muted">บันทึกลง Google Sheets แล้ว</div>` : ''}
           </div>` : ''}
 
+        ${r.status === 'paid' ? `
+          <div class="exp-detail-sec">
+            <small class="exp-sec-lbl"><i data-lucide="banknote"></i>หลักฐานการโอนเงินคืน</small>
+            <div class="exp-detail-note-box exp-decision-info">
+              <div>โอนคืนโดย: <b>${escHtml(payerLabel || '-')}</b>${r.paid_at ? ` · ${escHtml(fmtDt(r.paid_at))}` : ''}</div>
+              ${r.payout_method ? `<div>ช่องทาง: ${escHtml(payoutMethodMap[r.payout_method] || r.payout_method)}</div>` : ''}
+              ${r.payout_note ? `<div>หมายเหตุการโอน: ${escHtml(r.payout_note)}</div>` : ''}
+              ${r.expense_logged ? `<div class="exp-muted">บันทึกเข้าบัญชีรายจ่ายองค์กรอัตโนมัติแล้ว</div>` : ''}
+            </div>
+            ${payoutImgs.length ? `
+              <div class="exp-att-grid" style="margin-top:8px">
+                ${payoutImgs.map((a, i) => `
+                  <div class="exp-att-card">
+                    <button type="button" class="exp-att-preview" data-payout-img="${i}" title="แตะเพื่อขยายดูสลิปโอน">
+                      <img src="${escHtml(a.url)}" alt="${escHtml(a.name)}" loading="lazy">
+                    </button>
+                    <div class="exp-att-cap">
+                      <div><b>${escHtml(a.name)}</b><small>${escHtml(_fmtApprovalFileSize(a.size))}</small></div>
+                      <a class="ui-icon" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}" title="ดาวน์โหลด"><i data-lucide="download"></i></a>
+                    </div>
+                  </div>`).join('')}
+              </div>` : ''}
+            ${payoutDocs.length ? `
+              <div class="exp-file-list" style="margin-top:8px">
+                ${payoutDocs.map(a => `
+                  <div class="exp-file-item">
+                    <span class="exp-file-ic"><i data-lucide="file-text"></i></span>
+                    <div class="exp-file-meta"><b>${escHtml(a.name)}</b><small>${escHtml(_fmtApprovalFileSize(a.size))}</small></div>
+                    <div class="exp-file-acts"><a class="ui-btn" href="${escHtml(a.url)}?download=1" download="${escHtml(a.name)}">โหลด</a></div>
+                  </div>`).join('')}
+              </div>` : ''}
+          </div>` : ''}
+
         ${r.can_decide ? `
           <div class="exp-detail-sec">
             <label class="exp-sec-lbl" for="expDetailDecideNote">หมายเหตุประกอบการพิจารณา (ไม่บังคับ)</label>
@@ -4767,7 +4805,9 @@ async function openExpenseApprovalDetail(reqId, onUpdated) {
         ${isOwnPending ? '<span class="exp-muted">คำขอของคุณ · รอผู้มีสิทธิ์ท่านอื่นพิจารณา</span>' : ''}
         ${r.can_decide
           ? `<button type="button" class="ui-btn danger" data-decide="reject">ไม่อนุมัติ</button><button type="button" class="ui-btn main" data-decide="approve">อนุมัติ</button>`
-          : `<button type="button" class="ui-btn" data-close>ปิด</button>`}
+          : r.can_mark_paid
+            ? `<button type="button" class="ui-btn" data-close>ปิด</button><button type="button" class="ui-btn main" data-mark-paid><i data-lucide="banknote"></i>ยืนยันโอนเงินคืน + แนบสลิป</button>`
+            : `<button type="button" class="ui-btn" data-close>ปิด</button>`}
       </footer>
     </div>`;
 
@@ -4781,6 +4821,19 @@ async function openExpenseApprovalDetail(reqId, onUpdated) {
       if (att) _openApprovalImageLightbox(att.url, att.name);
     };
   });
+  modal.querySelectorAll('[data-payout-img]').forEach(btn => {
+    btn.onclick = () => {
+      const att = payoutImgs[Number(btn.dataset.payoutImg)];
+      if (att) _openApprovalImageLightbox(att.url, att.name);
+    };
+  });
+  const markPaidBtn = modal.querySelector('[data-mark-paid]');
+  if (markPaidBtn) {
+    markPaidBtn.onclick = () => {
+      close();
+      openExpensePayoutModal(Number(r.id), onUpdated);
+    };
+  }
   modal.querySelectorAll('[data-decide]').forEach(btn => {
     btn.onclick = async () => {
       const decision = btn.dataset.decide;
@@ -4804,6 +4857,52 @@ async function openExpenseApprovalDetail(reqId, onUpdated) {
   if (typeof initIcons === 'function') initIcons();
 }
 window.openExpenseApprovalDetail = openExpenseApprovalDetail;
+
+function openExpensePayoutModal(reqId, onUpdated) {
+  if (!reqId || typeof openFormModal !== 'function') return;
+  openFormModal('ยืนยันโอนเงินคืน + แนบสลิป', `
+    <label>ช่องทางการโอน
+      <select class="ui-input" name="payout_method">
+        <option value="transfer">โอนบัญชีธนาคาร</option>
+        <option value="promptpay">พร้อมเพย์ (PromptPay)</option>
+        <option value="cash">เงินสด</option>
+      </select>
+    </label>
+    <label>แนบสลิปโอนเงินคืน (สูงสุด 3 ไฟล์ — รองรับรูปภาพจากแอปธนาคาร & PDF)
+      <input class="ui-input" type="file" name="files" multiple accept="image/*,.pdf,.heic,.heif,.jfif">
+    </label>
+    <label>หมายเหตุ (ไม่บังคับ)
+      <input class="ui-input" name="payout_note" maxlength="300" placeholder="เช่น โอนเข้าบัญชี กสิกรไทย เรียบร้อยแล้ว">
+    </label>
+    <label class="ui-row" style="cursor:pointer;margin-top:6px">
+      <input type="checkbox" name="log_to_expenses" value="1" checked>
+      <span class="grow"><b>บันทึกลงบัญชีรายจ่ายองค์กรอัตโนมัติ</b><small>ลงรายการในระบบเอกสารรายจ่ายครั้งเดียว (กันบันทึกซ้ำ)</small></span>
+    </label>
+  `, async (v, formEl) => {
+    const fd = new FormData();
+    fd.append('payout_method', v.payout_method || 'transfer');
+    fd.append('payout_note', v.payout_note || '');
+    fd.append('log_to_expenses', v.log_to_expenses ? 'true' : 'false');
+    const fileInput = formEl ? formEl.querySelector('input[type="file"][name="files"]') : null;
+    if (fileInput && fileInput.files) {
+      [...fileInput.files].slice(0, 3).forEach(f => fd.append('files', f));
+    }
+    const headers = {};
+    if (typeof window._csrfToken === 'string' && window._csrfToken) headers['X-CSRF-Token'] = window._csrfToken;
+    else if (typeof getCsrfToken === 'function') {
+      const tk = await getCsrfToken();
+      if (tk) headers['X-CSRF-Token'] = tk;
+    }
+    const r = await fetch(`/api/org/approvals/${Number(reqId)}/mark-paid`, { method: 'POST', headers, body: fd });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'บันทึกการโอนไม่สำเร็จ');
+    toast('บันทึกโอนเงินคืนและแจ้งพนักงานเรียบร้อยแล้ว', 'success');
+    loadHomePendingApprovals();
+    loadHomeMyRequests();
+    if (typeof onUpdated === 'function') onUpdated();
+  }, { ok: 'ยืนยันโอนเงินคืน' });
+}
+window.openExpensePayoutModal = openExpensePayoutModal;
 
 async function loadHomeMyKanbanTasks() {
   if (_isModuleDisabled('kanban')) {

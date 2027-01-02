@@ -1973,7 +1973,7 @@
             <section class="ui-card">
               <div class="ui-bar">
                 <div class="ui-search"><i data-lucide="search"></i><input type="search" id="qt-search" class="ui-input" placeholder="ค้นหาเลขที่หรือชื่อลูกค้า" aria-label="ค้นหาเลขที่หรือชื่อลูกค้า" oninput="renderQuotations()"></div>
-                <select id="qt-type-f" class="ui-input auto" onchange="renderQuotations()" aria-label="ประเภทเอกสาร"><option value="">ทุกประเภท</option><option value="quotation">ใบเสนอราคา</option><option value="invoice">ใบแจ้งหนี้</option></select>
+                <select id="qt-type-f" class="ui-input auto" onchange="renderQuotations()" aria-label="ประเภทเอกสาร"><option value="">ทุกประเภท</option><option value="quotation">ใบเสนอราคา</option><option value="invoice">ใบแจ้งหนี้</option><option value="receipt">ใบเสร็จรับเงิน</option></select>
               </div>
               <small id="qtSum"></small>
               <div id="quotation-list" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
@@ -2532,7 +2532,10 @@
           <label>มูลค่า (บาท)<input type="number" step="0.01" min="0" name="value" class="ui-input"></label>
           <label>โอกาสขายได้ (%)<input type="number" min="0" max="100" name="probability" class="ui-input" value="50"></label>
         </div>
-        <label>คาดว่าจะปิดการขาย<input type="date" name="expected_close" class="ui-input"></label>
+        <div class="ui-form half">
+          <label>คาดว่าจะปิดการขาย<input type="date" name="expected_close" class="ui-input"></label>
+          <label>วันนัดติดตามลูกค้า (แจ้งเตือนอัตโนมัติ)<input type="date" name="next_followup_date" class="ui-input"></label>
+        </div>
         <label>ผู้รับผิดชอบ<input name="assigned_to" class="ui-input"></label>
         <label>หมายเหตุ<textarea name="notes" class="ui-input" rows="2"></textarea></label>
       </div>

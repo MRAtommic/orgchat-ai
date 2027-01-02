@@ -868,3 +868,90 @@ def run_attendance_reminders(
     return {"ok": True, "reminded_in": reminded_in, "reminded_out": reminded_out, "events": events}
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# 5. Sales & CRM Follow-Up Reminders (Expiring Quotes + Due Deal Follow-Ups)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def run_sales_followup_reminders(
+    org_id: int | None = None,
+    now: datetime | None = None,
+    force: bool = False,
+    push_fn=None,
+) -> dict:
+    """Alert sales owners on quotations expiring within 3 days and CRM deals due for follow-up."""
+    now_bkk = _now_bkk(now)
+    today_d = now_bkk.date()
+    today_str = today_d.strftime("%Y-%m-%d")
+    soon3_str = (today_d + timedelta(days=3)).strftime("%Y-%m-%d")
+
+    org_ids = [int(org_id)] if org_id else [int(o["id"]) for o in (database.get_all_orgs_with_stats() or [])]
+    sent_quotes = 0
+    sent_deals = 0
+    events: list[dict] = []
+
+    for oid in org_ids:
+        try:
+            disabled = set(org_security.get_disabled_modules(oid) or [])
+            cfg = autopilot_db.get_settings(oid)
+            if not force and not cfg.get("remind_sales_followup", True):
+                continue
+
+            sales_holders = _perm_holders_in_org(oid, "can_manage_sales")
+            conn = database._get_conn()
+            try:
+                # 1) Expiring quotations (status='sent', valid_until within 3 days)
+                if "quotation" not in disabled and _table_exists(conn, "quotations"):
+                    q_rows = conn.execute(
+                        """SELECT id, quotation_no, customer_name, total, valid_until, created_by
+                           FROM quotations
+                           WHERE org_id = ? AND type = 'quotation' AND status = 'sent'
+                             AND valid_until IS NOT NULL AND TRIM(valid_until) != ''
+                             AND substr(valid_until, 1, 10) >= ? AND substr(valid_until, 1, 10) <= ?""",
+                        (oid, today_str, soon3_str),
+                    ).fetchall()
+                    for qid, qno, cust, total, vu, created_by in q_rows:
+                        targets = [created_by] if (created_by and database.is_org_member_active(oid, created_by)) else sales_holders[:3]
+                        if not targets:
+                            continue
+                        if not force and not autopilot_db.claim_dispatch_slot(oid, "sales_quote_expiry", f"qt:{qid}", today_str):
+                            continue
+                        n_title = f"ใบเสนอราคาใกล้หมดอายุ ({qno})"
+                        n_msg = f"ลูกค้า {cust} ยอด ฿{float(total or 0):,.2f} หมดอายุวันที่ {str(vu)[:10]} — ติดตามลูกค้าเพื่อปิดการขาย"
+                        if _dispatch_user_alert(oid, targets, "system", n_title, n_msg, link="#quotation", push_fn=push_fn):
+                            sent_quotes += 1
+                            events.append({"org_id": oid, "kind": "quote_expiry", "id": qid, "recipients": targets})
+
+                # 2) Open CRM deals reaching next_followup_date
+                if "crm" not in disabled and _table_exists(conn, "crm_deals"):
+                    cols = {r[1] for r in conn.execute("PRAGMA table_info(crm_deals)").fetchall()}
+                    if "next_followup_date" in cols:
+                        d_rows = conn.execute(
+                            """SELECT id, title, value, stage, assigned_to, created_by, next_followup_date
+                               FROM crm_deals
+                               WHERE org_id = ?
+                                 AND LOWER(COALESCE(stage, '')) NOT IN ('won', 'lost', 'closed_won', 'closed_lost')
+                                 AND next_followup_date IS NOT NULL AND TRIM(next_followup_date) != ''
+                                 AND substr(next_followup_date, 1, 10) <= ?""",
+                            (oid, today_str),
+                        ).fetchall()
+                        for did, title, val, stage, assigned_to, created_by, fdate in d_rows:
+                            owner = assigned_to or created_by
+                            targets = [owner] if (owner and database.is_org_member_active(oid, owner)) else sales_holders[:3]
+                            if not targets:
+                                continue
+                            if not force and not autopilot_db.claim_dispatch_slot(oid, "sales_crm_followup", f"deal:{did}", today_str):
+                                continue
+                            n_title = f"ถึงวันนัดติดตามลูกค้า CRM ({str(fdate)[:10]})"
+                            n_msg = f"ดีล: {title} (มูลค่า ฿{float(val or 0):,.0f}, ขั้น: {stage})"
+                            if _dispatch_user_alert(oid, targets, "system", n_title, n_msg, link="#crm", push_fn=push_fn):
+                                sent_deals += 1
+                                events.append({"org_id": oid, "kind": "crm_followup", "id": did, "recipients": targets})
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.warning(f"[Autopilot] sales reminder err org={oid}: {e}", exc_info=True)
+
+    return {"ok": True, "sent_quotes": sent_quotes, "sent_deals": sent_deals, "events": events}
+
+
+

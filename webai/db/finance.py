@@ -554,10 +554,29 @@ def _recalculate_quotation_totals(data: dict) -> dict:
     return out
 
 
+def _ensure_sales_e2e_columns(conn):
+    """Additive schema upgrades for QT->IV->RC document chaining, payment tracking & CRM follow-ups."""
+    for ddl in (
+        "ALTER TABLE quotations ADD COLUMN parent_id INTEGER",
+        "ALTER TABLE quotations ADD COLUMN parent_no TEXT DEFAULT ''",
+        "ALTER TABLE quotations ADD COLUMN paid_amount REAL DEFAULT 0",
+        "ALTER TABLE quotations ADD COLUMN payment_status TEXT DEFAULT 'unpaid'",
+        "ALTER TABLE quotations ADD COLUMN paid_at DATETIME",
+        "ALTER TABLE quotations ADD COLUMN payment_method TEXT DEFAULT ''",
+        "ALTER TABLE quotations ADD COLUMN payment_note TEXT DEFAULT ''",
+        "ALTER TABLE crm_deals ADD COLUMN next_followup_date TEXT DEFAULT ''",
+    ):
+        try:
+            conn.execute(ddl)
+        except Exception:
+            pass
+
+
 def quotation_create(org_id: int, data: dict) -> int:
     data = _recalculate_quotation_totals(data)
     conn = _get_conn()
     try:
+        _ensure_sales_e2e_columns(conn)
         cur = conn.cursor()
         cur.execute("""
             CREATE TABLE IF NOT EXISTS doc_sequences (
@@ -569,7 +588,10 @@ def quotation_create(org_id: int, data: dict) -> int:
             )
         """)
         ym = __import__('datetime').date.today().strftime('%Y%m')
-        prefix = 'INV' if data.get('type') == 'invoice' else 'QT'
+        doc_type = str(data.get('type') or 'quotation').strip().lower()
+        if doc_type not in ('quotation', 'invoice', 'receipt'):
+            doc_type = 'quotation'
+        prefix = 'RC' if doc_type == 'receipt' else ('INV' if doc_type == 'invoice' else 'QT')
         if data.get('quotation_no'):
             qno = str(data['quotation_no']).strip()
         else:
@@ -599,20 +621,26 @@ def quotation_create(org_id: int, data: dict) -> int:
                     (seq, org_id, prefix, ym),
                 )
             qno = f"{prefix}{ym}{seq:03d}"
+        paid_amount = float(data.get('paid_amount') or (data.get('total', 0) if doc_type == 'receipt' else 0))
+        payment_status = str(data.get('payment_status') or ('paid' if doc_type == 'receipt' else 'unpaid'))
         cur.execute("""
             INSERT INTO quotations (org_id, quotation_no, type, customer_name, customer_company,
                 customer_address, customer_tax_id, customer_email, customer_phone,
                 items, subtotal, discount, vat_rate, vat_amount, wht_rate, wht_amount, total,
-                status, notes, valid_until, created_by)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (org_id, qno, data.get('type','quotation'), data.get('customer_name',''),
+                status, notes, valid_until, created_by,
+                parent_id, parent_no, paid_amount, payment_status, payment_method, payment_note)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (org_id, qno, doc_type, data.get('customer_name',''),
              data.get('customer_company',''), data.get('customer_address',''),
              data.get('customer_tax_id',''), data.get('customer_email',''), data.get('customer_phone',''),
              __import__('json').dumps(data.get('items',[])),
              data.get('subtotal',0), data.get('discount',0), data.get('vat_rate',7),
              data.get('vat_amount',0), data.get('wht_rate',0), data.get('wht_amount',0),
-             data.get('total',0), data.get('status','draft'), data.get('notes',''),
-             data.get('valid_until',''), data.get('created_by',''))
+             data.get('total',0), data.get('status', 'paid' if doc_type == 'receipt' else 'draft'),
+             data.get('notes',''), data.get('valid_until',''), data.get('created_by',''),
+             data.get('parent_id'), data.get('parent_no', ''),
+             paid_amount, payment_status,
+             data.get('payment_method', ''), data.get('payment_note', ''))
         )
         qid = cur.lastrowid
         conn.commit()
@@ -672,9 +700,134 @@ def quotation_delete(qid: int, org_id: int) -> bool:
 
 def quotation_set_status(qid: int, org_id: int, status: str) -> bool:
     conn = _get_conn(); cur = conn.cursor()
+    _ensure_sales_e2e_columns(conn)
     cur.execute("UPDATE quotations SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND org_id=?",
                 (status, qid, org_id))
     ok = cur.rowcount > 0; conn.commit(); conn.close(); return ok
+
+
+def quotation_find_child(parent_id: int, org_id: int, target_type: str) -> dict | None:
+    conn = _get_conn(); conn.row_factory = sqlite3.Row
+    try:
+        _ensure_sales_e2e_columns(conn)
+        row = conn.execute(
+            "SELECT * FROM quotations WHERE org_id=? AND parent_id=? AND type=? ORDER BY id DESC LIMIT 1",
+            (int(org_id), int(parent_id), str(target_type)),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    r = dict(row)
+    try:
+        r['items'] = json.loads(r.get('items') or '[]')
+    except (ValueError, TypeError):
+        r['items'] = []
+    return r
+
+
+def quotation_convert(qid: int, org_id: int, target_type: str, created_by: str, allow_duplicate: bool = False) -> dict:
+    """แปลงเอกสาร 1 คลิก: QT -> IV, QT -> RC, หรือ IV -> RC (เก็บ parent_id / parent_no กันซ้ำ)"""
+    t_type = str(target_type or "").strip().lower()
+    if t_type not in ("invoice", "receipt"):
+        raise ValueError("target_type ต้องเป็น invoice หรือ receipt")
+    src = quotation_get(qid, org_id)
+    if not src:
+        raise ValueError("ไม่พบเอกสารต้นทาง")
+    if not allow_duplicate:
+        existing_child = quotation_find_child(qid, org_id, t_type)
+        if existing_child:
+            return {"quotation": existing_child, "already_existed": True}
+
+    new_payload = {
+        "type": t_type,
+        "customer_name": src.get("customer_name", ""),
+        "customer_company": src.get("customer_company", ""),
+        "customer_address": src.get("customer_address", ""),
+        "customer_tax_id": src.get("customer_tax_id", ""),
+        "customer_email": src.get("customer_email", ""),
+        "customer_phone": src.get("customer_phone", ""),
+        "items": src.get("items") or [],
+        "discount": float(src.get("discount") or 0),
+        "vat_rate": float(src.get("vat_rate") or 0),
+        "wht_rate": float(src.get("wht_rate") or 0),
+        "status": "paid" if t_type == "receipt" else "sent",
+        "notes": src.get("notes", ""),
+        "valid_until": "" if t_type == "receipt" else src.get("valid_until", ""),
+        "created_by": created_by,
+        "parent_id": int(qid),
+        "parent_no": src.get("quotation_no", ""),
+        "paid_amount": float(src.get("total") or 0) if t_type == "receipt" else 0.0,
+        "payment_status": "paid" if t_type == "receipt" else "unpaid",
+        "payment_method": src.get("payment_method", "") if t_type == "receipt" else "",
+        "payment_note": src.get("payment_note", "") if t_type == "receipt" else "",
+    }
+    new_id = quotation_create(org_id, new_payload)
+    if src.get("type") == "quotation" and t_type == "invoice" and src.get("status") in ("draft", "sent"):
+        quotation_set_status(qid, org_id, "approved")
+    elif t_type == "receipt" and src.get("status") != "paid":
+        conn = _get_conn()
+        try:
+            _ensure_sales_e2e_columns(conn)
+            conn.execute(
+                """UPDATE quotations SET status='paid', payment_status='paid',
+                   paid_amount=total, paid_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
+                   WHERE id=? AND org_id=?""",
+                (int(qid), int(org_id)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return {"quotation": quotation_get(new_id, org_id), "already_existed": False}
+
+
+def quotation_record_payment(
+    qid: int,
+    org_id: int,
+    amount: float,
+    method: str = "transfer",
+    note: str = "",
+    actor: str = "",
+    issue_receipt: bool = False,
+) -> dict:
+    """บันทึกการรับชำระเงิน (รองรับจ่ายบางส่วน partial และจ่ายครบ paid + ออกใบเสร็จ RC อัตโนมัติ)"""
+    amt = float(amount or 0)
+    if amt <= 0:
+        raise ValueError("ยอดชำระต้องมากกว่า 0 บาท")
+    q = quotation_get(qid, org_id)
+    if not q:
+        raise ValueError("ไม่พบเอกสาร")
+    total = float(q.get("total") or 0)
+    prev_paid = float(q.get("paid_amount") or 0)
+    new_paid = round(prev_paid + amt, 2)
+    if total > 0 and new_paid > total + 0.01:
+        new_paid = round(total, 2)
+    is_full = total <= 0 or new_paid >= (total - 0.01)
+    pay_status = "paid" if is_full else "partial"
+    new_doc_status = "paid" if is_full else (q.get("status") if q.get("status") != "draft" else "sent")
+
+    conn = _get_conn()
+    try:
+        _ensure_sales_e2e_columns(conn)
+        conn.execute(
+            """UPDATE quotations
+               SET paid_amount = ?, payment_status = ?, status = ?,
+                   payment_method = ?, payment_note = ?,
+                   paid_at = CASE WHEN ? = 'paid' THEN CURRENT_TIMESTAMP ELSE paid_at END,
+                   updated_at = CURRENT_TIMESTAMP
+               WHERE id = ? AND org_id = ?""",
+            (new_paid, pay_status, new_doc_status, str(method or "transfer")[:60], str(note or "")[:300], pay_status, int(qid), int(org_id)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    receipt_doc = None
+    if issue_receipt and q.get("type") != "receipt":
+        conv = quotation_convert(qid, org_id, "receipt", created_by=actor or q.get("created_by") or "")
+        receipt_doc = conv.get("quotation")
+
+    return {"quotation": quotation_get(qid, org_id), "receipt": receipt_doc}
 
 
 # ══════════════════════════════════════════════════════════════
@@ -752,20 +905,24 @@ def crm_deal_list(org_id: int, customer_id: int = None, stage: str = None) -> li
 
 def crm_deal_create(org_id: int, data: dict) -> int:
     conn = _get_conn(); cur = conn.cursor()
-    cur.execute("""INSERT INTO crm_deals (org_id, customer_id, title, value, stage, probability, expected_close, assigned_to, notes, created_by)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+    _ensure_sales_e2e_columns(conn)
+    cur.execute("""INSERT INTO crm_deals (org_id, customer_id, title, value, stage, probability, expected_close, assigned_to, notes, created_by, next_followup_date)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (org_id, data.get('customer_id'), data.get('title',''), data.get('value',0),
                  data.get('stage','lead'), data.get('probability',50), data.get('expected_close',''),
-                 data.get('assigned_to',''), data.get('notes',''), data.get('created_by','')))
+                 data.get('assigned_to',''), data.get('notes',''), data.get('created_by',''),
+                 str(data.get('next_followup_date') or '')[:10]))
     did = cur.lastrowid; conn.commit(); conn.close(); return did
 
 def crm_deal_update(did: int, org_id: int, data: dict) -> bool:
     conn = _get_conn(); cur = conn.cursor()
-    cur.execute("""UPDATE crm_deals SET customer_id=?, title=?, value=?, stage=?, probability=?, expected_close=?, assigned_to=?, notes=?, updated_at=CURRENT_TIMESTAMP
+    _ensure_sales_e2e_columns(conn)
+    cur.execute("""UPDATE crm_deals SET customer_id=?, title=?, value=?, stage=?, probability=?, expected_close=?, assigned_to=?, notes=?, next_followup_date=?, updated_at=CURRENT_TIMESTAMP
                    WHERE id=? AND org_id=?""",
                 (data.get('customer_id'), data.get('title',''), data.get('value',0),
                  data.get('stage','lead'), data.get('probability',50), data.get('expected_close',''),
-                 data.get('assigned_to',''), data.get('notes',''), did, org_id))
+                 data.get('assigned_to',''), data.get('notes',''),
+                 str(data.get('next_followup_date') or '')[:10], did, org_id))
     ok = cur.rowcount > 0; conn.commit(); conn.close(); return ok
 
 def crm_deal_delete(did: int, org_id: int) -> bool:

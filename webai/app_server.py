@@ -1204,10 +1204,18 @@ try:
         except Exception as _are:
             logger.warning(f"[Autopilot] attendance reminder error: {_are}")
 
+    def _scheduled_sales_reminders():
+        try:
+            import autopilot_service
+            autopilot_service.run_sales_followup_reminders()
+        except Exception as _sre:
+            logger.warning(f"[Autopilot] sales reminder error: {_sre}")
+
     _scheduler.add_job(_scheduled_approval_escalation, 'interval', minutes=60, id='autopilot_escalation')
     _scheduler.add_job(_scheduled_weekly_digest, 'interval', minutes=30, id='autopilot_weekly_digest')
     _scheduler.add_job(_scheduled_kanban_deadlines, 'cron', hour=8, minute=45, id='autopilot_kanban_deadlines')
     _scheduler.add_job(_scheduled_attendance_reminders, 'interval', minutes=10, id='autopilot_attendance_reminders')
+    _scheduler.add_job(_scheduled_sales_reminders, 'cron', hour=9, minute=15, id='autopilot_sales_reminders')
 
 except ImportError:
     if not _skip_bg:

@@ -50,6 +50,18 @@ def _ensure(conn):
         conn.execute("ALTER TABLE approval_requests ADD COLUMN attachments TEXT DEFAULT '[]'")
     except Exception:
         pass
+    for col_ddl in (
+        "ALTER TABLE approval_requests ADD COLUMN paid_at DATETIME",
+        "ALTER TABLE approval_requests ADD COLUMN paid_by TEXT",
+        "ALTER TABLE approval_requests ADD COLUMN payout_method TEXT DEFAULT ''",
+        "ALTER TABLE approval_requests ADD COLUMN payout_note TEXT DEFAULT ''",
+        "ALTER TABLE approval_requests ADD COLUMN payout_attachments TEXT DEFAULT '[]'",
+        "ALTER TABLE approval_requests ADD COLUMN expense_logged INTEGER DEFAULT 0",
+    ):
+        try:
+            conn.execute(col_ddl)
+        except Exception:
+            pass
     conn.execute("CREATE INDEX IF NOT EXISTS idx_approval_org_status ON approval_requests(org_id, status)")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS line_rich_menus (
@@ -260,22 +272,31 @@ def filter_categories_by_department(username: str, org_id, categories: list) -> 
 
 # ═════════════════════════ 2. คำขออนุมัติ ═════════════════════════
 def _row_to_req(r) -> dict:
-    keys = ["id", "org_id", "kind", "requester", "title", "detail", "amount", "status",
-            "approver", "note", "decided_at", "sheet_logged", "created_at", "attachments"]
+    keys = [
+        "id", "org_id", "kind", "requester", "title", "detail", "amount", "status",
+        "approver", "note", "decided_at", "sheet_logged", "created_at", "attachments",
+        "paid_at", "paid_by", "payout_method", "payout_note", "payout_attachments", "expense_logged",
+    ]
     d = dict(zip(keys, r))
-    raw_att = d.get("attachments")
-    if isinstance(raw_att, str):
-        try:
-            parsed = json.loads(raw_att)
-            d["attachments"] = parsed if isinstance(parsed, list) else []
-        except Exception:
-            d["attachments"] = []
-    elif not isinstance(raw_att, list):
-        d["attachments"] = []
+    for k in ("attachments", "payout_attachments"):
+        raw_att = d.get(k)
+        if isinstance(raw_att, str):
+            try:
+                parsed = json.loads(raw_att)
+                d[k] = parsed if isinstance(parsed, list) else []
+            except Exception:
+                d[k] = []
+        elif not isinstance(raw_att, list):
+            d[k] = []
     return d
 
 
-_REQ_COLS = "id, org_id, kind, requester, title, detail, amount, status, approver, note, decided_at, sheet_logged, created_at, COALESCE(attachments, '[]')"
+_REQ_COLS = (
+    "id, org_id, kind, requester, title, detail, amount, status, approver, note, decided_at, "
+    "sheet_logged, created_at, COALESCE(attachments, '[]'), "
+    "paid_at, paid_by, COALESCE(payout_method, ''), COALESCE(payout_note, ''), "
+    "COALESCE(payout_attachments, '[]'), COALESCE(expense_logged, 0)"
+)
 
 
 def create_request(org_id: int, requester: str, title: str, amount: float = 0, kind: str = "expense", detail: str = "", attachments: list = None) -> int:
@@ -470,6 +491,54 @@ def mark_sheet_logged(req_id: int):
         conn.close()
 
 
+def mark_request_paid(
+    req_id: int,
+    org_id: int,
+    paid_by: str,
+    payout_method: str = "transfer",
+    payout_note: str = "",
+    payout_attachments: list | None = None,
+) -> bool:
+    """ยืนยันโอนเงินคืนพนักงาน — ทำได้เฉพาะคำขอที่ status='approved' (atomic กันกดซ้ำ)"""
+    att_json = json.dumps(payout_attachments if isinstance(payout_attachments, list) else [], ensure_ascii=False)
+    conn = _get_conn()
+    try:
+        _ensure(conn)
+        cur = conn.execute(
+            """UPDATE approval_requests
+               SET status = 'paid', paid_by = ?, paid_at = CURRENT_TIMESTAMP,
+                   payout_method = ?, payout_note = ?, payout_attachments = ?
+               WHERE id = ? AND org_id = ? AND status = 'approved'""",
+            (
+                str(paid_by or "").strip(),
+                str(payout_method or "transfer").strip()[:60],
+                str(payout_note or "").strip()[:300],
+                att_json,
+                int(req_id),
+                int(org_id),
+            ),
+        )
+        conn.commit()
+        return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def claim_expense_logged(req_id: int, org_id: int) -> bool:
+    """Atomic guard preventing duplicate expense ledger booking for the same reimbursement."""
+    conn = _get_conn()
+    try:
+        _ensure(conn)
+        cur = conn.execute(
+            "UPDATE approval_requests SET expense_logged = 1 WHERE id = ? AND org_id = ? AND COALESCE(expense_logged, 0) = 0",
+            (int(req_id), int(org_id)),
+        )
+        conn.commit()
+        return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -484,7 +553,7 @@ APPROVAL_SHEET_TAB = "อนุมัติคำขอ (จากระบบ)"
 APPROVAL_SHEET_HEADERS = ["เลขที่", "ประเภท", "ผู้ขอ", "แผนก", "รายการ", "จำนวนเงิน", "ผลพิจารณา",
                           "ผู้อนุมัติ", "หมายเหตุ", "วันที่ขอ", "วันที่พิจารณา"]
 KIND_LABEL = {"expense": "เบิกจ่าย", "leave": "ลา", "other": "อื่นๆ"}
-STATUS_LABEL = {"approved": "อนุมัติ", "rejected": "ปฏิเสธ", "pending": "รอพิจารณา"}
+STATUS_LABEL = {"approved": "อนุมัติ", "paid": "โอนเงินแล้ว", "rejected": "ปฏิเสธ", "pending": "รอพิจารณา"}
 
 
 def approval_sheet_row(req: dict) -> list:

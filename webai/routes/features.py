@@ -177,6 +177,52 @@ def quotation_status(qid):
     return jsonify({"ok": ok})
 
 
+@features_bp.route("/api/quotations/<int:qid>/convert", methods=["POST"])
+@login_required
+@_limiter.limit("30 per minute")
+def quotation_convert_route(qid):
+    """แปลงเอกสารขาย 1 คลิก: QT -> IV, QT -> RC, หรือ IV -> RC"""
+    org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์แปลงเอกสารขาย"}), 403
+    data = request.get_json(silent=True) or {}
+    target_type = str(data.get("target_type") or "invoice").strip().lower()
+    allow_dup = bool(data.get("allow_duplicate", False))
+    try:
+        res = database.quotation_convert(qid, org_id, target_type, created_by=_user(), allow_duplicate=allow_dup)
+    except ValueError as ve:
+        return jsonify({"ok": False, "error": str(ve)}), 400
+    doc = res["quotation"]
+    database.log_event(f"Converted doc #{qid} -> {doc['quotation_no']} ({target_type})", user=_user(), org_id=org_id)
+    return jsonify({"ok": True, "quotation": doc, "already_existed": res["already_existed"]})
+
+
+@features_bp.route("/api/quotations/<int:qid>/payment", methods=["POST"])
+@login_required
+@_limiter.limit("30 per minute")
+def quotation_record_payment_route(qid):
+    """บันทึกการรับชำระเงิน (จ่ายบางส่วน / จ่ายครบ) และเลือกออกใบเสร็จรับเงิน RC อัตโนมัติได้"""
+    org_id = _org()
+    if not org_id or not can_access_sales(org_id, _user()):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์บันทึกการชำระเงิน"}), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        amt = float(data.get("amount") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "จำนวนเงินไม่ถูกต้อง"}), 400
+    method = str(data.get("payment_method") or "transfer").strip()[:60]
+    note = str(data.get("payment_note") or data.get("note") or "").strip()[:300]
+    issue_rc = bool(data.get("issue_receipt", False))
+    try:
+        res = database.quotation_record_payment(
+            qid, org_id, amt, method=method, note=note, actor=_user(), issue_receipt=issue_rc,
+        )
+    except ValueError as ve:
+        return jsonify({"ok": False, "error": str(ve)}), 400
+    database.log_event(f"Recorded payment ฿{amt:,.2f} on doc #{qid}", user=_user(), org_id=org_id)
+    return jsonify({"ok": True, **res})
+
+
 @features_bp.route("/api/quotations/<int:qid>/pdf", methods=["GET"])
 @login_required
 def quotation_pdf(qid):
@@ -196,7 +242,12 @@ def quotation_pdf(qid):
         pdf.set_auto_page_break(auto=True, margin=15)
 
         # Header
-        type_label = "ใบแจ้งหนี้ (INVOICE)" if q.get("type") == "invoice" else "ใบเสนอราคา (QUOTATION)"
+        doc_t = q.get("type") or "quotation"
+        type_label = (
+            "ใบเสร็จรับเงิน (RECEIPT)" if doc_t == "receipt"
+            else "ใบแจ้งหนี้ (INVOICE)" if doc_t == "invoice"
+            else "ใบเสนอราคา (QUOTATION)"
+        )
         org_profile = database.get_org_profile(org_id) or {}
         org_name = org_profile.get("business_name_th") or org_profile.get("business_name_en") or "บริษัท"
 
@@ -210,7 +261,12 @@ def quotation_pdf(qid):
         pdf.set_font(font_name, "B", 10)
         pdf.cell(95, 6, f"เลขที่: {q['quotation_no']}", ln=False)
         pdf.cell(95, 6, f"วันที่: {q.get('created_at','')[:10]}", ln=True)
-        if q.get("valid_until"):
+        if q.get("parent_no"):
+            pdf.set_font(font_name, "", 9)
+            pdf.cell(95, 6, f"อ้างอิงเอกสาร: {q['parent_no']}", ln=not bool(q.get("valid_until")))
+            if q.get("valid_until"):
+                pdf.cell(95, 6, f"ใช้ได้ถึง: {q['valid_until']}", ln=True)
+        elif q.get("valid_until"):
             pdf.cell(95, 6, "", ln=False)
             pdf.cell(95, 6, f"ใช้ได้ถึง: {q['valid_until']}", ln=True)
         pdf.ln(4)
@@ -264,6 +320,12 @@ def quotation_pdf(qid):
         if q.get("wht_rate", 0):
             sum_row(f"หัก ณ ที่จ่าย {q['wht_rate']}%:", -q.get("wht_amount", 0))
         sum_row("ยอดชำระสุทธิ:", q.get("total", 0), bold=True)
+        paid_amt = float(q.get("paid_amount") or 0)
+        if paid_amt > 0 or q.get("type") == "receipt":
+            rem = max(0.0, round(float(q.get("total") or 0) - paid_amt, 2))
+            sum_row("ชำระแล้ว:", paid_amt)
+            if rem > 0.01:
+                sum_row("ยอดคงเหลือ:", rem)
 
         if q.get("notes"):
             pdf.ln(4)

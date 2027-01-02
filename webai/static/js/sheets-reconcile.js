@@ -94,27 +94,38 @@ async function loadExpApprovalsTab() {
   box.innerHTML = '<p class="ui-empty">กำลังโหลดคำขอเบิกเงิน...</p>';
   try {
     const { requests = [] } = await apiSend('/api/org/approvals', 'GET');
-    const stMap = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
+    const stMap = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว · รอโอน'], paid: ['ok', 'โอนเงินแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
     const wait = requests.filter(r => r.status === 'pending');
+    const waitPay = requests.filter(r => r.status === 'approved');
+    const paidList = requests.filter(r => r.status === 'paid');
     const fmt = n => `฿${Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 })}`;
     const summary = requests.length
-      ? `<div class="ui-nums" style="margin-bottom:12px"><div>รออนุมัติ<b>${wait.length}</b><small>คำขอ</small></div><div>ยอดที่รออนุมัติ<b>${fmt(wait.reduce((t, r) => t + Number(r.amount || 0), 0))}</b><small>บาท</small></div><div>อนุมัติแล้ว<b>${requests.filter(r => r.status === 'approved').length}</b><small>คำขอ</small></div></div>`
+      ? `<div class="ui-nums" style="margin-bottom:12px"><div>รออนุมัติ<b>${wait.length}</b><small>${fmt(wait.reduce((t, r) => t + Number(r.amount || 0), 0))}</small></div><div>รอโอนเงินคืน<b>${waitPay.length}</b><small>${fmt(waitPay.reduce((t, r) => t + Number(r.amount || 0), 0))}</small></div><div>โอนคืนแล้ว<b>${paidList.length}</b><small>คำขอ</small></div></div>`
       : '';
     box.innerHTML = summary + (requests.map(r => {
       const attCnt = Number(r.attachment_count || (r.attachments && r.attachments.length) || 0);
+      const slipCnt = Number(r.payout_attachment_count || (r.payout_attachments && r.payout_attachments.length) || 0);
       const who = r.requester_name || r.requester || '';
       const appr = r.approver_name || r.approver || '';
+      const payer = r.paid_by_name || r.paid_by || '';
       const meta = [
         who,
         attCnt > 0 && `หลักฐาน ${attCnt} ไฟล์`,
-        appr && `พิจารณาโดย ${appr}`,
-        r.sheet_logged && 'ลงชีตแล้ว',
+        appr && `อนุมัติโดย ${appr}`,
+        payer && `โอนโดย ${payer}`,
+        slipCnt > 0 && `สลิปโอน ${slipCnt} ไฟล์`,
+        r.expense_logged && 'ลงรายจ่ายแล้ว',
       ].filter(Boolean).join(' · ');
-      const actionHtml = r.status === 'pending'
-        ? (r.can_decide
+      let actionHtml = '';
+      if (r.status === 'pending') {
+        actionHtml = r.can_decide
           ? `<button type="button" class="ui-btn danger" onclick="decideExpApproval(${Number(r.id)}, 'reject')">ไม่อนุมัติ</button><button type="button" class="ui-btn main" onclick="decideExpApproval(${Number(r.id)}, 'approve')">อนุมัติ</button>`
-          : `<span class="ui-tag">คำขอของคุณ · รอผู้อื่นอนุมัติ</span>`)
-        : `<span class="ui-tag ${(stMap[r.status] || [''])[0]}">${escHtml((stMap[r.status] || ['', r.status])[1])}</span>`;
+          : `<span class="ui-tag">คำขอของคุณ · รอผู้อื่นอนุมัติ</span>`;
+      } else if (r.status === 'approved' && r.can_mark_paid) {
+        actionHtml = `<button type="button" class="ui-btn main" onclick="openExpensePayoutModal(${Number(r.id)}, loadExpApprovalsTab)"><i data-lucide="banknote"></i>ยืนยันโอนเงินคืน</button>`;
+      } else {
+        actionHtml = `<span class="ui-tag ${(stMap[r.status] || [''])[0]}">${escHtml((stMap[r.status] || ['', r.status])[1])}</span>`;
+      }
       return `
       <div class="exp-req-card">
         <div class="exp-req-top" onclick="openExpenseApprovalDetail(${Number(r.id)}, loadExpApprovalsTab)">

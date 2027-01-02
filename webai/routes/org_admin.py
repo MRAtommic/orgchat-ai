@@ -427,6 +427,8 @@ def _enrich_approval_requests(reqs: list, org_id: int, viewer: str) -> list:
             usernames.add(str(r["requester"]).strip())
         if r.get("approver"):
             usernames.add(str(r["approver"]).strip())
+        if r.get("paid_by"):
+            usernames.add(str(r["paid_by"]).strip())
     display_map = {}
     if usernames:
         conn = database._get_conn()
@@ -450,15 +452,34 @@ def _enrich_approval_requests(reqs: list, org_id: int, viewer: str) -> list:
         atts = _sanitize_approval_attachments(r)
         req_u = str(r.get("requester") or "")
         app_u = str(r.get("approver") or "")
+        pay_u = str(r.get("paid_by") or "")
         item["attachments"] = atts
         item["attachment_count"] = len(atts)
+        payout_atts = []
+        for pidx, pa in enumerate(r.get("payout_attachments") or []):
+            if not isinstance(pa, dict):
+                continue
+            pmime = pa.get("mime") or ""
+            payout_atts.append({
+                "index": pidx,
+                "name": pa.get("name") or f"สลิปโอน {pidx + 1}",
+                "size": int(pa.get("size") or 0),
+                "mime": pmime,
+                "is_image": pmime.startswith("image/"),
+                "is_pdf": pmime == "application/pdf" or str(pa.get("name") or "").lower().endswith(".pdf"),
+                "url": f"/api/org/approvals/{r['id']}/payout-files/{pidx}",
+            })
+        item["payout_attachments"] = payout_atts
+        item["payout_attachment_count"] = len(payout_atts)
         item["requester_name"] = display_map.get(req_u.lower(), req_u) if req_u else ""
         item["approver_name"] = display_map.get(app_u.lower(), app_u) if app_u else ""
+        item["paid_by_name"] = display_map.get(pay_u.lower(), pay_u) if pay_u else ""
         item["can_decide"] = bool(
             can_fin
             and (r.get("status") or "") == "pending"
             and org_features.can_decide(org_id, viewer, r)
         )
+        item["can_mark_paid"] = bool(can_fin and (r.get("status") or "") == "approved")
         enriched.append(item)
     return enriched
 
@@ -481,7 +502,7 @@ def list_approvals():
     if not org_id or not can_access_financial(org_id, me):
         return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงคำขอเบิกเงิน (ต้องมีสิทธิ์การเงินและบัญชี)"}), 403
     status = request.args.get("status") or None
-    if status and status not in ("pending", "approved", "rejected"):
+    if status and status not in ("pending", "approved", "paid", "rejected"):
         return jsonify({"ok": False, "error": "สถานะไม่ถูกต้อง"}), 400
     reqs = org_features.list_requests(org_id, status)
     return jsonify({"ok": True, "requests": _enrich_approval_requests(reqs, org_id, me)})
@@ -711,6 +732,117 @@ def decide_approval(req_id):
     threading.Thread(target=org_features.append_to_sheet, args=(org_features.get_request(req_id),), daemon=True).start()
     _audit("APPROVAL_DECIDED", f"request={req_id} status={status}")
     return jsonify({"ok": True, "status": status})
+
+
+@org_admin_bp.route("/api/org/approvals/<int:req_id>/mark-paid", methods=["POST"])
+@login_required
+def mark_approval_paid(req_id):
+    """ยืนยันโอนเงินคืนคำขอเบิกที่อนุมัติแล้ว + แนบสลิปโอนคืน + บันทึกลงรายจ่ายองค์กรอัตโนมัติ (กันลงซ้ำ)"""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from routes.shared import can_access_financial, send_push_notification
+    import notification_db
+
+    org_id = get_current_org_id()
+    me = session.get("user")
+    if not org_id or not can_access_financial(org_id, me):
+        return jsonify({"ok": False, "error": "เฉพาะผู้มีสิทธิ์การเงินและบัญชีเท่านั้นที่ยืนยันการโอนเงินได้"}), 403
+
+    req = org_features.get_request(req_id)
+    if not req or int(req["org_id"]) != int(org_id):
+        return jsonify({"ok": False, "error": "ไม่พบคำขอเบิกเงินนี้"}), 404
+    if req.get("status") != "approved":
+        return jsonify({"ok": False, "error": "สามารถยืนยันโอนเงินได้เฉพาะคำขอที่อนุมัติแล้วเท่านั้น"}), 409
+
+    is_mp = bool(request.content_type and "multipart/form-data" in request.content_type.lower())
+    data = request.form if is_mp else (request.get_json(silent=True) or {})
+    payout_method = str(data.get("payout_method") or "transfer").strip()[:60]
+    payout_note = str(data.get("payout_note") or data.get("note") or "").strip()[:300]
+    log_raw = data.get("log_to_expenses", "true")
+    log_to_expenses = str(log_raw).strip().lower() not in ("0", "false", "no", "off")
+
+    uploaded_files = [f for f in request.files.getlist("files") if f and (f.filename or "").strip()] if is_mp else []
+    saved_slips, f_err = _save_org_validated_files(org_id, uploaded_files, max_files=3)
+    if f_err:
+        return jsonify({"ok": False, "error": f_err}), 400
+
+    if not org_features.mark_request_paid(
+        req_id, org_id, me,
+        payout_method=payout_method,
+        payout_note=payout_note,
+        payout_attachments=saved_slips or [],
+    ):
+        return jsonify({"ok": False, "error": "คำขอนี้ถูกบันทึกการโอนไปแล้ว"}), 409
+
+    expense_logged = False
+    if log_to_expenses and org_features.claim_expense_logged(req_id, org_id):
+        try:
+            today_bkk = _dt.now(_tz(_td(hours=7))).strftime("%Y-%m-%d")
+            first_link = f"/api/org/approvals/{req_id}/payout-files/0" if saved_slips else ""
+            fname = (saved_slips[0]["name"] if saved_slips else f"reimbursement_{req_id}")
+            database.add_drive_log(
+                filename=fname,
+                category="เบิกจ่ายพนักงาน",
+                amount=float(req.get("amount") or 0),
+                doc_date=today_bkk,
+                summary=f"โอนคืนคำขอเบิก #{req_id}: {req.get('title') or ''} (ผู้เบิก: {req.get('requester') or ''})",
+                file_link=first_link,
+                user_id=req.get("requester") or me,
+                org_id=org_id,
+                sync_status="synced",
+            )
+            expense_logged = True
+        except Exception as _le:
+            logger.warning(f"mark_approval_paid ledger log failed req={req_id}: {_le}")
+
+    # Notify employee (In-App + Web Push + LINE)
+    try:
+        prof = database.get_user_profile(me, org_id=org_id) or {}
+        payer_name = prof.get("display_name") or me
+        amt_fmt = f"฿{float(req.get('amount') or 0):,.2f}"
+        n_title = "โอนเงินคืนคำขอเบิกเงินแล้ว"
+        n_msg = (
+            f"คำขอ #{req_id} {req.get('title') or ''} ({amt_fmt}) โอนเงินเรียบร้อยโดย {payer_name}"
+            + (f" · แนบสลิป {len(saved_slips)} ไฟล์" if saved_slips else "")
+            + (f" · {payout_note}" if payout_note else "")
+        )
+        requester = req.get("requester") or ""
+        if requester:
+            notification_db.add_notification(requester, "system", n_title, n_msg, link="#home", org_id=org_id)
+            send_push_notification(requester, n_title, n_msg, url="/#home")
+            from routes.line_webhook import send_line_push_notification
+            import threading as _th
+            _th.Thread(target=send_line_push_notification, args=(requester, n_title, n_msg), kwargs={"org_id": org_id}, daemon=True).start()
+    except Exception as _ne:
+        logger.debug(f"mark_approval_paid notify skipped: {_ne}")
+
+    _audit("APPROVAL_PAID", f"request={req_id} amount={float(req.get('amount') or 0):.2f} slips={len(saved_slips)} logged={expense_logged}")
+    updated = org_features.get_request(req_id)
+    enriched = _enrich_approval_requests([updated], org_id, me)[0] if updated else None
+    return jsonify({"ok": True, "status": "paid", "expense_logged": expense_logged, "request": enriched})
+
+
+@org_admin_bp.route("/api/org/approvals/<int:req_id>/payout-files/<int:file_idx>", methods=["GET"])
+@login_required
+def serve_approval_payout_file(req_id, file_idx):
+    org_id = get_current_org_id()
+    me = session.get("user")
+    req = org_features.get_request(req_id)
+    if not req or not org_id or int(req["org_id"]) != int(org_id):
+        return jsonify({"ok": False, "error": "ไม่พบคำขอเบิกเงินนี้"}), 404
+    if not _can_view_approval(org_id, me, req):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์ดูสลิปโอนเงินนี้"}), 403
+    atts = req.get("payout_attachments") or []
+    if file_idx < 0 or file_idx >= len(atts):
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์สลิปโอนเงิน"}), 404
+    att = atts[file_idx]
+    stored = os.path.basename(att.get("stored_name") or "")
+    if not stored:
+        return jsonify({"ok": False, "error": "ไฟล์ไม่ถูกต้อง"}), 404
+    fpath = _approval_upload_dir(org_id) / stored
+    if not fpath.is_file():
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์บนเซิร์ฟเวอร์"}), 404
+    dl = request.args.get("download") == "1"
+    return send_file(str(fpath), mimetype=att.get("mime") or "application/octet-stream", as_attachment=dl, download_name=att.get("name") or stored)
 
 
 # ───────────────────────── ตั้งค่าการเช็คชื่อ (พิกัดสำนักงาน / รัศมี / เวลาเข้างาน) ─────────────────────────
