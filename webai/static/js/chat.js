@@ -5491,10 +5491,18 @@ function _escapeOrgHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function _orgRoleLabelTh(role) {
+  const r = String(role || '').toLowerCase();
+  if (r === 'owner') return 'เจ้าขององค์กร';
+  if (r === 'admin') return 'ผู้ดูแล';
+  return 'สมาชิก';
+}
+
 function renderOrgSwitcher(orgs, currentOrgId, currentOrgName) {
   const list = Array.isArray(orgs) ? orgs : [];
   const activeOrg = list.find(o => Number(o.id) === Number(currentOrgId)) || list[0] || null;
   const label = currentOrgName || (activeOrg ? activeOrg.name : 'OrgChat');
+  const activeInitial = (label || 'O').trim().charAt(0).toUpperCase();
 
   const sbNameEl = document.getElementById('sidebarOrgName');
   if (sbNameEl) {
@@ -5510,18 +5518,28 @@ function renderOrgSwitcher(orgs, currentOrgId, currentOrgName) {
   }
   const mobMenuNameEl = document.getElementById('mobileMenuOrgName');
   if (mobMenuNameEl) mobMenuNameEl.textContent = label;
+  const mobMenuAvEl = document.getElementById('mobileMenuOrgAvatar');
+  if (mobMenuAvEl) mobMenuAvEl.textContent = activeInitial;
+  const mobMenuMetaEl = document.getElementById('mobileMenuOrgMeta');
+  if (mobMenuMetaEl) {
+    const roleTh = activeOrg ? _orgRoleLabelTh(activeOrg.role) : '';
+    const suffix = list.length > 1 ? `สลับองค์กร (${list.length})` : 'แตะเพื่อสลับองค์กร';
+    mobMenuMetaEl.textContent = roleTh ? `${roleTh} · ${suffix}` : suffix;
+  }
+  const countEl = document.getElementById('orgSwitcherCount');
+  if (countEl) countEl.textContent = list.length > 0 ? String(list.length) : '';
 
   const listEl = document.getElementById('orgSwitcherList');
   if (!listEl) return;
   if (!list.length) {
-    listEl.innerHTML = '<div style="padding:8px 10px;font-size:13px;color:var(--muted)">ยังไม่มีองค์กร</div>';
+    listEl.innerHTML = '<div style="padding:10px 12px;font-size:13px;color:var(--muted)">ยังไม่มีองค์กร</div>';
     return;
   }
 
   listEl.innerHTML = list.map(o => {
     const isActive = Number(o.id) === Number(currentOrgId);
     const initial = (o.name || 'O').trim().charAt(0).toUpperCase();
-    const roleLabel = o.role === 'admin' ? 'Admin' : 'Member';
+    const roleLabel = _orgRoleLabelTh(o.role);
     return `
       <button type="button" class="sb-org-item ${isActive ? 'active' : ''}" onclick="selectOrganization(${Number(o.id)})">
         <span class="sb-org-avatar">${_escapeOrgHtml(initial)}</span>
@@ -5529,7 +5547,7 @@ function renderOrgSwitcher(orgs, currentOrgId, currentOrgName) {
           <b>${_escapeOrgHtml(o.name)}</b>
           <small>${roleLabel}</small>
         </span>
-        ${isActive ? '<i data-lucide="check" class="sb-org-check"></i>' : ''}
+        ${isActive ? '<span class="sb-org-check-wrap"><i data-lucide="check" class="sb-org-check"></i></span>' : ''}
       </button>
     `;
   }).join('');

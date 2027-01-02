@@ -146,7 +146,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=28')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=29')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -230,7 +230,7 @@
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
   <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
-  <link rel="stylesheet" href="/static/css/shell.css?v=sc2026d" />
+  <link rel="stylesheet" href="/static/css/shell.css?v=20270102b" />
   <link rel="stylesheet" href="/static/css/login.css?v=multi2026b" />
   <link rel="stylesheet" href="/static/css/help.css?v=guide2026g" />
   <link rel="stylesheet" href="/static/css/consent.css?v=a92d23ee" />
@@ -491,12 +491,21 @@
       </div>
 
       <div id="orgSwitcherMenu" popover>
-        <div class="sb-org-menu-title">องค์กรของคุณ</div>
+        <div class="sb-org-handle" aria-hidden="true"></div>
+        <div class="sb-org-head-row">
+          <span class="sb-org-menu-title">สลับองค์กร <em id="orgSwitcherCount" class="sb-org-count"></em></span>
+          <button type="button" class="sb-org-close" popovertarget="orgSwitcherMenu" popovertargetaction="hide" aria-label="ปิด">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
         <div id="orgSwitcherList" class="sb-org-menu-list"></div>
-        <hr>
-        <button type="button" class="nav-item sb-org-create-item" onclick="openCreateOrgModal()" popovertarget="orgSwitcherMenu" popovertargetaction="hide">
-          <i data-lucide="plus-circle"></i>
-          <span>สร้างองค์กรใหม่</span>
+        <hr class="sb-org-sep">
+        <button type="button" class="sb-org-item sb-org-create-item" onclick="openCreateOrgModal()" popovertarget="orgSwitcherMenu" popovertargetaction="hide">
+          <span class="sb-org-avatar create"><i data-lucide="plus"></i></span>
+          <span class="sb-org-meta">
+            <b>สร้างองค์กรใหม่</b>
+            <small>แยกพื้นที่ทำงาน ทีม และคลังเอกสาร</small>
+          </span>
         </button>
       </div>
 
@@ -2908,13 +2917,19 @@
   <!-- 📱 Mobile More Menu Modal -->
   <div id="mobileMenuModal" class="hidden" onclick="if (event.target.closest('button, .mm-back')) this.classList.add('hidden')">
     <div class="mm-sheet">
+      <div class="mm-handle" aria-hidden="true"></div>
       <div class="mm-org-bar">
-        <div class="mm-org-info">
-          <small>องค์กรปัจจุบัน</small>
-          <b id="mobileMenuOrgName">OrgChat</b>
-        </div>
-        <button type="button" onclick="event.stopPropagation(); const m = document.getElementById('mobileMenuModal'); if (m) m.classList.add('hidden'); const menu = document.getElementById('orgSwitcherMenu'); if (menu && typeof menu.showPopover === 'function') menu.showPopover();">สลับองค์กร</button>
-        <button type="button" class="primary" onclick="event.stopPropagation(); const m = document.getElementById('mobileMenuModal'); if (m) m.classList.add('hidden'); if (typeof openCreateOrgModal === 'function') openCreateOrgModal();">+ สร้าง</button>
+        <button type="button" class="mm-org-switch" onclick="event.stopPropagation(); const m = document.getElementById('mobileMenuModal'); if (m) m.classList.add('hidden'); const menu = document.getElementById('orgSwitcherMenu'); if (menu && typeof menu.showPopover === 'function') menu.showPopover();" aria-label="สลับองค์กร">
+          <span class="mm-org-av" id="mobileMenuOrgAvatar" aria-hidden="true">O</span>
+          <span class="mm-org-info">
+            <b id="mobileMenuOrgName">OrgChat</b>
+            <small id="mobileMenuOrgMeta">องค์กรปัจจุบัน · แตะเพื่อสลับ</small>
+          </span>
+          <i data-lucide="chevrons-up-down" class="mm-org-chev"></i>
+        </button>
+        <button type="button" class="mm-org-add" onclick="event.stopPropagation(); const m = document.getElementById('mobileMenuModal'); if (m) m.classList.add('hidden'); if (typeof openCreateOrgModal === 'function') openCreateOrgModal();" title="สร้างองค์กรใหม่" aria-label="สร้างองค์กรใหม่">
+          <i data-lucide="plus"></i>
+        </button>
       </div>
       {%- macro tile(view, icon, label, attrs='') -%}
       {%- set pro = view in ['dashboard', 'drive', 'viz'] -%}
@@ -3021,7 +3036,7 @@
   <script src="/static/js/core.js?v=20270101b"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20270102a"></script>
+  <script src="/static/js/chat.js?v=20270102b"></script>
   <script src="/static/js/teamwork.js?v=20270101h"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
