@@ -90,7 +90,7 @@ def clean_text_for_tts(text: str) -> str:
 
 def _get_cache_key(text: str, voice: str, rate: str, pitch: str) -> str:
     raw = f"{voice}:{rate}:{pitch}:{text}"
-    return hashlib.md5(raw.encode('utf-8')).hexdigest()
+    return hashlib.md5(raw.encode('utf-8'), usedforsecurity=False).hexdigest()
 
 
 async def synthesize_speech_async(

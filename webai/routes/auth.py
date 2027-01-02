@@ -3864,8 +3864,9 @@ def line_confirm_move():
         payload = None
     try:
         database.oauth_state_delete(f"linemove_{token}")      # ใช้ได้ครั้งเดียว (oauth_state_pop ไม่ลบเอง)
-    except Exception:
-        pass
+    except Exception as _lme:
+        logger.warning(f"[linemove] Failed to delete single-use linemove token: {_lme}")
+        return jsonify({"ok": False, "error": "ระบบยืนยันตัวตนขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง"}), 503
     if not payload or time.time() > float(payload.get("expires_at", 0)):
         return jsonify({"ok": False, "error": "รหัสยืนยันหมดอายุหรือถูกใช้ไปแล้ว กรุณาเริ่มเชื่อม LINE ใหม่"}), 400
     to_user = payload.get("username")

@@ -89,9 +89,9 @@ for name, p in mods:
 
         visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comp
 
-        def visit_Name(self, n):
-            if isinstance(n.ctx, ast.Load) and n.id not in g and n.id not in BUILT and not any(n.id in s for s in self.scopes):
-                bad.add((name, n.lineno, n.id))
+        def visit_Name(self, n, _g=g, _name=name):
+            if isinstance(n.ctx, ast.Load) and n.id not in _g and n.id not in BUILT and not any(n.id in s for s in self.scopes):
+                bad.add((_name, n.lineno, n.id))
 
     V().visit(tree)
 

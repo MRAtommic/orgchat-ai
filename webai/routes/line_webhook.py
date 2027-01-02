@@ -287,8 +287,17 @@ def get_line_config(org_id: int = None):
                     "ai_auto_responder_enabled": False,
                     "is_custom_org": True
                 }
-        except Exception:
-            pass
+        except Exception as _lce:
+            logger.error(f"[get_line_config] Failed to read org LINE config for org_id={org_id}: {_lce}")
+            return {
+                "channel_access_token": "",
+                "channel_secret": "",
+                "bot_basic_id": "",
+                "greeting_message": "",
+                "ai_auto_responder_enabled": False,
+                "is_custom_org": False,
+                "error": "org_line_config_unavailable",
+            }
 
     if os.path.exists(LINE_CONFIG_FILE):
         try:
@@ -1624,7 +1633,6 @@ def process_line_event(event_data):
         # 5. Handler for FOLLOW (เพิ่มเพื่อน / Add Friend Event)
         if event_data.get('type') == 'follow':
             import secrets
-            import time
             token = secrets.token_urlsafe(32)
             # 🛡️ Persist token in DB for multi-worker and restart safety
             database.line_link_create(token, user_id)

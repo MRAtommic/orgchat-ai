@@ -216,8 +216,8 @@ def _delete_oauth_state(state: str):
     """ลบ OAuth state หลังจากใช้งานเสร็จสิ้นแล้ว."""
     try:
         database.oauth_state_delete(state)
-    except Exception:
-        pass
+    except Exception as _ose:
+        logger.warning(f"[_delete_oauth_state] Failed to delete oauth state from DB: {_ose}")
     _OAUTH_STATES.pop(state, None)
     _RECENT_POPPED_STATES.pop(state, None)
 
@@ -616,8 +616,9 @@ def get_current_org_id():
                 return org_id
             else:
                 _set_session_org(username)
-        except Exception:
-            pass
+        except Exception as _ove:
+            logger.error(f"[get_current_org_id] Membership verification failed for user={username} org={org_id}: {_ove}")
+            return None
     elif "org_id" not in session:
         _set_session_org(username)
         

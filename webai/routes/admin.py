@@ -1688,8 +1688,8 @@ def stripe_webhook():
                 if _cs_claim_key and not _wh_upgraded:
                     try:
                         database.stripe_remove_event_claim(_cs_claim_key)
-                    except Exception:
-                        pass
+                    except Exception as _srce:
+                        logger.error(f"[Stripe] Failed to release event claim {_cs_claim_key}: {_srce}")
 
         elif etype in ("customer.subscription.updated", "invoice.payment_succeeded"):
             meta   = obj.get("metadata", {}) or {}
@@ -5058,7 +5058,7 @@ def edit_expense_form():
     for i, name in enumerate(headers):
         if not name.strip():
             continue
-        has = lambda *words: any(w in name.lower() for w in words)
+        has = lambda *words, _n=name: any(w in _n.lower() for w in words)
         value, kind = (values[i] if i < len(values) else ""), "text"
         if has("บันทึก", "รายละเอียด", "หมายเหตุ"):
             kind = "long"
@@ -5405,9 +5405,9 @@ def api_dashboard_all_expenses():
                 header = vals[0]
                 h_map = {h.strip().lower(): i for i, h in enumerate(header)}
 
-                def get_col_val(row, name_keys, default=''):
+                def get_col_val(row, name_keys, default='', _h_map=h_map):
                     for k in name_keys:
-                        idx = h_map.get(k.lower())
+                        idx = _h_map.get(k.lower())
                         if idx is not None and idx < len(row):
                             val = str(row[idx]).strip()
                             if val != '-':

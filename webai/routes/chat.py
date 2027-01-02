@@ -364,7 +364,7 @@ def dashboard_briefing():
 - ความยาวไม่เกิน 1-2 ประโยคสั้นๆ เพื่อให้สแกนอ่านได้ทันที:"""
 
     _org_id = get_current_org_id()
-    _key = (_org_id, user, hashlib.sha1(context.encode("utf-8")).hexdigest())
+    _key = (_org_id, user, hashlib.sha1(context.encode("utf-8"), usedforsecurity=False).hexdigest())
     _hit = _BRIEFING_CACHE.get(_key)
     if _hit and time.time() - _hit[1] < _BRIEFING_TTL:
         return jsonify({"ok": True, "briefing": _hit[0]})
