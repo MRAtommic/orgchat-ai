@@ -225,7 +225,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20270102g" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270102h" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=20270102c" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20270102b" />
@@ -860,14 +860,16 @@
         <!-- Google Drive View -->
         <section id="view-drive" class="view ui g-money hidden">
           <div class="ui-wrap fit">
-            <header class="ui-head">
+            <header class="ui-head fin-head">
               <h1>การเงินองค์กร</h1>
               <div class="hub-pills" role="tablist" aria-label="หมวดการเงินองค์กร">
-                <button type="button" onclick="showView('dashboard')">รายจ่าย & เบิกเงิน</button>
-                <button type="button" onclick="showView('wht')">ออกหนังสือ 50 ทวิ</button>
-                <button type="button" class="active" aria-current="page">Drive เอกสารการเงิน</button>
+                <button type="button" onclick="showView('dashboard')">รายจ่าย<span class="fin-long"> &amp; เบิกเงิน</span></button>
+                <button type="button" onclick="showView('wht')"><span class="fin-long">ออกหนังสือ </span>50 ทวิ</button>
+                <button type="button" class="active" aria-current="page">Drive<span class="fin-long"> เอกสารการเงิน</span></button>
               </div>
-              <button type="button" class="ui-icon" onclick="loadDriveContents(state.drive.currentFolderId); if (typeof loadDriveStorageQuota === 'function') loadDriveStorageQuota(true);" title="โหลดใหม่" aria-label="โหลดใหม่"><i data-lucide="refresh-cw"></i></button>
+              <div class="fin-head-acts">
+                <button type="button" class="ui-icon" onclick="loadDriveContents(state.drive.currentFolderId); if (typeof loadDriveStorageQuota === 'function') loadDriveStorageQuota(true);" title="โหลดใหม่" aria-label="โหลดใหม่"><i data-lucide="refresh-cw"></i></button>
+              </div>
             </header>
             <div id="driveQuotaCard" class="ui-card drive-quota-card hidden"></div>
             <div class="ui-card">
@@ -2399,14 +2401,16 @@
     <!-- 📋 WHT Certificate -->
     <section id="view-wht" class="view ui g-money hidden">
       <div class="ui-wrap fit">
-        <header class="ui-head">
+        <header class="ui-head fin-head">
           <h1>การเงินองค์กร</h1>
           <div class="hub-pills" role="tablist" aria-label="หมวดการเงินองค์กร">
-            <button type="button" onclick="showView('dashboard')">รายจ่าย & เบิกเงิน</button>
-            <button type="button" class="active" aria-current="page">ออกหนังสือ 50 ทวิ</button>
-            <button type="button" onclick="showView('drive')">Drive เอกสารการเงิน</button>
+            <button type="button" onclick="showView('dashboard')">รายจ่าย<span class="fin-long"> &amp; เบิกเงิน</span></button>
+            <button type="button" class="active" aria-current="page"><span class="fin-long">ออกหนังสือ </span>50 ทวิ</button>
+            <button type="button" onclick="showView('drive')">Drive<span class="fin-long"> เอกสารการเงิน</span></button>
           </div>
-          <button type="button" id="whtPdfBtn" class="ui-btn main" onclick="downloadWhtPdf()">ดาวน์โหลด PDF</button>
+          <div class="fin-head-acts">
+            <button type="button" id="whtPdfBtn" class="ui-btn main fin-cta" onclick="downloadWhtPdf()"><i data-lucide="download"></i><span><span class="fin-long">ดาวน์โหลด </span>PDF</span></button>
+          </div>
         </header>
         <section class="ui-card">
           <div class="ui-bar"><select id="wht-ym" class="ui-input auto" onchange="loadWhtSummary()" aria-label="เดือน"></select></div>
@@ -2430,16 +2434,19 @@
     <!-- 💰 INTEGRATED EXPENSE MANAGER & FINANCIAL DASHBOARD -->
     <section id="view-dashboard" class="view ui g-money hidden">
       <div class="ui-wrap fit">
-        <header class="ui-head">
+        <header class="ui-head fin-head">
           <h1>การเงินองค์กร</h1>
           <div class="hub-pills" role="tablist" aria-label="หมวดการเงินองค์กร">
-            <button type="button" class="active" aria-current="page">รายจ่าย & เบิกเงิน</button>
-            <button type="button" onclick="showView('wht')">ออกหนังสือ 50 ทวิ</button>
-            <button type="button" onclick="showView('drive')">Drive เอกสารการเงิน</button>
+            <button type="button" class="active" aria-current="page">รายจ่าย<span class="fin-long"> &amp; เบิกเงิน</span></button>
+            <button type="button" onclick="showView('wht')"><span class="fin-long">ออกหนังสือ </span>50 ทวิ</button>
+            <button type="button" onclick="showView('drive')">Drive<span class="fin-long"> เอกสารการเงิน</span></button>
           </div>
-          <button type="button" class="ui-icon" onclick="loadDashboardData()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
-          <button type="button" class="ui-btn exp-ready" onclick="downloadFullExcel()">ดาวน์โหลด Excel</button>
-          <button type="button" class="ui-btn main exp-ready" onclick="showView('chat')" title="ส่งรูปบิลหรือสลิปให้ AI อ่านแล้วบันทึก"><i data-lucide="sparkles"></i>ส่งสลิปให้ AI ลงรายจ่าย</button>
+          <div class="fin-head-acts">
+            <button type="button" class="ui-icon fin-desk-only" onclick="loadDashboardData()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+            <button type="button" class="ui-btn exp-ready fin-desk-only" onclick="downloadFullExcel()">ดาวน์โหลด Excel</button>
+            <button type="button" class="ui-icon fin-mob-only" onclick="openFinanceMobileMenu(this)" title="ตัวเลือกเพิ่มเติม" aria-label="ตัวเลือกเพิ่มเติม"><i data-lucide="ellipsis"></i></button>
+            <button type="button" class="ui-btn main exp-ready fin-cta" onclick="showView('chat')" title="ส่งรูปบิลหรือสลิปให้ AI อ่านแล้วบันทึก"><i data-lucide="sparkles"></i><span>ส่งสลิป<span class="fin-long">ให้ AI ลงรายจ่าย</span></span></button>
+          </div>
         </header>
         <div class="ui-tabs exp-ready" id="expTabs">
           <button type="button" data-tab="all" class="active" onclick="switchTab('all')">รายการ</button>
@@ -3113,7 +3120,7 @@
   <script src="/static/js/admin.js?v=20270102f"></script>
   <script src="/static/js/attendance.js?v=20270102b"></script>
   <script src="/static/js/plans-modal.js?v=20261228fix1"></script>
-  <script src="/static/js/sheets-reconcile.js?v=20270102a"></script>
+  <script src="/static/js/sheets-reconcile.js?v=20270102b"></script>
   <script src="/static/js/financial-dashboard.js?v=20270102a"></script>
   <script src="/static/js/salary-cert.js?v=20270102f"></script>
   <!-- 🌩️ Weather Detail Modal -->

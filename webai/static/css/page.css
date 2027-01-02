@@ -93,6 +93,22 @@
 .hub-pills button { min-height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: 500 13.5px/1 'Prompt', 'Anuphan', system-ui, sans-serif; cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
 .hub-pills button:hover { background: color-mix(in srgb, var(--page) 65%, transparent); }
 .hub-pills button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.fin-head-acts { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.fin-mob-only { display: none; }
+@media (max-width: 640px) {
+  .ui.ui .ui-wrap > .ui-head.fin-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 0; padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: 10px; }
+  .ui.ui .ui-wrap > .ui-head.fin-head:has(+ .ui-tabs) { padding-bottom: 10px; }
+  .fin-head > h1 { order: 1; flex: 1 1 0; min-width: 0; font-size: 1.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fin-head > .fin-head-acts { order: 2; gap: 6px; margin-left: auto; }
+  .fin-head .fin-desk-only,
+  .fin-head .fin-long { display: none !important; }
+  .fin-head .fin-mob-only { display: inline-flex; width: 36px; height: 36px; min-height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--card) 75%, transparent); }
+  .fin-head .fin-head-acts > .ui-icon { width: 36px; height: 36px; min-height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--card) 75%, transparent); }
+  .fin-head .fin-cta { height: 36px; min-height: 36px; padding: 0 12px; font-size: .86rem; white-space: nowrap; }
+  .fin-head > .hub-pills { order: 3; flex: 1 0 100%; display: flex; width: 100%; padding: 3px; gap: 2px; border-radius: 10px; }
+  .ui.ui .fin-head > .hub-pills > button { flex: 1 1 0 !important; min-width: 0; min-height: 34px !important; height: 34px; padding: 0 8px !important; font-size: .82rem; font-weight: 500; text-align: center; justify-content: center; }
+  .ui.ui .fin-head > .hub-pills > button.active { font-weight: 600; }
+}
 .sa-hub-bar { display: flex; align-items: center; gap: 6px; padding: 10px 28px 2px; background: var(--band); color: var(--ink); flex: none; }
 .sa-hub-bar button { min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: 500 13.5px/1 'Prompt', 'Anuphan', system-ui, sans-serif; cursor: pointer; transition: background .15s, color .15s; }
 .sa-hub-bar button:hover { background: color-mix(in srgb, var(--page) 55%, transparent); }

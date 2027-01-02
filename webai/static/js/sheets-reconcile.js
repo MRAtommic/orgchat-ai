@@ -433,6 +433,18 @@ function exportPndExcel() {
 }
 
 // ได้ตามที่กรองอยู่ ส่วนแท็บที่ไม่มีตัวกรองจะได้ทั้งหมด
+function openFinanceMobileMenu(btn) {
+  const items = [
+    ['refresh-cw', 'อัปเดตข้อมูล', () => { if (typeof loadDashboardData === 'function') loadDashboardData(); }],
+  ];
+  const noticeHidden = $('expNotice')?.classList.contains('hidden');
+  if (noticeHidden !== false) {
+    items.push(['file-spreadsheet', 'ดาวน์โหลด Excel', () => { if (typeof downloadFullExcel === 'function') downloadFullExcel(); }]);
+  }
+  if (typeof openMenu === 'function') openMenu(btn, items);
+}
+window.openFinanceMobileMenu = openFinanceMobileMenu;
+
 function downloadFullExcel() {
   const rows = (['cat', 'pnd', 'trend'].includes(expTab) ? expItems : expShown).map(e => ({
     'วันที่': e.date, 'ประเภทเอกสาร': e.sheet_name, 'ร้านค้า': e.merchant, 'รายละเอียด': e.details, 'ผู้เบิก': e.line_sender_name, 'สถานะ': e.status,
