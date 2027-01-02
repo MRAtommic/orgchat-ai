@@ -868,10 +868,25 @@ async function openMeetingDetail(mid) {
     };
   }
   const canKanban = typeof _isModuleDisabled === 'function' ? !_isModuleDisabled('kanban') : true;
+  const actionItems = m.action_items || [];
+  const unpushedCount = actionItems.filter(a => !a.kanban_card_id).length;
+  const actionItemsHtml = actionItems.length ? `
+    ${canKanban && unpushedCount > 0 ? `<div style="margin-bottom:8px;display:flex;justify-content:flex-end"><button type="button" class="ui-btn main" onclick="openMeetingPushKanbanModal(${m.id})"><i data-lucide="kanban"></i>ส่งงานที่เหลือเข้า Kanban (${unpushedCount})</button></div>` : ''}
+    ${actionItems.map((a, idx) => `
+      <div class="ui-row wrap">
+        <span class="grow">
+          <b>${escHtml(a.task)}</b>
+          <small>${escHtml([a.assignee, a.due && `กำหนด ${a.due}`].filter(Boolean).join(' · '))}</small>
+        </span>
+        ${canKanban ? (a.kanban_card_id
+          ? `<span class="ui-tag ok" style="white-space:nowrap">ส่งเข้า Kanban แล้ว ✓</span>`
+          : `<button type="button" class="ui-btn" onclick="sendMeetingActionToKanban(this, ${m.id}, ${idx})"><i data-lucide="kanban"></i>ส่งเข้า Kanban</button>`
+        ) : ''}
+      </div>`).join('')}` : '';
   const form = openFormModal(m.title, `
     <small>${escHtml([m.meeting_date && shortDate(m.meeting_date), m.participants, `การมองเห็น: ${visLabel}`].filter(Boolean).join(' · '))}</small>
     ${part('สรุป', m.summary && `<div class="doc-text">${escHtml(m.summary)}</div>`)}
-    ${part('งานที่ต้องทำต่อ', (m.action_items || []).map(a => `<div class="ui-row wrap"><span class="grow"><b>${escHtml(a.task)}</b><small>${escHtml([a.assignee, a.due && `กำหนด ${a.due}`].filter(Boolean).join(' · '))}</small></span>${canKanban ? `<button type="button" class="ui-btn" onclick="sendMeetingActionToKanban(this, '${_jsq(a.task)}', '${_jsq(a.assignee || '')}', '${_jsq(a.due || '')}')"><i data-lucide="kanban"></i>ส่งเข้า Kanban</button>` : ''}</div>`).join(''))}
+    ${part('งานที่ต้องทำต่อ', actionItemsHtml)}
     ${m.transcript ? `<details><summary><b>คำพูดทั้งหมด</b></summary><div class="doc-text">${escHtml(m.transcript)}</div></details>` : ''}`,
   async () => {
     if (m.wiki_page_id && (state.isSuperAdmin || state.isOrgOwner || state.canViewKB)) {
@@ -884,28 +899,44 @@ async function openMeetingDetail(mid) {
   return form;
 }
 
-async function sendMeetingActionToKanban(btn, task, assignee, due) {
-  if (!task) return;
+async function sendMeetingActionToKanban(btn, mid, idx, boardId = null) {
   btn.disabled = true;
-  const prev = btn.textContent;
+  const prev = btn.innerHTML;
   btn.textContent = 'กำลังส่ง...';
   try {
-    const board = await apiFetch('/api/kanban');
-    const cols = (board && board.columns) || [];
-    if (!cols.length) throw new Error('ยังไม่มีคอลัมน์ในกระดานงาน');
-    await apiSend('/api/kanban/cards', 'POST', {
-      column_id: cols[0].id,
-      title: task,
-      assignee: assignee || '',
-      due_date: /^\d{4}-\d{2}-\d{2}$/.test(due || '') ? due : '',
-    });
-    btn.textContent = 'ส่งแล้ว ✓';
-    toast('เพิ่มงานเข้ากระดาน Kanban แล้ว', 'success');
+    const payload = { indices: [Number(idx)] };
+    if (boardId) payload.board_id = Number(boardId);
+    const res = await apiSend(`/api/meetings/${mid}/push-to-kanban`, 'POST', payload);
+    btn.outerHTML = '<span class="ui-tag ok" style="white-space:nowrap">ส่งเข้า Kanban แล้ว ✓</span>';
+    toast(res.created_count ? 'เพิ่มงานเข้ากระดาน Kanban แล้ว' : 'รายการนี้ถูกส่งเข้า Kanban แล้ว', 'success');
     if (typeof loadHomeMyKanbanTasks === 'function') loadHomeMyKanbanTasks();
   } catch (e) {
     toast(e.message || 'ส่งเข้า Kanban ไม่สำเร็จ', 'error');
-    btn.textContent = prev;
+    btn.innerHTML = prev;
     btn.disabled = false;
+  }
+}
+
+async function openMeetingPushKanbanModal(mid) {
+  try {
+    const bRes = await apiFetch('/api/kanban/boards');
+    const bData = await bRes.json();
+    const boards = bData.boards || [];
+    if (!boards.length) { toast('ยังไม่มีโปรเจกต์ Kanban ที่เข้าถึงได้', 'warning'); return; }
+    const opts = boards.map(b => `<option value="${b.id}">${escHtml(b.title)}${b.visibility === 'members' ? ' (ส่วนตัว)' : ''}</option>`).join('');
+    openFormModal('ส่งงานจากประชุมเข้า Kanban', `
+      <label>เลือกโปรเจกต์ปลายทาง
+        <select class="ui-input" name="board_id">${opts}</select>
+      </label>
+      <small>ระบบจะส่งเฉพาะรายการที่ยังไม่เคยส่งเข้า Kanban และแจ้งเตือนผู้รับผิดชอบอัตโนมัติ (ไม่สร้างการ์ดซ้ำ)</small>
+    `, async (v) => {
+      const res = await apiSend(`/api/meetings/${mid}/push-to-kanban`, 'POST', { board_id: Number(v.board_id) });
+      toast(`ส่งเข้า Kanban สำเร็จ ${res.created_count || 0} งาน` + (res.skipped ? ` (ข้าม ${res.skipped} รายการที่ส่งแล้ว)` : ''), 'success');
+      if (typeof loadHomeMyKanbanTasks === 'function') loadHomeMyKanbanTasks();
+      openMeetingDetail(mid);
+    }, { ok: 'ส่งเข้า Kanban' });
+  } catch (e) {
+    toast(e.message || 'โหลดรายการโปรเจกต์ไม่สำเร็จ', 'error');
   }
 }
 

@@ -1190,8 +1190,16 @@ try:
         except Exception as _we:
             logger.warning(f"[Autopilot] weekly digest error: {_we}")
 
+    def _scheduled_kanban_deadlines():
+        try:
+            import autopilot_service
+            autopilot_service.run_kanban_deadline_reminders()
+        except Exception as _ke:
+            logger.warning(f"[Autopilot] kanban deadline error: {_ke}")
+
     _scheduler.add_job(_scheduled_approval_escalation, 'interval', minutes=60, id='autopilot_escalation')
     _scheduler.add_job(_scheduled_weekly_digest, 'interval', minutes=30, id='autopilot_weekly_digest')
+    _scheduler.add_job(_scheduled_kanban_deadlines, 'cron', hour=8, minute=45, id='autopilot_kanban_deadlines')
 
 except ImportError:
     if not _skip_bg:

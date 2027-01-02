@@ -6197,6 +6197,7 @@ function renderChatMessages(shouldScroll = false) {
         ${m.id > 0 ? `<div class="acts">
           ${isBot ? '' : act('reply', 'ตอบ', `setReply(${m.id}, '${_jsq(name)}', '${_jsq(m.text)}')`)}
           ${canPin ? act('pin', m.is_pinned ? 'เลิกปักหมุด' : 'ปักหมุด', `toggleRoomMessagePin(${m.id})`) : ''}
+          ${m.text && !(state.disabledModules && state.disabledModules.has('kanban')) ? act('kanban', 'สร้างงาน Kanban', `openChatToKanbanModal('${type}', ${m.id})`) : ''}
           ${!isMe && !isBot && m.text ? act('calendar-plus', 'ให้ AI หางานในข้อความนี้', `extractActionItems(${m.id})`) : ''}
           ${isMe ? act('pencil', 'แก้ไข', `editChatMessage('${type}', ${m.id}, this.closest('.tm-msg'))`) + act('trash-2', 'ลบ', `deleteChatMessage('${type}', ${m.id}, this.closest('.tm-msg'))`) : ''}
         </div>` : ''}
@@ -6225,6 +6226,72 @@ function scrollToMessage(id) {
   if (!el) { toast('ไม่พบข้อความนี้ อาจอยู่ไกลเกินไป', 'info'); return; }
   el.scrollIntoView({ block: 'center' });
   el.focus();
+}
+
+async function openChatToKanbanModal(sourceType, msgId) {
+  const msg = (state.groupChat && state.groupChat.messages || []).find(x => Number(x.id) === Number(msgId));
+  const rawText = String((msg && msg.text) || '').trim();
+  const defaultTitle = (rawText.split('\n')[0] || 'งานจากแชททีม').trim().slice(0, 120);
+  try {
+    const [bRes, uRes] = await Promise.all([
+      apiFetch('/api/kanban/boards'),
+      apiFetch('/api/users/list'),
+    ]);
+    const bData = await bRes.json();
+    const uData = await uRes.json().catch(() => ({}));
+    const boards = bData.boards || [];
+    const users = uData.users || uData || [];
+    if (!boards.length) {
+      toast('ยังไม่มีโปรเจกต์ Kanban ที่เข้าถึงได้', 'warning');
+      return;
+    }
+    const boardOpts = boards.map(b => `<option value="${b.id}">${escHtml(b.title)}${b.visibility === 'members' ? ' (ส่วนตัว)' : ''}</option>`).join('');
+    const userOpts = `<option value="">-- ยังไม่ระบุ --</option>` + (Array.isArray(users) ? users.map(u => {
+      const uname = u.username || u;
+      const dname = u.display_name || uname;
+      return `<option value="${escHtml(uname)}">${escHtml(dname)}</option>`;
+    }).join('') : '');
+
+    openFormModal('สร้างงาน Kanban จากข้อความแชท', `
+      <label>ชื่องาน<input class="ui-input" name="title" required maxlength="200" value="${escHtml(defaultTitle)}"></label>
+      <div class="ui-form half">
+        <label>โปรเจกต์ / บอร์ด<select class="ui-input" name="board_id">${boardOpts}</select></label>
+        <label>ผู้รับผิดชอบ<select class="ui-input" name="assignee">${userOpts}</select></label>
+      </div>
+      <div class="ui-form half">
+        <label>กำหนดส่ง<input class="ui-input" type="date" name="due_date"></label>
+        <label>ความสำคัญ
+          <select class="ui-input" name="priority">
+            <option value="medium" selected>ปกติ</option>
+            <option value="high">สำคัญมาก</option>
+            <option value="low">ไม่ด่วน</option>
+          </select>
+        </label>
+      </div>
+      <label>รายละเอียดเพิ่มเติม<textarea class="ui-input" name="description" rows="2" placeholder="ระบบจะแนบข้อความต้นทางให้อัตโนมัติ"></textarea></label>
+    `, async (v) => {
+      const r = await apiFetch('/api/kanban/from-message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source_type: sourceType === 'dm' ? 'dm' : 'room',
+          message_id: Number(msgId),
+          board_id: Number(v.board_id),
+          title: v.title,
+          assignee: v.assignee || '',
+          due_date: v.due_date || '',
+          priority: v.priority || 'medium',
+          description: v.description || '',
+        }),
+      });
+      const res = await r.json();
+      if (!r.ok || !res.ok) throw new Error(res.error || 'สร้างงานไม่สำเร็จ');
+      toast('สร้างงานเข้า Kanban แล้ว' + (v.assignee ? ' พร้อมแจ้งเตือนผู้รับผิดชอบ' : ''), 'success');
+      if (typeof loadHomeMyKanbanTasks === 'function') loadHomeMyKanbanTasks();
+    }, { ok: 'สร้างการ์ดงาน' });
+  } catch (e) {
+    toast(e.message || 'เปิดหน้าต่างสร้างงานไม่สำเร็จ', 'error');
+  }
 }
 
 function updateChatBadge() {

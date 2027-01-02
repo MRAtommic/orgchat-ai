@@ -2053,6 +2053,135 @@ def kanban_add_card():
     return jsonify({"ok": True, "id": card_id})
 
 
+@social_bp.route("/api/kanban/from-message", methods=["POST"])
+@login_required
+@_limiter.limit("30 per minute")
+def kanban_create_from_chat_message():
+    """1-Click Chat-to-Kanban: สร้างการ์ดงานจากข้อความในแชททีม (กลุ่มหรือ DM) พร้อมตรวจสิทธิ์ห้อง/องค์กร 100%"""
+    org_id = get_current_org_id()
+    current_user = session.get("user", "System")
+    is_adm = _is_kanban_board_admin(org_id, current_user)
+    if not database.kanban_can_create_card(org_id, current_user, is_admin_override=is_adm):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เพิ่มการ์ดงานในกระดานนี้"}), 403
+
+    data = request.get_json(silent=True) or {}
+    source_type = str(data.get("source_type") or "").strip().lower()
+    if source_type not in ("room", "dm", "group"):
+        return jsonify({"ok": False, "error": "source_type ต้องเป็น room หรือ dm"}), 400
+    try:
+        msg_id = int(data.get("message_id"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "message_id ไม่ถูกต้อง"}), 400
+
+    # Verify message belongs to current org AND requester has access to that conversation
+    source_text = ""
+    source_sender = ""
+    source_label = ""
+    conn = database._get_conn()
+    try:
+        if source_type in ("room", "group"):
+            row = conn.execute(
+                """SELECT m.text, m.username, r.id, r.name, COALESCE(r.organization_id, 1)
+                   FROM room_messages m
+                   JOIN chat_rooms r ON r.id = m.room_id
+                   WHERE m.id = ?""",
+                (msg_id,),
+            ).fetchone()
+            if not row or int(row[4] or 0) != int(org_id):
+                return jsonify({"ok": False, "error": "ไม่พบข้อความในองค์กรนี้"}), 404
+            mem = conn.execute(
+                "SELECT 1 FROM room_members WHERE room_id = ? AND LOWER(username) = LOWER(?)",
+                (row[2], current_user),
+            ).fetchone()
+            if not mem and not is_adm:
+                return jsonify({"ok": False, "error": "คุณไม่ได้เป็นสมาชิกห้องแชทนี้"}), 403
+            source_text = (row[0] or "").strip()
+            source_sender = (row[1] or "").strip()
+            source_label = f"ห้อง {row[3] or 'แชททีม'}"
+        else:
+            row = conn.execute(
+                """SELECT text, sender, recipient, COALESCE(organization_id, 1)
+                   FROM private_messages WHERE id = ?""",
+                (msg_id,),
+            ).fetchone()
+            if not row or int(row[3] or 0) != int(org_id):
+                return jsonify({"ok": False, "error": "ไม่พบข้อความส่วนตัวในองค์กรนี้"}), 404
+            me_low = current_user.lower()
+            if me_low not in ((row[1] or "").lower(), (row[2] or "").lower()):
+                return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงข้อความส่วนตัวนี้"}), 403
+            source_text = (row[0] or "").strip()
+            source_sender = (row[1] or "").strip()
+            source_label = f"แชทส่วนตัวกับ {row[2] if (row[1] or '').lower() == me_low else row[1]}"
+    finally:
+        conn.close()
+
+    # Resolve target board & column with access check
+    board_id = data.get("board_id")
+    col_id = data.get("column_id")
+    col_obj = None
+    if col_id:
+        try:
+            col_obj = database.kanban_get_column(int(col_id), org_id=org_id)
+        except (TypeError, ValueError):
+            col_obj = None
+        if not _check_column_board_access(col_obj, org_id, user=current_user):
+            return jsonify({"ok": False, "error": "ไม่มีสิทธิ์เข้าถึงคอลัมน์หรือโปรเจกต์ที่เลือก"}), 403
+    else:
+        try:
+            bid_int = int(board_id) if board_id else None
+        except (TypeError, ValueError):
+            bid_int = None
+        if bid_int:
+            bmeta = database.kanban_get_board_meta(bid_int, org_id=org_id)
+            if not bmeta or not database.kanban_can_view_board(bmeta, current_user, is_admin_override=is_adm):
+                return jsonify({"ok": False, "error": "ไม่มีสิทธิ์เข้าถึงโปรเจกต์ที่เลือก"}), 403
+        cols = database.kanban_get_board(org_id, board_id=bid_int) or []
+        if not cols:
+            return jsonify({"ok": False, "error": "ไม่พบคอลัมน์ในกระดานงาน"}), 400
+        col_obj = cols[0]
+
+    raw_title = str(data.get("title") or "").strip()
+    if not raw_title:
+        first_line = source_text.splitlines()[0].strip() if source_text else "งานจากแชททีม"
+        raw_title = first_line[:120]
+    raw_desc = str(data.get("description") or "").strip()
+    trace_note = f"[สร้างจาก{source_label} · ผู้ส่ง: {source_sender}]"
+    if source_text and source_text not in raw_desc:
+        full_desc = f"{raw_desc}\n\n{trace_note}\n{source_text}".strip() if raw_desc else f"{trace_note}\n{source_text}"
+    else:
+        full_desc = f"{raw_desc}\n\n{trace_note}".strip() if raw_desc else trace_note
+
+    assignees_raw = data.get("assignee", "")
+    assignee_list = [a.strip() for a in str(assignees_raw).split(",") if a.strip()]
+    priority = str(data.get("priority") or "medium").strip().lower()
+    if priority not in ("low", "medium", "high"):
+        priority = "medium"
+    due_date = str(data.get("due_date") or "").strip()[:10]
+
+    card_id = database.kanban_add_card(
+        column_id=int(col_obj["id"]),
+        title=raw_title[:200],
+        description=full_desc[:2000],
+        priority=priority,
+        assignee=",".join(assignee_list),
+        due_date=due_date,
+        created_by=current_user,
+    )
+    if assignee_list:
+        _notify_kanban_assignees(
+            assignee_list,
+            org_id=org_id,
+            assigner=current_user,
+            title=raw_title[:200],
+            column_title=col_obj.get("title") or "รอทำ",
+            due_date=due_date,
+            priority=priority,
+            is_new=True,
+        )
+    socketio.emit("kanban_update", {}, room="kanban_board")
+    return jsonify({"ok": True, "id": card_id, "column_id": int(col_obj["id"]), "title": raw_title[:200]})
+
+
 @social_bp.route("/api/kanban/cards/<int:card_id>", methods=["PUT"])
 @login_required
 def kanban_update_card(card_id):

@@ -637,3 +637,131 @@ def run_weekly_executive_digest(
             logger.warning(f"[Autopilot] weekly digest failed org={oid}: {e}", exc_info=True)
 
     return {"ok": True, "sent_orgs": sent_orgs, "results": results}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 3. Kanban Deadline Reminders (Due Tomorrow / Today / Overdue — Privacy-Safe)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def run_kanban_deadline_reminders(
+    org_id: int | None = None,
+    now: datetime | None = None,
+    force: bool = False,
+    push_fn=None,
+) -> dict:
+    """Send deduped daily Kanban deadline alerts (due tomorrow, today, overdue).
+    Strictly respects private board membership ('members' boards NEVER notify non-members)."""
+    now_bkk = _now_bkk(now)
+    today_d = now_bkk.date()
+    today_str = today_d.strftime("%Y-%m-%d")
+    tmrw_str = (today_d + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    org_ids = [int(org_id)] if org_id else [int(o["id"]) for o in (database.get_all_orgs_with_stats() or [])]
+    sent_count = 0
+    events: list[dict] = []
+
+    for oid in org_ids:
+        try:
+            disabled = set(org_security.get_disabled_modules(oid) or [])
+            if "kanban" in disabled:
+                continue
+            cfg = autopilot_db.get_settings(oid)
+            if not force and not cfg.get("remind_kanban_deadline", True):
+                continue
+
+            conn = database._get_conn()
+            try:
+                if not _table_exists(conn, "kanban_cards"):
+                    continue
+                rows = conn.execute(
+                    """SELECT c.id, c.title, c.assignee, c.due_date, c.priority, c.is_done, c.created_by,
+                              col.title AS col_title, col.board_id
+                       FROM kanban_cards c
+                       JOIN kanban_columns col ON c.column_id = col.id
+                       WHERE col.org_id = ? AND COALESCE(c.is_done, 0) = 0
+                         AND c.due_date IS NOT NULL AND TRIM(c.due_date) != ''""",
+                    (oid,),
+                ).fetchall()
+            finally:
+                conn.close()
+
+            if not rows:
+                continue
+
+            board_cache: dict[int, dict | None] = {}
+            admins = _org_admin_and_owner_usernames(oid)
+            names = _display_map(oid)
+
+            for cid, title, assignee_raw, due_raw, priority, is_done, created_by, col_title, bid in rows:
+                if is_done or _is_done_column(col_title):
+                    continue
+                d10 = str(due_raw or "").strip()[:10]
+                if len(d10) != 10:
+                    continue
+                if d10 == tmrw_str:
+                    bucket = "due_tomorrow"
+                elif d10 == today_str:
+                    bucket = "due_today"
+                elif d10 < today_str:
+                    bucket = "overdue"
+                else:
+                    continue
+
+                bid_int = int(bid or 0)
+                if bid_int not in board_cache:
+                    board_cache[bid_int] = database.kanban_get_board_meta(bid_int, org_id=oid) if bid_int else None
+                bmeta = board_cache[bid_int] or {"visibility": "org", "title": "งานทั่วไป", "members": [], "created_by": ""}
+                btitle = bmeta.get("title") or "งานทั่วไป"
+                is_private = (bmeta.get("visibility") or "org") == "members"
+
+                assignees = [a.strip() for a in str(assignee_raw or "").split(",") if a.strip()]
+                candidate_targets: list[str] = list(assignees)
+                if bucket == "overdue":
+                    if created_by and created_by != "System":
+                        candidate_targets.append(created_by)
+                    if not is_private:
+                        candidate_targets.extend(admins)
+
+                # Filter strictly to active members allowed to view this board (NO private board leak!)
+                targets = []
+                seen = set()
+                for u in candidate_targets:
+                    ul = u.lower()
+                    if ul in seen:
+                        continue
+                    if not database.is_org_member_active(oid, u):
+                        continue
+                    if is_private and not database.kanban_can_view_board(bmeta, u, is_admin_override=False):
+                        continue
+                    seen.add(ul)
+                    targets.append(u)
+
+                if not targets:
+                    continue
+
+                t_key = f"card:{cid}:{bucket}"
+                if not force and not autopilot_db.claim_dispatch_slot(oid, "kanban_deadline", t_key, today_str):
+                    continue
+
+                who_txt = ", ".join(names.get(a.lower(), a) for a in assignees) if assignees else "ยังไม่ระบุ"
+                if bucket == "due_tomorrow":
+                    n_title = f"งาน Kanban ใกล้ครบกำหนดพรุ่งนี้ ({d10})"
+                    n_msg = f"[{btitle}] {title} · ผู้รับผิดชอบ: {who_txt}"
+                elif bucket == "due_today":
+                    n_title = f"งาน Kanban ครบกำหนดวันนี้ ({d10})"
+                    n_msg = f"[{btitle}] {title} · สถานะ: {col_title}"
+                else:
+                    n_title = f"งาน Kanban เลยกำหนด (ครบ {d10})"
+                    n_msg = f"[{btitle}] {title} · ผู้รับผิดชอบ: {who_txt} · สถานะ: {col_title}"
+
+                delivered = _dispatch_user_alert(
+                    oid, targets, "system", n_title, n_msg, link="#kanban", push_fn=push_fn,
+                )
+                if delivered:
+                    sent_count += 1
+                    events.append({"org_id": oid, "card_id": cid, "bucket": bucket, "recipients": delivered})
+        except Exception as e:
+            logger.warning(f"[Autopilot] kanban deadline reminder err org={oid}: {e}", exc_info=True)
+
+    return {"ok": True, "sent_cards": sent_count, "events": events}
+

@@ -836,19 +836,148 @@ ACTION_ITEMS:
         "visibility": visibility,
     })
 
-    # สร้าง action items เป็น Kanban cards (ถ้ามี)
-    if action_items:
-        try:
-            boards = database.kanban_get_board(org_id) if hasattr(database, 'kanban_get_board') else None
-            # พยายามหา column "To Do" หรือ column แรก
-            board_data = database.kanban_get_or_create_board(org_id) if hasattr(database, 'kanban_get_or_create_board') else None
-        except Exception:
-            pass  # ไม่ critical
-
     database.log_event(f"Meeting notes created: '{title}'", user=_user(), org_id=org_id)
 
     meeting = database.meeting_note_get(mid, org_id)
     return jsonify({"ok": True, "id": mid, "meeting": meeting})
+
+
+@features_bp.route("/api/meetings/<int:mid>/push-to-kanban", methods=["POST"])
+@login_required
+@_limiter.limit("30 per minute")
+def meeting_push_to_kanban(mid):
+    """ส่ง Action Items จากบันทึกการประชุมเข้า Kanban พร้อมเก็บ kanban_card_id กันส่งซ้ำ"""
+    import re as _re
+    from routes.social import _is_kanban_board_admin, _notify_kanban_assignees
+    org_id = _org()
+    me, is_adm, is_owner = _meeting_viewer_flags(org_id)
+    m = database.meeting_note_get(mid, org_id)
+    if not m:
+        return jsonify({"ok": False, "error": "ไม่พบรายการประชุม"}), 404
+    if not database.meeting_note_can_view(m, viewer=me, is_admin=is_adm, is_owner=is_owner):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงบันทึกการประชุมนี้"}), 403
+
+    is_kb_adm = _is_kanban_board_admin(org_id, me)
+    if not database.kanban_can_create_card(org_id, me, is_admin_override=is_kb_adm):
+        return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์สร้างการ์ดงานใน Kanban"}), 403
+
+    data = request.get_json(silent=True) or {}
+    board_id = data.get("board_id")
+    col_id = data.get("column_id")
+    indices = data.get("indices")  # optional list[int]; None = push all unpushed items
+
+    col_obj = None
+    if col_id:
+        try:
+            col_obj = database.kanban_get_column(int(col_id), org_id=org_id)
+        except (TypeError, ValueError):
+            col_obj = None
+        if not col_obj:
+            return jsonify({"ok": False, "error": "ไม่พบคอลัมน์ที่เลือก"}), 404
+        bmeta = database.kanban_get_board_meta(int(col_obj.get("board_id") or 0), org_id=org_id)
+        if bmeta and not database.kanban_can_view_board(bmeta, me, is_admin_override=is_kb_adm):
+            return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงโปรเจกต์ที่เลือก"}), 403
+    else:
+        bid_int = None
+        if board_id:
+            try:
+                bid_int = int(board_id)
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "board_id ไม่ถูกต้อง"}), 400
+            bmeta = database.kanban_get_board_meta(bid_int, org_id=org_id)
+            if not bmeta or not database.kanban_can_view_board(bmeta, me, is_admin_override=is_kb_adm):
+                return jsonify({"ok": False, "error": "คุณไม่มีสิทธิ์เข้าถึงโปรเจกต์ที่เลือก"}), 403
+        cols = database.kanban_get_board(org_id, board_id=bid_int) or []
+        if not cols:
+            return jsonify({"ok": False, "error": "ไม่พบคอลัมน์ในกระดานงาน"}), 400
+        col_obj = cols[0]
+
+    items = list(m.get("action_items") or [])
+    if not items:
+        return jsonify({"ok": False, "error": "บันทึกการประชุมนี้ยังไม่มีรายการ Action Items"}), 400
+
+    # Map display_name / username -> canonical username in this org for notifications
+    member_lookup = {}
+    for mem in (database.get_org_members(org_id) or []):
+        u = (mem.get("username") or "").strip()
+        if u:
+            member_lookup[u.lower()] = u
+            dn = (mem.get("display_name") or "").strip()
+            if dn:
+                member_lookup[dn.lower()] = u
+
+    selected_idx = set(int(i) for i in indices) if isinstance(indices, list) else set(range(len(items)))
+    created_cards = []
+    skipped = 0
+    changed = False
+
+    for idx, raw_item in enumerate(items):
+        if idx not in selected_idx:
+            continue
+        item = dict(raw_item) if isinstance(raw_item, dict) else {"task": str(raw_item)}
+        if item.get("kanban_card_id"):
+            skipped += 1
+            continue
+        task_title = str(item.get("task") or "").strip()
+        if not task_title:
+            continue
+        raw_assignee = str(item.get("assignee") or "").strip()
+        matched_assignees = []
+        if raw_assignee:
+            for token in raw_assignee.split(","):
+                tk = token.strip()
+                if not tk:
+                    continue
+                resolved = member_lookup.get(tk.lower())
+                if resolved:
+                    matched_assignees.append(resolved)
+        due_raw = str(item.get("due") or "").strip()
+        due_date = due_raw[:10] if _re.match(r"^\d{4}-\d{2}-\d{2}", due_raw) else ""
+        desc = f"[จากบันทึกประชุม: {m.get('title') or ''} ({m.get('meeting_date') or ''})]"
+        if raw_assignee and not matched_assignees:
+            desc += f"\nผู้รับผิดชอบที่ระบุ: {raw_assignee}"
+
+        card_id = database.kanban_add_card(
+            column_id=int(col_obj["id"]),
+            title=task_title[:200],
+            description=desc,
+            priority="medium",
+            assignee=",".join(matched_assignees),
+            due_date=due_date,
+            created_by=me,
+        )
+        item["kanban_card_id"] = int(card_id)
+        item["kanban_board_id"] = int(col_obj.get("board_id") or 0)
+        items[idx] = item
+        changed = True
+        created_cards.append({"index": idx, "card_id": int(card_id), "title": task_title[:200]})
+        if matched_assignees:
+            _notify_kanban_assignees(
+                matched_assignees,
+                org_id=org_id,
+                assigner=me,
+                title=task_title[:200],
+                column_title=col_obj.get("title") or "รอทำ",
+                due_date=due_date,
+                priority="medium",
+                is_new=True,
+            )
+
+    if changed:
+        database.meeting_note_update(mid, org_id, {"action_items": items})
+        try:
+            from routes.shared import socketio as _sio
+            _sio.emit("kanban_update", {}, room="kanban_board")
+        except Exception:
+            pass
+
+    return jsonify({
+        "ok": True,
+        "created": created_cards,
+        "created_count": len(created_cards),
+        "skipped": skipped,
+        "action_items": items,
+    })
 
 
 @features_bp.route("/api/meetings/<int:mid>/save-to-wiki", methods=["POST"])
