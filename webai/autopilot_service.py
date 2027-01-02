@@ -886,6 +886,7 @@ def run_sales_followup_reminders(
 
     org_ids = [int(org_id)] if org_id else [int(o["id"]) for o in (database.get_all_orgs_with_stats() or [])]
     sent_quotes = 0
+    sent_invoices = 0
     sent_deals = 0
     events: list[dict] = []
 
@@ -917,9 +918,33 @@ def run_sales_followup_reminders(
                             continue
                         n_title = f"ใบเสนอราคาใกล้หมดอายุ ({qno})"
                         n_msg = f"ลูกค้า {cust} ยอด ฿{float(total or 0):,.2f} หมดอายุวันที่ {str(vu)[:10]} — ติดตามลูกค้าเพื่อปิดการขาย"
-                        if _dispatch_user_alert(oid, targets, "system", n_title, n_msg, link="#quotation", push_fn=push_fn):
+                        if _dispatch_user_alert(oid, targets, "quotation", n_title, n_msg, link="#quotation", push_fn=push_fn):
                             sent_quotes += 1
                             events.append({"org_id": oid, "kind": "quote_expiry", "id": qid, "recipients": targets})
+
+                    # 1b) Overdue unpaid invoices (type='invoice', status not paid/cancelled, valid_until < today)
+                    iv_rows = conn.execute(
+                        """SELECT id, quotation_no, customer_name, total, COALESCE(paid_amount, 0), valid_until, created_by
+                           FROM quotations
+                           WHERE org_id = ? AND type = 'invoice'
+                             AND LOWER(COALESCE(status, '')) NOT IN ('paid', 'cancelled', 'rejected')
+                             AND valid_until IS NOT NULL AND TRIM(valid_until) != ''
+                             AND substr(valid_until, 1, 10) < ?""",
+                        (oid, today_str),
+                    ).fetchall()
+                    finance_holders = _perm_holders_in_org(oid, "can_view_financial") or sales_holders
+                    for iid, ino, cust, total, paid_amt, due_v, created_by in iv_rows:
+                        targets = list(dict.fromkeys(([created_by] if (created_by and database.is_org_member_active(oid, created_by)) else []) + finance_holders[:3]))
+                        if not targets:
+                            continue
+                        if not force and not autopilot_db.claim_dispatch_slot(oid, "sales_invoice_overdue", f"iv:{iid}", today_str):
+                            continue
+                        rem = max(0.0, float(total or 0) - float(paid_amt or 0))
+                        n_title = f"ใบแจ้งหนี้เกินกำหนดชำระ ({ino})"
+                        n_msg = f"ลูกค้า {cust} ค้างชำระ ฿{rem:,.2f} (ครบกำหนด {str(due_v)[:10]}) — กรุณาติดตามยอดชำระ"
+                        if _dispatch_user_alert(oid, targets, "invoice", n_title, n_msg, link="#quotation", push_fn=push_fn):
+                            sent_invoices += 1
+                            events.append({"org_id": oid, "kind": "invoice_overdue", "id": iid, "recipients": targets})
 
                 # 2) Open CRM deals reaching next_followup_date
                 if "crm" not in disabled and _table_exists(conn, "crm_deals"):
@@ -943,7 +968,7 @@ def run_sales_followup_reminders(
                                 continue
                             n_title = f"ถึงวันนัดติดตามลูกค้า CRM ({str(fdate)[:10]})"
                             n_msg = f"ดีล: {title} (มูลค่า ฿{float(val or 0):,.0f}, ขั้น: {stage})"
-                            if _dispatch_user_alert(oid, targets, "system", n_title, n_msg, link="#crm", push_fn=push_fn):
+                            if _dispatch_user_alert(oid, targets, "crm", n_title, n_msg, link="#crm", push_fn=push_fn):
                                 sent_deals += 1
                                 events.append({"org_id": oid, "kind": "crm_followup", "id": did, "recipients": targets})
             finally:
@@ -951,7 +976,7 @@ def run_sales_followup_reminders(
         except Exception as e:
             logger.warning(f"[Autopilot] sales reminder err org={oid}: {e}", exc_info=True)
 
-    return {"ok": True, "sent_quotes": sent_quotes, "sent_deals": sent_deals, "events": events}
+    return {"ok": True, "sent_quotes": sent_quotes, "sent_invoices": sent_invoices, "sent_deals": sent_deals, "events": events}
 
 
 

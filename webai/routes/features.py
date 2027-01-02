@@ -220,6 +220,52 @@ def quotation_record_payment_route(qid):
     except ValueError as ve:
         return jsonify({"ok": False, "error": str(ve)}), 400
     database.log_event(f"Recorded payment ฿{amt:,.2f} on doc #{qid}", user=_user(), org_id=org_id)
+    # Notify org admins / finance / document creator on payment recorded
+    try:
+        import notification_db
+        from routes.shared import send_push_notification, can_access_financial
+        from routes.line_webhook import send_line_push_notification
+        doc = database.quotation_get(qid, org_id) or {}
+        doc_no = doc.get("quotation_no") or f"#{qid}"
+        customer = doc.get("customer_name") or "ลูกค้า"
+        total_amt = float(doc.get("total") or 0)
+        paid_amt = float(res.get("paid_amount") or doc.get("paid_amount") or amt)
+        is_full = str(res.get("status") or doc.get("status") or "").lower() == "paid"
+        actor = _user()
+        actor_prof = database.get_user_profile(actor, org_id=org_id) or {}
+        actor_name = actor_prof.get("display_name") or actor
+        n_title = f"รับชำระเงินครบแล้ว ({doc_no})" if is_full else f"รับชำระเงินบางส่วน ({doc_no})"
+        n_body = f"ลูกค้า {customer} · รับชำระ ฿{amt:,.2f} (รวม ฿{paid_amt:,.2f}/฿{total_amt:,.2f}) · โดย {actor_name}"
+        targets = []
+        seen = {(actor or "").lower()}
+        for m in (database.get_org_members(org_id) or []):
+            u = (m.get("username") or "").strip()
+            if not u or u.lower() in seen:
+                continue
+            if m.get("role") == "admin" or can_access_financial(org_id, u):
+                seen.add(u.lower())
+                targets.append(u)
+        creator = (doc.get("created_by") or "").strip()
+        if creator and creator.lower() not in seen and database.is_org_member(org_id, creator):
+            targets.append(creator)
+        for t in targets[:10]:
+            notification_db.add_notification(t, "invoice", n_title, n_body, link="#quotation", org_id=org_id)
+            try:
+                send_push_notification(t, n_title, n_body, url="/#quotation")
+            except Exception:
+                pass
+            if is_full:
+                try:
+                    threading.Thread(
+                        target=send_line_push_notification,
+                        args=(t, f"💰 {n_title}", n_body),
+                        kwargs={"org_id": org_id},
+                        daemon=True,
+                    ).start()
+                except Exception:
+                    pass
+    except Exception as _pne:
+        logger.debug(f"quotation_record_payment notify skipped: {_pne}")
     return jsonify({"ok": True, **res})
 
 
@@ -1709,6 +1755,45 @@ def salary_cert_create_api():
         )
     except Exception:
         pass
+
+    # Notify target employee (if matched to an org member) via In-App + Web Push + LINE
+    try:
+        import notification_db
+        from routes.shared import send_push_notification
+        from routes.line_webhook import send_line_push_notification
+        emp_u = str(data.get("employee_username") or data.get("username") or "").strip()
+        emp_name_in = str(cert.get("employee_name") or "").strip()
+        target_member = None
+        org_members = database.get_org_members(org_id) or []
+        if emp_u:
+            for m in org_members:
+                if str(m.get("username") or "").lower() == emp_u.lower():
+                    target_member = m["username"]
+                    break
+        if not target_member and emp_name_in:
+            low_name = emp_name_in.lower()
+            for m in org_members:
+                u = m.get("username") or ""
+                d = (m.get("display_name") or "").strip().lower()
+                if d and d == low_name:
+                    target_member = u
+                    break
+        if target_member and target_member.lower() != (me or "").lower():
+            issuer_prof = database.get_user_profile(me, org_id=org_id) or {}
+            issuer_name = issuer_prof.get("display_name") or me
+            doc_no = cert.get("doc_no") or ""
+            n_title = "ออกหนังสือรับรองเงินเดือนแล้ว"
+            n_body = f"เลขที่ {doc_no} สำหรับ {emp_name_in or target_member} · ออกโดย {issuer_name}"
+            notification_db.add_notification(target_member, "salary_cert", n_title, n_body, link="#salary-cert", org_id=org_id)
+            send_push_notification(target_member, n_title, n_body, url="/#salary-cert")
+            threading.Thread(
+                target=send_line_push_notification,
+                args=(target_member, "📄 หนังสือรับรองเงินเดือนพร้อมแล้ว", n_body),
+                kwargs={"org_id": org_id},
+                daemon=True,
+            ).start()
+    except Exception as _sne:
+        logger.debug(f"salary_cert_create notify skipped: {_sne}")
 
     return jsonify({
         "ok": True,

@@ -118,7 +118,23 @@
 @keyframes vo-think { 50% { transform: translateY(-16px); } }
 @keyframes vo-talk { from { height: 14px; } to { height: 78px; } }
 .ui #voiceCallStatusText { color: var(--muted); }
-.ui #voiceTranscriptText { --fs: 1.375rem; width: 100%; max-width: 620px; height: 6.2em; margin: 12px 0 auto; overflow-y: auto; line-height: 1.5; overflow-wrap: anywhere; }
+.ui #voiceTranscriptText {
+  --fs: 1.25rem;
+  width: 100%;
+  max-width: 620px;
+  min-height: 4.5em;
+  max-height: 30dvh;
+  margin: 12px 0 auto;
+  padding: 6px 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .28) transparent;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.ui #voiceTranscriptText::-webkit-scrollbar { width: 4px; }
+.ui #voiceTranscriptText::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(255, 255, 255, .28); }
+.ui #voiceTranscriptText::-webkit-scrollbar-track { background: transparent; }
 .voice .call-keys { gap: 32px; margin-top: 20px; }
 
 /* ── ชวนอัปเกรด ─────────────────────────────────────────── */

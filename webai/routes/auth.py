@@ -785,6 +785,44 @@ def line_link_magic():
             return render_login_page(token, error="ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้องค่ะ")
 
 
+def _notify_org_admins_member_joined(org_id: int, username: str, role: str = "member", dept: str = "", via_label: str = "ลิงก์เชิญ"):
+    """Notify org admins (In-App + Web Push + LINE) when a new member joins the organization."""
+    if not org_id or not username:
+        return
+    try:
+        import notification_db
+        from routes.shared import send_push_notification
+        from routes.line_webhook import send_line_push_notification
+        prof = database.get_user_profile(username, org_id=org_id) or {}
+        member_name = prof.get("display_name") or username
+        role_th = "ผู้ดูแล" if str(role or "").lower() == "admin" else "สมาชิก"
+        dept_part = f" · แผนก {dept}" if str(dept or "").strip() else ""
+        n_title = "สมาชิกใหม่เข้าร่วมองค์กร"
+        n_body = f"{member_name} เข้าร่วมองค์กรผ่าน{via_label} (สิทธิ์: {role_th}{dept_part})"
+        org_members = database.get_org_members(org_id) or []
+        admins = [
+            m["username"] for m in org_members
+            if m.get("role") == "admin" and str(m.get("username") or "").lower() != username.lower()
+        ]
+        for adm in admins[:10]:
+            notification_db.add_notification(adm, "member", n_title, n_body, link="#org", org_id=org_id)
+            try:
+                send_push_notification(adm, n_title, n_body, url="/#org")
+            except Exception:
+                pass
+            try:
+                threading.Thread(
+                    target=send_line_push_notification,
+                    args=(adm, "👋 สมาชิกใหม่เข้าร่วมองค์กร", n_body),
+                    kwargs={"org_id": org_id},
+                    daemon=True,
+                ).start()
+            except Exception:
+                pass
+    except Exception as _jne:
+        logger.debug(f"_notify_org_admins_member_joined skipped: {_jne}")
+
+
 def _auto_join_whitelisted_orgs(username: str, email: str) -> tuple[int, str | None]:
     """Auto-join a user into ALL organizations where their email is whitelisted (multi-org safe).
     Returns (joined_count, error_if_all_blocked).
@@ -822,6 +860,7 @@ def _auto_join_whitelisted_orgs(username: str, email: str) -> tuple[int, str | N
                 joined += 1
                 existing_ids.add(worg_id)
                 logger.info(f"[WhitelistAutoJoin] user='{username}' joined org={worg_id} (role={wrole})")
+                _notify_org_admins_member_joined(worg_id, username, role=wrole, via_label="อีเมลที่อนุมัติไว้")
             elif reason == "quota_exceeded":
                 last_quota_err = "องค์กรนี้มีสมาชิกเต็มโควต้าแล้ว กรุณาติดต่อผู้ดูแลองค์กรเพื่อขอสิทธิ์"
         except Exception as we:
@@ -2260,8 +2299,27 @@ def update_org_member_role(username):
     if username == me:
         session["org_role"] = new_role
 
-    from routes.shared import notify_user_permissions_updated
+    from routes.shared import notify_user_permissions_updated, send_push_notification
     notify_user_permissions_updated(username, org_id, reason="role_updated")
+    if username.lower() != (me or "").lower():
+        try:
+            import notification_db
+            from routes.line_webhook import send_line_push_notification
+            actor_prof = database.get_user_profile(me, org_id=org_id) or {}
+            actor_name = actor_prof.get("display_name") or me
+            role_th = "ผู้ดูแลองค์กร (Admin)" if new_role == "admin" else "สมาชิกทั่วไป (Member)"
+            n_title = "มีการเปลี่ยนแปลงสิทธิ์ในองค์กร"
+            n_body = f"{actor_name} เปลี่ยนตำแหน่งของคุณเป็น {role_th}"
+            notification_db.add_notification(username, "role", n_title, n_body, link="#org", org_id=org_id)
+            send_push_notification(username, n_title, n_body, url="/#org")
+            threading.Thread(
+                target=send_line_push_notification,
+                args=(username, "🛡️ อัปเดตสิทธิ์การใช้งาน", n_body),
+                kwargs={"org_id": org_id},
+                daemon=True,
+            ).start()
+        except Exception as _rne:
+            logger.debug(f"update_org_member_role notify skipped: {_rne}")
     database.log_event(f"Role updated for {username} -> {new_role} by {me}", user=me, org_id=org_id)
     return jsonify({"ok": True, "username": username, "role": new_role})
 
@@ -3028,6 +3086,7 @@ def join_org_by_token_route():
         get_client_ip(),
         org_id,
     )
+    _notify_org_admins_member_joined(org_id, me, role=role, dept=dept, via_label="ลิงก์เชิญ / QR")
     
     # role ในคำเชิญคือสิทธิ์ในองค์กร ห้ามใส่ session["role"] เพราะนั่นคือสิทธิ์ผู้ดูแลทั้งระบบ
     session["org_id"] = org_id

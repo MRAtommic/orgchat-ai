@@ -146,7 +146,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=29')
+        navigator.workerRegistration = navigator.serviceWorker.register('/sw.js?v=30')
           .then(reg => console.log('PWA Service Worker registered:', reg.scope))
           .catch(err => console.error('PWA Service Worker registration failed:', err));
       });
@@ -226,7 +226,7 @@
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
   <link rel="stylesheet" href="/static/css/page.css?v=20270101k" />
-  <link rel="stylesheet" href="/static/css/overlays.css?v=sc2026f" />
+  <link rel="stylesheet" href="/static/css/overlays.css?v=20270102c" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
   <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
@@ -1681,9 +1681,10 @@
             <div class="ui-tabs" id="notifFilterBar">
               <button type="button" class="active" onclick="setNotificationFilter('all')" data-filter="all">ทั้งหมด</button>
               <button type="button" onclick="setNotificationFilter('unread')" data-filter="unread">ยังไม่อ่าน <span id="pillCountUnread"></span></button>
-              <button type="button" onclick="setNotificationFilter('leave')" data-filter="leave">คำขอลา</button>
+              <button type="button" onclick="setNotificationFilter('requests')" data-filter="requests">คำขอ</button>
+              <button type="button" onclick="setNotificationFilter('work')" data-filter="work">งาน</button>
               <button type="button" onclick="setNotificationFilter('feed')" data-filter="feed">ฟีดทีม</button>
-              <button type="button" onclick="setNotificationFilter('system')" data-filter="system">ระบบและประกาศ</button>
+              <button type="button" onclick="setNotificationFilter('system')" data-filter="system">ระบบ</button>
             </div>
             <div id="notificationsContainer"><p class="ui-empty">กำลังโหลด</p></div>
           </div>
@@ -3036,7 +3037,7 @@
   <script src="/static/js/core.js?v=20270101b"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20270102b"></script>
+  <script src="/static/js/chat.js?v=20270102c"></script>
   <script src="/static/js/teamwork.js?v=20270101h"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>

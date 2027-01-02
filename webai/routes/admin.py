@@ -3928,19 +3928,46 @@ def api_leave_add_comment():
 
     database.add_leave_comment(leave_id, user, comment)
     
-    # Notify other party
+    # Notify other party (with display_name, leave type, date range, and valid route link)
     leave = database.get_leave_request(leave_id)
     if leave:
-        leave_org_id = leave.get("org_id") or get_current_org_id() or 1
-        msg = comment if len(comment) <= 80 else comment[:80] + "..."
+        leave_org_id = leave.get("org_id") or leave.get("organization_id") or get_current_org_id() or 1
+        msg = comment if len(comment) <= 100 else comment[:100] + "..."
+        _ltype_map = {"sick": "ลาป่วย", "personal": "ลากิจ", "vacation": "ลาพักร้อน", "annual": "ลาพักร้อน", "military": "ลาเกณฑ์ทหาร", "maternity": "ลาคลอด", "other": "ลางาน"}
+        raw_lt = str(leave.get("type") or leave.get("leave_type") or "ลางาน").strip()
+        leave_type_th = _ltype_map.get(raw_lt.lower(), raw_lt)
+        s_d, e_d = leave.get("start_date") or "", leave.get("end_date") or ""
+        date_range = f"{s_d} – {e_d}" if (e_d and e_d != s_d) else s_d
+        date_part = f" ({date_range})" if date_range else ""
+        c_prof = database.get_user_profile(user, org_id=leave_org_id) or {}
+        commenter_name = c_prof.get("display_name") or user
+        n_body = f"{commenter_name}: {msg}"
         if user.lower() == leave["username"].lower():
-            # User commented -> Notify admins of THIS org only
-            org_admins = [m["username"] for m in database.get_org_members(leave_org_id) if m.get("role") == "admin"]
-            for admin in org_admins:
-                notification_db.add_notification(admin, "leave_comment", "ข้อความใหม่ในคำขอลา", msg, "/#admin", org_id=leave_org_id)
+            # Employee commented -> Notify org admins & leave managers (link to #org)
+            org_members = database.get_org_members(leave_org_id) or []
+            targets = [
+                m["username"] for m in org_members
+                if (m.get("role") == "admin" or m.get("can_manage_leave"))
+                and str(m.get("username") or "").lower() != user.lower()
+            ]
+            n_title = f"ข้อความใหม่ในคำขอ{leave_type_th}{date_part}"
+            for admin_u in targets:
+                notification_db.add_notification(admin_u, "leave_comment", n_title, n_body, "#org", org_id=leave_org_id)
+                try:
+                    send_push_notification(admin_u, n_title, n_body, url="/#org")
+                except Exception:
+                    pass
         else:
-            # Admin commented -> Notify user
-            notification_db.add_notification(leave["username"], "leave_comment", "ผู้ดูแลตอบเรื่องคำขอลาของคุณ", msg, "/#leave", org_id=leave_org_id)
+            # Admin/manager commented -> Notify employee (include leave status if already decided)
+            st_map = {"approved": "อนุมัติแล้ว", "rejected": "ไม่อนุมัติ", "pending": "รออนุมัติ"}
+            st_label = st_map.get(str(leave.get("status") or "").lower(), "")
+            st_suffix = f" · สถานะ: {st_label}" if st_label else ""
+            n_title = f"ตอบกลับคำขอ{leave_type_th}{date_part}"
+            notification_db.add_notification(leave["username"], "leave_comment", n_title, n_body + st_suffix, "#leave", org_id=leave_org_id)
+            try:
+                send_push_notification(leave["username"], n_title, n_body + st_suffix, url="/#leave")
+            except Exception:
+                pass
             
     return jsonify({"ok": True})
 

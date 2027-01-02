@@ -1222,16 +1222,18 @@ def post_like(pid):
     if liked:
         post = database.get_post_by_id(pid)
         if post and post.get("author") != user:
+            liker_prof = database.get_user_profile(user, org_id=org_id) or {}
+            liker_name = liker_prof.get("display_name") or user
             notification_db.add_notification(
                 post["author"],
                 'like',
                 'มีคนถูกใจโพสต์ของคุณ',
-                f'{user} ถูกใจโพสต์ของคุณ',
+                f'{liker_name} ถูกใจโพสต์ของคุณ',
                 link=f'#post-{pid}',
                 org_id=org_id,
             )
-            send_push_notification(post["author"], 'มีคนถูกใจโพสต์ของคุณ', f'{user} ถูกใจโพสต์ของคุณ', url='#feed')
-            threading.Thread(target=send_line_push_notification, args=(post["author"], 'มีคนถูกใจโพสต์ของคุณ', f'{user} ถูกใจโพสต์ของคุณ'), kwargs={"org_id": org_id}).start()
+            send_push_notification(post["author"], 'มีคนถูกใจโพสต์ของคุณ', f'{liker_name} ถูกใจโพสต์ของคุณ', url='#feed')
+            threading.Thread(target=send_line_push_notification, args=(post["author"], 'มีคนถูกใจโพสต์ของคุณ', f'{liker_name} ถูกใจโพสต์ของคุณ'), kwargs={"org_id": org_id}).start()
     return jsonify({"ok": True, "liked": liked})
 
 
@@ -1265,16 +1267,18 @@ def post_react(pid):
         }
         post = database.get_post_by_id(pid)
         if post and post.get("author") != user:
+            reactor_prof = database.get_user_profile(user, org_id=org_id) or {}
+            reactor_name = reactor_prof.get("display_name") or user
+            label = REACTION_LABELS.get(reaction_type, reaction_type)
             notification_db.add_notification(
                 post["author"],
                 'like',
                 'มีการแสดงความรู้สึกต่อโพสต์ของคุณ',
-                f'{user} ได้ {REACTION_LABELS.get(reaction_type, reaction_type)} ต่อโพสต์ของคุณ',
+                f'{reactor_name} ได้ {label} ต่อโพสต์ของคุณ',
                 link=f'#post-{pid}',
                 org_id=org_id,
             )
-            label = REACTION_LABELS.get(reaction_type, reaction_type)
-            threading.Thread(target=send_line_push_notification, args=(post["author"], 'ความเคลื่อนไหวต่อโพสต์', f'{user} ได้ {label} ต่อโพสต์ของคุณ'), kwargs={"org_id": org_id}).start()
+            threading.Thread(target=send_line_push_notification, args=(post["author"], 'ความเคลื่อนไหวต่อโพสต์', f'{reactor_name} ได้ {label} ต่อโพสต์ของคุณ'), kwargs={"org_id": org_id}).start()
 
     reactions = database.get_post_reactions(pid)
     counts = {}
@@ -1997,6 +2001,63 @@ def _notify_kanban_assignees(
             logger.error(f"Error sending kanban notification to {target}: {e}")
 
 
+def _is_done_column(col_obj) -> bool:
+    if not col_obj:
+        return False
+    t = str(col_obj.get("title") or "").strip().lower()
+    return any(k in t for k in ("เสร็จ", "done", "complete", "completed", "ปิดงาน", "จบงาน"))
+
+
+def _notify_kanban_card_event(card, org_id, actor, title, detail, send_line=False, extra_assignees=None):
+    """Notify card creator & assignees (excluding actor, org-isolated) on card completion or due date change."""
+    if not card or not org_id:
+        return
+    org_members = {
+        str(m.get("username") or "").strip().lower(): m.get("username")
+        for m in (database.get_org_members(org_id) or [])
+    }
+    actor_low = (actor or "").strip().lower()
+    actor_prof = database.get_user_profile(actor, org_id=org_id) or {}
+    actor_name = actor_prof.get("display_name") or actor or "สมาชิกทีม"
+    n_body = f"{detail} · โดย {actor_name}"
+
+    raw_targets = []
+    for a in (card.get("assignee") or "").split(","):
+        if a.strip():
+            raw_targets.append(a.strip())
+    for a in (extra_assignees or []):
+        if str(a or "").strip():
+            raw_targets.append(str(a).strip())
+    creator = str(card.get("created_by") or "").strip()
+    if creator and creator.lower() != "system":
+        raw_targets.append(creator)
+
+    notified = set()
+    for raw_t in raw_targets:
+        key = raw_t.lower()
+        if not key or key == actor_low or key in notified:
+            continue
+        target = org_members.get(key)
+        if not target:
+            continue
+        notified.add(key)
+        try:
+            notification_db.add_notification(target, "kanban", title, n_body, link="#kanban", org_id=org_id)
+            batch_send_push_notification([target], title, n_body, url="/#kanban")
+            if send_line:
+                threading.Thread(
+                    target=send_line_push_notification,
+                    args=(target, f"✅ {title}", n_body),
+                    kwargs={
+                        "fields": {"ชื่องาน": card.get("title") or "-", "อัปเดต": detail, "โดย": actor_name},
+                        "org_id": org_id,
+                    },
+                    daemon=True,
+                ).start()
+        except Exception as e:
+            logger.debug(f"_notify_kanban_card_event skipped for {target}: {e}")
+
+
 @social_bp.route("/api/kanban/cards", methods=["POST"])
 @login_required
 @_limiter.limit("30 per minute")
@@ -2232,6 +2293,44 @@ def kanban_update_card(card_id):
             priority=data.get("priority", old_card.get("priority", "medium")),
             is_new=False,
         )
+
+    # Notify card creator & assignees if due_date changed or card moved into Done column
+    try:
+        new_due = str(data.get("due_date") if "due_date" in data else (old_card.get("due_date") or "")).strip()[:10]
+        old_due = str(old_card.get("due_date") or "").strip()[:10]
+        card_title = data.get("title") or old_card.get("title") or "งานในกระดาน"
+        if "due_date" in data and new_due != old_due:
+            due_desc = f"กำหนดส่งใหม่: {new_due}" if new_due else "ยกเลิกวันกำหนดส่ง"
+            if old_due:
+                due_desc += f" (เดิม {old_due})"
+            _notify_kanban_card_event(
+                old_card,
+                org_id=org_id,
+                actor=current_user,
+                title=f"เปลี่ยนวันกำหนดส่งงาน: {card_title}",
+                detail=due_desc,
+                send_line=False,
+                extra_assignees=new_assignee_list,
+            )
+        old_col_obj = database.kanban_get_column(old_card.get("column_id"), org_id=org_id)
+        if (
+            target_col_obj
+            and int(target_col_obj.get("id") or 0) != int(old_card.get("column_id") or 0)
+            and _is_done_column(target_col_obj)
+            and not _is_done_column(old_col_obj)
+        ):
+            _notify_kanban_card_event(
+                old_card,
+                org_id=org_id,
+                actor=current_user,
+                title=f"งานเสร็จสมบูรณ์แล้ว: {card_title}",
+                detail=f"ย้ายไปที่คอลัมน์ '{target_col_obj.get('title') or 'เสร็จแล้ว'}'",
+                send_line=True,
+                extra_assignees=new_assignee_list,
+            )
+    except Exception as _kne:
+        logger.debug(f"kanban_update_card event notify skipped: {_kne}")
+
     socketio.emit("kanban_update", {}, room="kanban_board")
     return jsonify({"ok": True})
 
@@ -2277,12 +2376,33 @@ def kanban_move_card(card_id):
     dest_col = database.kanban_get_column(int(new_column_id), org_id=org_id)
     if not _check_column_board_access(dest_col, org_id, user=user):
         return jsonify({"ok": False, "error": "ไม่พบ column ปลายทางในองค์กรของคุณ"}), 403
+    old_col_obj = database.kanban_get_column(card.get("column_id"), org_id=org_id)
     ok = database.kanban_move_card(card_id, int(new_column_id), int(new_position))
     
     # Also update 'is_done' if passed (for automatic status on move to Done column)
     is_done = data.get("is_done")
     if is_done is not None:
         database.kanban_update_card(card_id, is_done=int(is_done))
+
+    # Notify card creator & assignees when card is moved to Done column
+    try:
+        moved_to_done = (
+            ok
+            and int(new_column_id) != int(card.get("column_id") or 0)
+            and (_is_done_column(dest_col) or (is_done is not None and int(is_done) == 1))
+            and not _is_done_column(old_col_obj)
+        )
+        if moved_to_done:
+            _notify_kanban_card_event(
+                card,
+                org_id=org_id,
+                actor=user,
+                title=f"งานเสร็จสมบูรณ์แล้ว: {card.get('title') or 'Kanban'}",
+                detail=f"ย้ายไปที่คอลัมน์ '{(dest_col or {}).get('title') or 'เสร็จแล้ว'}'",
+                send_line=True,
+            )
+    except Exception as _mne:
+        logger.debug(f"kanban_move_card done notify skipped: {_mne}")
         
     # Broadcast board update via socketio
     socketio.emit("kanban_update", {}, room="kanban_board")

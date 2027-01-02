@@ -613,21 +613,29 @@ def create_approval_request():
     )
     req_obj = org_features.get_request(req_id)
 
-    # Notify approvers (in-app) without blocking response
+    # Notify approvers (in-app + Web Push) without blocking response
     try:
         import notification_db
+        from routes.shared import send_push_notification
         approvers = org_features.find_approvers(org_id, me) or []
+        req_prof = database.get_user_profile(me, org_id=org_id) or {}
+        req_display = req_prof.get("display_name") or me
         amt_fmt = f"{amount:,.2f}"
         att_suffix = f" (แนบหลักฐาน {len(saved_attachments)} ไฟล์)" if saved_attachments else ""
+        n_msg = f"{req_display} ขอเบิกเงิน ฿{amt_fmt} — {title}{att_suffix}"
         for ap in approvers[:10]:
             if ap.lower() != me.lower():
                 notification_db.add_notification(
-                    ap, "system",
+                    ap, "expense",
                     "คำขอเบิกเงินใหม่",
-                    f"{me} ขอเบิกเงิน {amt_fmt} บาท — {title}{att_suffix}",
+                    n_msg,
                     link="#dashboard",
                     org_id=org_id,
                 )
+                try:
+                    send_push_notification(ap, "คำขอเบิกเงินใหม่", n_msg, url="/#dashboard")
+                except Exception:
+                    pass
     except Exception as _ne:
         logger.debug(f"create_approval_request notify skipped: {_ne}")
 
@@ -724,7 +732,7 @@ def decide_approval(req_id):
         n_msg = f"{req.get('title') or 'คำขอเบิกเงิน'} ({amt_fmt}) · โดย {approver_name}" + (f" · หมายเหตุ: {note_clean}" if note_clean else "")
         requester = req.get("requester") or ""
         if requester:
-            notification_db.add_notification(requester, "system", n_title, n_msg, link="#home", org_id=org_id)
+            notification_db.add_notification(requester, "expense", n_title, n_msg, link="#home", org_id=org_id)
             send_push_notification(requester, n_title, n_msg, url="/#home")
     except Exception as _ne:
         logger.debug(f"decide_approval notify skipped: {_ne}")
@@ -807,7 +815,7 @@ def mark_approval_paid(req_id):
         )
         requester = req.get("requester") or ""
         if requester:
-            notification_db.add_notification(requester, "system", n_title, n_msg, link="#home", org_id=org_id)
+            notification_db.add_notification(requester, "expense", n_title, n_msg, link="#home", org_id=org_id)
             send_push_notification(requester, n_title, n_msg, url="/#home")
             from routes.line_webhook import send_line_push_notification
             import threading as _th
@@ -1063,7 +1071,7 @@ def create_attendance_correction():
         for m in (database.get_org_members(org_id) or []):
             u = (m.get("username") or "").strip()
             if u and u.lower() != me.lower() and can_manage_attendance(org_id, u):
-                notification_db.add_notification(u, "system", "คำขอแก้ไขเวลาเข้างานใหม่", msg, link="#attendance", org_id=org_id)
+                notification_db.add_notification(u, "attendance", "คำขอแก้ไขเวลาเข้างานใหม่", msg, link="#attendance", org_id=org_id)
                 send_push_notification(u, "คำขอแก้ไขเวลาเข้างานใหม่", msg, url="/#attendance")
     except Exception as _ne:
         logger.debug(f"create_attendance_correction notify skipped: {_ne}")
@@ -1159,7 +1167,7 @@ def decide_attendance_correction(cid):
         aname = prof.get("display_name") or me
         n_title = "อนุมัติคำขอแก้ไขเวลาแล้ว" if status == "approved" else "ไม่อนุมัติคำขอแก้ไขเวลา"
         n_msg = f"วันที่ {req['target_date']} · โดย {aname}" + (f" · หมายเหตุ: {note}" if note else "")
-        notification_db.add_notification(req["username"], "system", n_title, n_msg, link="#attendance", org_id=org_id)
+        notification_db.add_notification(req["username"], "attendance", n_title, n_msg, link="#attendance", org_id=org_id)
         send_push_notification(req["username"], n_title, n_msg, url="/#attendance")
         from routes.line_webhook import send_line_push_notification
         import threading as _th

@@ -7752,13 +7752,22 @@ function getNotifMeta(n) {
   const type = (n.type || '').toLowerCase();
   const title = n.title || '';
   const [category, icon] =
-    type.includes('leave') || /คำขอลา|ลาหยุด|อนุมัติลา/.test(title) ? ['leave', 'umbrella']
+    type.includes('leave') || /คำขอลา|ลาหยุด|อนุมัติลา|ลาป่วย|ลากิจ|ลาพักร้อน/.test(title) ? ['requests', 'umbrella']
+      : type.includes('expense') || /เบิกเงิน|โอนเงินคืน/.test(title) ? ['requests', 'wallet']
+      : type.includes('attendance') || /แก้ไขเวลา|ลงเวลา|เช็กอิน|เช็กเอาท์/.test(title) ? ['requests', 'clock']
+      : type.includes('salary_cert') || /รับรองเงินเดือน/.test(title) ? ['requests', 'badge-check']
+      : type === 'kanban' || /กระดานงาน|มอบหมายงาน|กำหนดส่งงาน|เสร็จสมบูรณ์|kanban/i.test(title) ? ['work', 'square-kanban']
+      : type === 'calendar' || /กำหนดการ|กิจกรรมใหม่/.test(title) ? ['work', 'calendar']
+      : type === 'invoice' || type === 'quotation' || /ใบแจ้งหนี้|ใบเสนอราคา|รับชำระเงิน/.test(title) ? ['work', 'receipt']
+      : type === 'crm' || /ติดตามลูกค้า|crm/i.test(title) ? ['work', 'contact']
       : type === 'post' || /โพสต์ใหม่|ฟีด/.test(title) ? ['feed', 'newspaper']
       : type === 'comment' || /ความคิดเห็น|ตอบกลับ/.test(title) ? ['feed', 'message-circle']
-      : type === 'like' || title.includes('ถูกใจ') ? ['feed', 'thumbs-up']
-      : type === 'mention' || /แท็กคุณ|พูดถึงคุณ/.test(title) ? ['feed', 'at-sign']
+      : type === 'like' || /ถูกใจ|ความรู้สึก/.test(title) ? ['feed', 'thumbs-up']
+      : type === 'mention' || /แท็กคุณ|พูดถึงคุณ|mention/i.test(title) ? ['feed', 'at-sign']
+      : type === 'social' ? ['feed', 'newspaper']
+      : type === 'member' || /สมาชิกใหม่/.test(title) ? ['system', 'user-plus']
+      : type === 'role' || /เปลี่ยนแปลงสิทธิ์|ตำแหน่ง/.test(title) ? ['system', 'shield']
       : type === 'broadcast' || title.includes('ประกาศ') ? ['system', 'megaphone']
-      : type === 'kanban' || /งาน|บอร์ด/.test(title) ? ['system', 'square-kanban']
       : type === 'wiki' || title.includes('คลังความรู้') ? ['system', 'book-open']
       : ['system', 'bell'];
   return { category, icon };
