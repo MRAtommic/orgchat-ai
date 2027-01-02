@@ -124,6 +124,26 @@ def _dispatch_user_alert(
     return clean_users
 
 
+def _platform_superadmin_usernames() -> list[str]:
+    """Return strictly Platform Super Admin (Dev) usernames — never regular customer Org Admins."""
+    from routes.shared import is_superadmin_user
+    found: list[str] = []
+    seen: set[str] = set()
+    conn = database._get_conn()
+    try:
+        rows = conn.execute("SELECT username FROM user_settings WHERE COALESCE(is_active, 1) = 1").fetchall()
+        for r in rows:
+            u = (r[0] or "").strip()
+            if u and u.lower() not in seen and is_superadmin_user(u):
+                seen.add(u.lower())
+                found.append(u)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return found
+
+
 def _org_admin_and_owner_usernames(org_id: int) -> list[str]:
     """Return active Owner + Admin usernames of org_id."""
     out = []
@@ -529,8 +549,9 @@ def build_weekly_digest_data(org_id: int, now: datetime | None = None) -> dict:
     }
 
 
-def build_weekly_digest_flex(data: dict) -> dict:
-    """Clean OrgChat Flex Bubble for Weekly Executive Digest."""
+def build_weekly_digest_flex(data: dict, include_server_health: bool = False) -> dict:
+    """Clean OrgChat Flex Bubble for Weekly Executive Digest.
+    Server disk / backup internals are included ONLY for Platform Super Admins (Dev)."""
     from routes.line_design_system import ds_bubble, ds_kv_list, ds_button, ds_action_row
 
     hr = data["hr"]
@@ -550,10 +571,16 @@ def build_weekly_digest_flex(data: dict) -> dict:
     if data.get("sales"):
         s = data["sales"]
         rows.append(("งานขาย", f"รอชำระ {s['unpaid_invoices_count']} ใบ (฿{s['unpaid_invoices_amount']:,.0f})"))
-    disk_txt = f"ว่าง {hl['disk_free_mb']:,.0f} MB" + (" (ใกล้เต็ม)" if hl.get("disk_low") else " (ปกติ)")
-    rows.append(("สุขภาพระบบ", f"ดิสก์ {disk_txt} · Backup: {hl['last_backup_at']}"))
+    if include_server_health:
+        disk_txt = f"ว่าง {hl['disk_free_mb']:,.0f} MB" + (" (ใกล้เต็ม)" if hl.get("disk_low") else " (ปกติ)")
+        rows.append(("สุขภาพเซิร์ฟเวอร์ (Dev)", f"ดิสก์ {disk_txt} · Backup: {hl['last_backup_at']}"))
 
-    pill_label = "ต้องตรวจสอบ" if (data["total_pending_approvals"] > 0 or hl.get("disk_low") or kb.get("overdue_count", 0) > 0) else "ปกติ"
+    needs_attention = (
+        data["total_pending_approvals"] > 0
+        or kb.get("overdue_count", 0) > 0
+        or (include_server_health and bool(hl.get("disk_low")))
+    )
+    pill_label = "ต้องตรวจสอบ" if needs_attention else "ปกติ"
     pill_tone = "warn" if pill_label == "ต้องตรวจสอบ" else "ok"
 
     base_url = (os.environ.get("BASE_URL") or "https://openchat.sbs").rstrip("/")
@@ -614,22 +641,41 @@ def run_weekly_executive_digest(
                 continue
 
             data = build_weekly_digest_data(oid, now=now_bkk)
-            flex = build_weekly_digest_flex(data)
-            summary_txt = (
+            from routes.shared import is_superadmin_user
+            sa_recips = [u for u in recipients if is_superadmin_user(u)]
+            org_recips = [u for u in recipients if u not in sa_recips]
+
+            base_summary = (
                 f"สรุปรายสัปดาห์ {data['org_name']} ({data['period_start']}–{data['period_end']}): "
                 f"มาสาย {data['hr']['late_count']} ครั้ง, ค้างอนุมัติ {data['total_pending_approvals']} รายการ, "
-                f"Kanban เลยกำหนด {data['kanban']['overdue_count']} งาน, ดิสก์ว่าง {data['system_health']['disk_free_mb']:,.0f} MB"
+                f"Kanban เลยกำหนด {data['kanban']['overdue_count']} งาน"
             )
-            delivered = _dispatch_user_alert(
-                oid,
-                recipients,
-                "exec_brief",
-                f"สรุปผู้บริหารรายสัปดาห์ · {data['org_name']}",
-                summary_txt,
-                link="#org",
-                flex_bubble=flex,
-                push_fn=push_fn,
-            )
+            delivered = []
+            if org_recips:
+                flex_org = build_weekly_digest_flex(data, include_server_health=False)
+                delivered.extend(_dispatch_user_alert(
+                    oid,
+                    org_recips,
+                    "exec_brief",
+                    f"สรุปผู้บริหารรายสัปดาห์ · {data['org_name']}",
+                    base_summary,
+                    link="#org",
+                    flex_bubble=flex_org,
+                    push_fn=push_fn,
+                ))
+            if sa_recips:
+                flex_sa = build_weekly_digest_flex(data, include_server_health=True)
+                sa_summary = base_summary + f", ดิสก์เซิร์ฟเวอร์ว่าง {data['system_health']['disk_free_mb']:,.0f} MB"
+                delivered.extend(_dispatch_user_alert(
+                    oid,
+                    sa_recips,
+                    "exec_brief",
+                    f"สรุปผู้บริหารรายสัปดาห์ · {data['org_name']}",
+                    sa_summary,
+                    link="#org",
+                    flex_bubble=flex_sa,
+                    push_fn=push_fn,
+                ))
             if delivered:
                 sent_orgs += 1
                 results.append({"org_id": oid, "recipients": delivered, "week": week_key})
@@ -987,7 +1033,10 @@ def run_system_health_alerts(
     disk_warn_mb: float = 300.0,
     drive_warn_pct: float = 85.0,
 ) -> dict:
-    """Alert org admins/caretakers (In-App + Web Push + LINE) when server disk is low or org Google Drive is >=85% full."""
+    """Strictly separate platform-level vs organization-level health alerts:
+    - Server disk low (<300 MB): sent ONLY to Platform Super Admins (Dev), NEVER customer Org Admins.
+    - Org Google Drive storage >= 85%: sent to that organization's Admins/Owner/Caretakers.
+    """
     import shutil
     now_bkk = _now_bkk(now)
     today_str = now_bkk.date().strftime("%Y-%m-%d")
@@ -997,7 +1046,7 @@ def run_system_health_alerts(
     sent_drive = 0
     events: list[dict] = []
 
-    # Check local server disk once
+    # 1) Platform-level server disk check -> STRICTLY Platform Super Admins (Dev) ONLY
     disk_free_mb = None
     try:
         target_dir = os.environ.get("DATA_DIR") or os.path.dirname(os.path.abspath(__file__))
@@ -1005,6 +1054,23 @@ def run_system_health_alerts(
     except Exception:
         disk_free_mb = None
 
+    if disk_free_mb is not None and disk_free_mb < float(disk_warn_mb):
+        sa_users = _platform_superadmin_usernames()
+        if sa_users and (force or autopilot_db.claim_dispatch_slot(0, "sys_disk_low", "server_disk", today_str)):
+            n_title = "[Platform] พื้นที่ดิสก์เซิร์ฟเวอร์เหลือน้อย"
+            n_msg = f"พื้นที่ว่างเซิร์ฟเวอร์คงเหลือ {disk_free_mb:.0f} MB (ต่ำกว่าเกณฑ์ {int(disk_warn_mb)} MB) — ควรตรวจสอบไฟล์สำรองและพื้นที่ Volume"
+            delivered_sa = []
+            for sa_u in sa_users:
+                sa_orgs = database.get_user_orgs(sa_u) or []
+                target_oid = int(org_id) if org_id else (int(sa_orgs[0]["id"]) if sa_orgs else 1)
+                delivered_sa.extend(
+                    _dispatch_user_alert(target_oid, [sa_u], "system", n_title, n_msg, link="#super-admin", push_fn=push_fn)
+                )
+            if delivered_sa:
+                sent_disk += len(delivered_sa)
+                events.append({"scope": "platform", "kind": "disk_low", "free_mb": round(disk_free_mb, 1), "recipients": delivered_sa})
+
+    # 2) Organization-level Google Drive storage >= 85% -> Org Admins/Owner/Caretakers of THAT org
     for oid in org_ids:
         try:
             cfg = autopilot_db.get_settings(oid)
@@ -1013,16 +1079,6 @@ def run_system_health_alerts(
             if not recipients:
                 continue
 
-            # 1) Server disk low warning
-            if disk_free_mb is not None and disk_free_mb < float(disk_warn_mb):
-                if force or autopilot_db.claim_dispatch_slot(oid, "sys_disk_low", "disk", today_str):
-                    n_title = "พื้นที่ดิสก์เซิร์ฟเวอร์เหลือน้อย"
-                    n_msg = f"พื้นที่ว่างคงเหลือ {disk_free_mb:.0f} MB (ต่ำกว่าเกณฑ์ {int(disk_warn_mb)} MB) — ควรตรวจสอบไฟล์สำรองและพื้นที่จัดเก็บ"
-                    if _dispatch_user_alert(oid, recipients, "system", n_title, n_msg, link="#org", push_fn=push_fn):
-                        sent_disk += 1
-                        events.append({"org_id": oid, "kind": "disk_low", "free_mb": round(disk_free_mb, 1), "recipients": recipients})
-
-            # 2) Org Google Drive storage >= 85%
             try:
                 import google_drive_service
                 q = google_drive_service.get_storage_quota(org_id=oid) or {}

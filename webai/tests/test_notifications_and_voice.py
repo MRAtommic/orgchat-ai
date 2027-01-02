@@ -237,6 +237,8 @@ class TestNotificationsOverhaul(unittest.TestCase):
         self.assertEqual(c_emp.get("/api/hr/salary-certificates").status_code, 403)
 
     def test_08_system_health_alerts_disk_and_drive(self):
+        # Create a Platform Super Admin (Dev) distinct from regular customer org admin (boss_u)
+        database.admin_create_user("dev_sa", self.pw, role="superadmin", email="dev_sa@t.local", display_name="Dev SuperAdmin")
         fake_quota = {
             "connected": True,
             "limit_bytes": 10 * (1024 ** 3),
@@ -250,9 +252,15 @@ class TestNotificationsOverhaul(unittest.TestCase):
             )
         self.assertGreaterEqual(res["sent_disk"], 1)
         self.assertGreaterEqual(res["sent_drive"], 1)
-        titles = [n.get("title", "") for n in self._notifs_for("boss_u")]
-        self.assertTrue(any("พื้นที่ดิสก์" in t for t in titles))
-        self.assertTrue(any("Google Drive" in t for t in titles))
+        # Regular org admin gets Org Google Drive alert ONLY — NEVER server disk alert!
+        boss_titles = [n.get("title", "") for n in self._notifs_for("boss_u")]
+        self.assertTrue(any("Google Drive" in t for t in boss_titles))
+        self.assertFalse(any("พื้นที่ดิสก์" in t for t in boss_titles), "Regular Org Admin must NOT receive server disk alerts")
+        # Platform Super Admin (Dev) gets server disk alert linking to #super-admin
+        sa_notifs = self._notifs_for("dev_sa")
+        disk_sa = [n for n in sa_notifs if "พื้นที่ดิสก์" in (n.get("title") or "")]
+        self.assertTrue(disk_sa, "Platform Super Admin should receive server disk alert")
+        self.assertEqual(disk_sa[0]["link"], "#super-admin")
 
 
 if __name__ == "__main__":
