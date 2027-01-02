@@ -503,12 +503,14 @@ function openSalesPaymentModal(id) {
       <input type="checkbox" name="issue_receipt" value="1" checked>
       <span class="grow"><b>ออกใบเสร็จรับเงิน (RC) อัตโนมัติ</b><small>สร้างใบเสร็จเชื่อมโยงจากใบแจ้งหนี้นี้ทันที</small></span>
     </label>
-  `, async (v) => {
+  `, async (formEl) => {
+    const v = Object.fromEntries(new FormData(formEl));
+    const rcCb = formEl.querySelector('input[name="issue_receipt"]');
     const res = await sendJson(`/api/quotations/${id}/payment`, 'POST', {
       amount: Number(v.amount || 0),
       payment_method: v.payment_method || 'transfer',
       payment_note: v.payment_note || '',
-      issue_receipt: !!v.issue_receipt,
+      issue_receipt: !!(rcCb ? rcCb.checked : v.issue_receipt),
     });
     const rcNo = res.receipt && res.receipt.quotation_no ? ` และออกใบเสร็จ ${res.receipt.quotation_no}` : '';
     toast(`บันทึกรับชำระเงินเรียบร้อยแล้ว${rcNo}`, 'success');
@@ -981,9 +983,8 @@ async function sendMeetingActionToKanban(btn, mid, idx, boardId = null) {
 
 async function openMeetingPushKanbanModal(mid) {
   try {
-    const bRes = await apiFetch('/api/kanban/boards');
-    const bData = await bRes.json();
-    const boards = bData.boards || [];
+    const bData = await apiFetch('/api/kanban/boards');
+    const boards = (bData && bData.boards) || [];
     if (!boards.length) { toast('ยังไม่มีโปรเจกต์ Kanban ที่เข้าถึงได้', 'warning'); return; }
     const opts = boards.map(b => `<option value="${b.id}">${escHtml(b.title)}${b.visibility === 'members' ? ' (ส่วนตัว)' : ''}</option>`).join('');
     openFormModal('ส่งงานจากประชุมเข้า Kanban', `
@@ -991,7 +992,8 @@ async function openMeetingPushKanbanModal(mid) {
         <select class="ui-input" name="board_id">${opts}</select>
       </label>
       <small>ระบบจะส่งเฉพาะรายการที่ยังไม่เคยส่งเข้า Kanban และแจ้งเตือนผู้รับผิดชอบอัตโนมัติ (ไม่สร้างการ์ดซ้ำ)</small>
-    `, async (v) => {
+    `, async (formEl) => {
+      const v = Object.fromEntries(new FormData(formEl));
       const res = await apiSend(`/api/meetings/${mid}/push-to-kanban`, 'POST', { board_id: Number(v.board_id) });
       toast(`ส่งเข้า Kanban สำเร็จ ${res.created_count || 0} งาน` + (res.skipped ? ` (ข้าม ${res.skipped} รายการที่ส่งแล้ว)` : ''), 'success');
       if (typeof loadHomeMyKanbanTasks === 'function') loadHomeMyKanbanTasks();

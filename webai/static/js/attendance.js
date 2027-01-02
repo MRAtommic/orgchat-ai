@@ -540,13 +540,14 @@ function openTimeCorrectionModal() {
     <label>แนบหลักฐานเพิ่มเติม (สูงสุด 3 ไฟล์ — รูปถ่าย / แคปหน้าจอ / PDF)
       <input class="ui-input" type="file" name="files" multiple accept="image/*,.pdf,.heic,.heif,.jfif">
     </label>
-  `, async (v, formEl) => {
+  `, async (formEl) => {
+    const raw = Object.fromEntries(new FormData(formEl));
     const fd = new FormData();
-    fd.append('target_date', v.target_date || '');
-    fd.append('requested_check_in', v.requested_check_in || '');
-    fd.append('requested_check_out', v.requested_check_out || '');
-    fd.append('reason', v.reason || '');
-    const fileInput = formEl ? formEl.querySelector('input[type="file"][name="files"]') : null;
+    fd.append('target_date', raw.target_date || '');
+    fd.append('requested_check_in', raw.requested_check_in || '');
+    fd.append('requested_check_out', raw.requested_check_out || '');
+    fd.append('reason', raw.reason || '');
+    const fileInput = formEl.querySelector('input[type="file"][name="files"]');
     if (fileInput && fileInput.files) {
       [...fileInput.files].slice(0, 3).forEach(f => fd.append('files', f));
     }

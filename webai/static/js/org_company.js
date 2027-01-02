@@ -473,13 +473,11 @@ async function loadOrgAutopilot() {
   if (!pane) return;
   pane.innerHTML = `<div class="ui-card"><div class="ui-empty">กำลังโหลดตั้งค่าระบบอัตโนมัติ...</div></div>`;
   try {
-    const [cfgRes, prevRes] = await Promise.all([
+    const [cfgData, prevData] = await Promise.all([
       apiFetch('/api/org/autopilot/settings'),
-      apiFetch('/api/org/autopilot/weekly-digest/preview'),
+      apiFetch('/api/org/autopilot/weekly-digest/preview').catch(() => ({})),
     ]);
-    const cfgData = await cfgRes.json();
-    const prevData = await prevRes.json().catch(() => ({}));
-    if (!cfgData.ok) throw new Error(cfgData.error || 'โหลดไม่สำเร็จ');
+    if (!cfgData || !cfgData.ok) throw new Error((cfgData && cfgData.error) || 'โหลดไม่สำเร็จ');
 
     const s = cfgData.settings || {};
     const members = cfgData.members || [];
@@ -497,7 +495,7 @@ async function loadOrgAutopilot() {
 
     const previewHtml = d ? `
       <div class="ui-card ui-stack">
-        <header>
+        <header style="flex-wrap:wrap;gap:8px">
           <div>
             <h2>สรุปผู้บริหารรอบ 7 วันล่าสุด (ตัวอย่างสด)</h2>
             <small>${escHtml(d.period_start)} ถึง ${escHtml(d.period_end)} · อัปเดต ${escHtml(d.generated_at)}</small>
@@ -507,12 +505,12 @@ async function loadOrgAutopilot() {
             <button type="button" class="ui-btn main" onclick="sendOrgDigestNow()">ทดสอบส่งสรุปเข้า LINE ฉัน</button>
           </div>
         </header>
-        <div class="ui-stats" style="grid-template-columns:repeat(auto-fit,minmax(135px,1fr))">
-          <div><small>เข้างานเฉลี่ย/วัน</small><b>${d.hr.avg_present_per_day} / ${d.hr.active_members}</b><small>มาสาย ${d.hr.late_count} ครั้ง</small></div>
-          <div><small>คำขอค้างอนุมัติ</small><b>${d.total_pending_approvals}</b><small>ลา ${d.hr.pending_leaves} · เบิก ${d.finance.pending_expenses_count}</small></div>
-          <div><small>เบิกจ่าย (7 วัน)</small><b>฿${Number(d.finance.approved_expenses_amount || 0).toLocaleString()}</b><small>${d.finance.approved_expenses_count} รายการ</small></div>
-          <div><small>Kanban เลยกำหนด</small><b>${d.kanban.overdue_count}</b><small>ค้าง ${d.kanban.open_count} · เสร็จ ${d.kanban.done_count}</small></div>
-          <div><small>สุขภาพระบบ 24/7</small><b>${Number(d.system_health.disk_free_mb || 0).toLocaleString()} MB</b><small>Backup: ${escHtml(d.system_health.last_backup_at)}</small></div>
+        <div class="ui-nums">
+          <div>เข้างานเฉลี่ย/วัน<b>${d.hr.avg_present_per_day} / ${d.hr.active_members}</b><small>มาสาย ${d.hr.late_count} ครั้ง</small></div>
+          <div>คำขอค้างอนุมัติ<b>${d.total_pending_approvals}</b><small>ลา ${d.hr.pending_leaves} · เบิก ${d.finance.pending_expenses_count}</small></div>
+          <div>เบิกจ่าย (7 วัน)<b>฿${Number(d.finance.approved_expenses_amount || 0).toLocaleString()}</b><small>${d.finance.approved_expenses_count} รายการ</small></div>
+          <div>Kanban เลยกำหนด<b>${d.kanban.overdue_count}</b><small>ค้าง ${d.kanban.open_count} · เสร็จ ${d.kanban.done_count}</small></div>
+          <div>พื้นที่ดิสก์ว่าง<b>${Number(d.system_health.disk_free_mb || 0).toLocaleString()} MB</b><small>Backup: ${escHtml(d.system_health.last_backup_at)}</small></div>
         </div>
       </div>` : '';
 
@@ -631,9 +629,8 @@ async function sendOrgDigestNow() {
 
 async function runOrgEscalationNow() {
   try {
-    const r = await apiFetch('/api/org/autopilot/escalation/run-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    const d = await r.json();
-    if (!d.ok) throw new Error(d.error || 'ตรวจสอบไม่สำเร็จ');
+    const d = await apiFetch('/api/org/autopilot/escalation/run-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (!d || !d.ok) throw new Error((d && d.error) || 'ตรวจสอบไม่สำเร็จ');
     toast(`ตรวจคำขอค้างแล้ว: เตือนรอบแรก ${d.stage1 || 0} รายการ · ยกระดับ ${d.stage2 || 0} รายการ`, 'success');
   } catch (err) {
     toast(err.message || 'ตรวจสอบไม่สำเร็จ', 'error');

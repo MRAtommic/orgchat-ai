@@ -4878,12 +4878,14 @@ function openExpensePayoutModal(reqId, onUpdated) {
       <input type="checkbox" name="log_to_expenses" value="1" checked>
       <span class="grow"><b>บันทึกลงบัญชีรายจ่ายองค์กรอัตโนมัติ</b><small>ลงรายการในระบบเอกสารรายจ่ายครั้งเดียว (กันบันทึกซ้ำ)</small></span>
     </label>
-  `, async (v, formEl) => {
+  `, async (formEl) => {
+    const raw = Object.fromEntries(new FormData(formEl));
     const fd = new FormData();
-    fd.append('payout_method', v.payout_method || 'transfer');
-    fd.append('payout_note', v.payout_note || '');
-    fd.append('log_to_expenses', v.log_to_expenses ? 'true' : 'false');
-    const fileInput = formEl ? formEl.querySelector('input[type="file"][name="files"]') : null;
+    fd.append('payout_method', raw.payout_method || 'transfer');
+    fd.append('payout_note', raw.payout_note || '');
+    const logCb = formEl.querySelector('input[name="log_to_expenses"]');
+    fd.append('log_to_expenses', (logCb ? logCb.checked : true) ? 'true' : 'false');
+    const fileInput = formEl.querySelector('input[type="file"][name="files"]');
     if (fileInput && fileInput.files) {
       [...fileInput.files].slice(0, 3).forEach(f => fd.append('files', f));
     }
@@ -6360,14 +6362,12 @@ async function openChatToKanbanModal(sourceType, msgId) {
   const rawText = String((msg && msg.text) || '').trim();
   const defaultTitle = (rawText.split('\n')[0] || 'งานจากแชททีม').trim().slice(0, 120);
   try {
-    const [bRes, uRes] = await Promise.all([
+    const [bData, uData] = await Promise.all([
       apiFetch('/api/kanban/boards'),
-      apiFetch('/api/users/list'),
+      apiFetch('/api/users/list').catch(() => ({})),
     ]);
-    const bData = await bRes.json();
-    const uData = await uRes.json().catch(() => ({}));
-    const boards = bData.boards || [];
-    const users = uData.users || uData || [];
+    const boards = (bData && bData.boards) || [];
+    const users = (uData && uData.users) || (Array.isArray(uData) ? uData : []);
     if (!boards.length) {
       toast('ยังไม่มีโปรเจกต์ Kanban ที่เข้าถึงได้', 'warning');
       return;
@@ -6396,23 +6396,19 @@ async function openChatToKanbanModal(sourceType, msgId) {
         </label>
       </div>
       <label>รายละเอียดเพิ่มเติม<textarea class="ui-input" name="description" rows="2" placeholder="ระบบจะแนบข้อความต้นทางให้อัตโนมัติ"></textarea></label>
-    `, async (v) => {
-      const r = await apiFetch('/api/kanban/from-message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          source_type: sourceType === 'dm' ? 'dm' : 'room',
-          message_id: Number(msgId),
-          board_id: Number(v.board_id),
-          title: v.title,
-          assignee: v.assignee || '',
-          due_date: v.due_date || '',
-          priority: v.priority || 'medium',
-          description: v.description || '',
-        }),
+    `, async (formEl) => {
+      const v = Object.fromEntries(new FormData(formEl));
+      const res = await apiSend('/api/kanban/from-message', 'POST', {
+        source_type: sourceType === 'dm' ? 'dm' : 'room',
+        message_id: Number(msgId),
+        board_id: Number(v.board_id),
+        title: v.title,
+        assignee: v.assignee || '',
+        due_date: v.due_date || '',
+        priority: v.priority || 'medium',
+        description: v.description || '',
       });
-      const res = await r.json();
-      if (!r.ok || !res.ok) throw new Error(res.error || 'สร้างงานไม่สำเร็จ');
+      if (!res || res.ok === false) throw new Error((res && res.error) || 'สร้างงานไม่สำเร็จ');
       toast('สร้างงานเข้า Kanban แล้ว' + (v.assignee ? ' พร้อมแจ้งเตือนผู้รับผิดชอบ' : ''), 'success');
       if (typeof loadHomeMyKanbanTasks === 'function') loadHomeMyKanbanTasks();
     }, { ok: 'สร้างการ์ดงาน' });
