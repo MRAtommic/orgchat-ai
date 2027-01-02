@@ -1321,6 +1321,7 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 /* มุมมองกระดานงานหลายโปรเจกต์ + รายบุคคล + งานย่อย + อัปเดตความคืบหน้า */
 .kb-head { gap: 10px; }
 .kb-head-acts { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.kb-mob-only { display: none; }
 .kb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
 .kb-proj-row { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .kb-proj-picker { position: relative; display: flex; align-items: center; width: 220px; max-width: 100%; min-width: 0; }
@@ -1401,44 +1402,57 @@ html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; colo
 .kp-focus-info small { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kp-personal-board { display: flex; align-items: flex-start; gap: 16px; padding-bottom: 12px; overflow-x: auto; }
 @media (max-width: 640px) {
-  /* หัวหน้าจอมือถือ: จบในแถวเดียว ไม่ทับกัน */
-  .kb-head { flex-wrap: nowrap !important; }
-  .kb-head > h1 { font-size: 1.25rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #kanbanPermsBtn span { display: none; }
+  /* หัวหน้าจอมือถือ: คลีน โล่ง มีแค่ ค้นหา + เมนูเพิ่มเติม + ปุ่มเพิ่มงาน */
+  .kb-head { flex-wrap: nowrap !important; gap: 6px; }
+  .kb-head > h1 { font-size: 1.2rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kb-head-acts { gap: 6px; }
+  .kb-mob-only { display: inline-flex; position: relative; width: 36px; height: 36px; min-height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--card) 75%, transparent); }
+  .kb-mob-only.hidden { display: none; }
+  .kb-mob-only.active { background: var(--card); color: var(--link); box-shadow: inset 0 0 0 1px var(--field-line); }
+  .kb-mob-only.has-filter::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--link); }
   #kanbanPermsBtn,
-  #editKanbanBoardBtn { min-width: 38px; padding: 0 10px; justify-content: center; }
+  #addKanbanBoardBtn,
+  #editKanbanBoardBtn { display: none !important; }
+  #addKanbanCardBtn { height: 36px; min-height: 36px; padding: 0 12px; font-size: .86rem; }
 
-  /* แถบควบคุมบนมือถือ: เรียง 3 แถวตรงแนว 38px เท่ากันทุกชิ้น ไม่มีชิ้นไหนเบี้ยว */
-  .kb-toolbar { flex-direction: column; align-items: stretch; gap: 8px; margin: 10px 0; }
-  .kb-proj-row { width: 100%; gap: 6px; }
-  .kb-proj-picker { flex: 1 1 auto; width: auto; }
-  .ui .kb-proj-picker > select.ui-input { font-size: 14px !important; height: 38px; min-height: 38px; margin: 0; }
-  .kb-proj-row > .ui-btn { height: 38px; min-height: 38px; padding: 0 10px; font-size: .82rem; }
+  /* แถบควบคุมบนมือถือ: ยุบเหลือ 1 แถวเดียว (โปรเจกต์ซ้าย + สลับกระดาน/รายบุคคลขวา) */
+  .kb-toolbar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 6px; }
+  .kb-proj-row { flex: 1 1 0; min-width: 0; gap: 0; }
+  .kb-proj-picker { flex: 1 1 auto; width: 100%; }
+  .ui .kb-proj-picker > select.ui-input { font-size: 13.5px !important; height: 36px; min-height: 36px; margin: 0; padding: 0 28px 0 32px; line-height: 34px; }
 
-  .kb-seg { display: flex; width: 100%; height: 38px; }
-  .kb-seg > button { flex: 1; text-align: center; height: 30px; min-height: 30px; }
+  .kb-seg { flex: none; width: auto; height: 36px; padding: 2px; border-radius: 9px; }
+  .kb-seg > button { flex: none; height: 30px; min-height: 30px; padding: 0 10px; font-size: .8rem; }
 
-  .kb-filters { display: flex; flex-wrap: nowrap; gap: 6px; margin-left: 0; width: 100%; }
-  .ui select.ui-input.kb-filter-sel { flex: 0 0 112px; min-width: 0; font-size: 13px !important; height: 38px; min-height: 38px; margin: 0; padding: 0 28px 0 10px; }
+  /* ช่องค้นหาและตัวกรอง: ซ่อนไว้ก่อนจนกว่าจะกดไอคอนแว่นขยาย */
+  .kb-filters { display: none; flex: 1 0 100%; flex-wrap: nowrap; gap: 6px; margin-left: 0; width: 100%; }
+  .kb-filters.mob-open:not(.hidden) { display: flex; }
+  .ui select.ui-input.kb-filter-sel { flex: 0 0 106px; min-width: 0; font-size: 13px !important; height: 36px; min-height: 36px; margin: 0; padding: 0 26px 0 9px; }
   .kb-search { flex: 1 1 auto; min-width: 0; }
-  .ui .kb-search > .ui-input { font-size: 14px !important; height: 38px; min-height: 38px; margin: 0; }
+  .ui .kb-search > .ui-input { font-size: 13.5px !important; height: 36px; min-height: 36px; margin: 0; }
 
-  /* แท็บคอลัมน์บนมือถือ (รอทำ / กำลังทำ / เสร็จแล้ว) -> แสดงทีละคอลัมน์เต็มจอ 100% ไม่งง ไม่ตัดขอบ */
-  .kb-stage-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; margin-bottom: 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  /* แท็บสถานะแบบเส้นใต้บางสะอาด (ไม่เป็นปุ่มแคปซูลหนาๆ รกตา) */
+  .kb-stage-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); margin: 0 0 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .kb-stage-tabs::-webkit-scrollbar { display: none; }
-  .kb-stage-tab { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted); font-size: .84rem; font-weight: 500; white-space: nowrap; cursor: pointer; }
-  .kb-stage-tab .kc-dot { --stage: var(--muted); width: 8px; height: 8px; }
+  .kb-stage-tab { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: .84rem; font-weight: 500; white-space: nowrap; cursor: pointer; margin-bottom: -1px; }
+  .kb-stage-tab .kc-dot { --stage: var(--muted); width: 7px; height: 7px; }
   .kb-stage-tab.st-doing .kc-dot { --stage: var(--warn); }
   .kb-stage-tab.st-done .kc-dot { --stage: var(--ok); }
-  .kb-stage-tab small { font-family: var(--num); font-size: .78rem; opacity: .8; }
-  .kb-stage-tab.active { background: var(--fill); border-color: var(--field-line); color: var(--text); font-weight: 600; }
+  .kb-stage-tab small { font-family: var(--num); font-size: .76rem; padding: 0 6px; border-radius: 999px; background: var(--fill); color: var(--muted); line-height: 18px; }
+  .kb-stage-tab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--link); }
+  .kb-stage-tab.active small { background: var(--active); color: var(--ink); }
 
+  /* การ์ดงานลอยสะอาดบนพื้นหลัง ไม่ซ้อนกล่องซ้ำ และซ่อนหัวคอลัมน์/ปุ่มเพิ่มงานซ้ำ */
   #kanbanBoard,
-  .kp-personal-board { display: block; overflow: visible; padding-bottom: 8px; }
+  .kp-personal-board { display: block; overflow: visible; padding: 0 0 8px !important; }
   #kanbanBoard .kanban-col,
-  .kp-personal-board .kanban-col { display: none; width: 100%; max-width: none; min-width: 0; }
+  .kp-personal-board .kanban-col { display: none; width: 100%; max-width: none; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
   #kanbanBoard .kanban-col.mob-active,
   .kp-personal-board .kanban-col.mob-active { display: flex; flex-direction: column; }
+  #kanbanBoard .kanban-col > header,
+  #kanbanBoard .kanban-col > .ui-act,
+  .kp-personal-board .kanban-col > header { display: none; }
+  #kanbanBoard .kanban-cards-list { gap: 10px; }
 
   /* มุมมองรายบุคคลบนมือถือ: สะอาด อ่านง่าย ไม่แหว่งขอบซ้าย-ขวา */
   #kanbanPeopleView { overflow: visible; gap: 10px; }

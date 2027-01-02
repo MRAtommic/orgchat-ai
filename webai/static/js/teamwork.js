@@ -146,16 +146,78 @@ function _kanbanCardMatchesFilter(card, col) {
   return true;
 }
 
+function _syncKanbanMobileSearchBtn() {
+  const btn = $('kbMobSearchBtn');
+  const filtersEl = $('kanbanBoardFilters');
+  const hasActive = _kanbanFilter !== 'all' || !!_kanbanCardQuery.trim();
+  if (btn) {
+    btn.classList.toggle('hidden', _kanbanViewMode !== 'board');
+    btn.classList.toggle('has-filter', hasActive);
+    btn.classList.toggle('active', !!(filtersEl && filtersEl.classList.contains('mob-open')));
+    btn.setAttribute('aria-expanded', filtersEl && filtersEl.classList.contains('mob-open') ? 'true' : 'false');
+  }
+}
+
+function toggleKanbanMobileSearch() {
+  const filtersEl = $('kanbanBoardFilters');
+  if (!filtersEl) return;
+  const open = !filtersEl.classList.contains('mob-open');
+  filtersEl.classList.toggle('mob-open', open);
+  _syncKanbanMobileSearchBtn();
+  if (open) {
+    const inp = $('kanbanCardSearch');
+    if (inp) setTimeout(() => inp.focus(), 40);
+  }
+}
+window.toggleKanbanMobileSearch = toggleKanbanMobileSearch;
+
+function openKanbanCardFromHeader() {
+  const isMob = window.innerWidth <= 640;
+  const defaultCol = (isMob && _kanbanViewMode === 'board' && _kanbanMobileColId)
+    ? _kanbanMobileColId
+    : _board[0]?.id;
+  openKanbanCard(null, defaultCol);
+}
+window.openKanbanCardFromHeader = openKanbanCardFromHeader;
+
+function openKanbanMobileMenu(btn) {
+  const items = [];
+  if (_boardMeta.can_create_card) {
+    items.push(['folder-plus', 'สร้างโปรเจกต์ใหม่', () => openKanbanBoardModal()]);
+  }
+  const b = _activeKanbanBoard;
+  if (b && b.can_manage && !b.is_default) {
+    items.push(['settings-2', 'ตั้งค่าโปรเจกต์นี้', () => openKanbanBoardModal(_activeKanbanBoardId)]);
+  }
+  if (_kanbanViewMode === 'board' && _board.length) {
+    const curCol = _board.find(c => Number(c.id) === Number(_kanbanMobileColId)) || _board[0];
+    if (curCol && (curCol.can_manage ?? _boardMeta.can_manage_columns) !== false) {
+      items.push(['columns-3', `จัดการคอลัมน์ "${curCol.title}"`, () => setTimeout(() => kanbanColumnMenu(btn, curCol.id), 0)]);
+    }
+  }
+  if (_boardMeta.can_manage_permissions) {
+    items.push(['shield', 'ตั้งค่าสิทธิ์กระดานงาน', () => openKanbanPermissionsModal()]);
+  }
+  if (!items.length) {
+    toast('ไม่มีตัวเลือกเพิ่มเติมสำหรับสิทธิ์ของคุณ', 'info');
+    return;
+  }
+  openMenu(btn, items);
+}
+window.openKanbanMobileMenu = openKanbanMobileMenu;
+
 function setKanbanFilter(f) {
   _kanbanFilter = f || 'all';
   const sel = $('kanbanFilterSelect');
   if (sel) sel.value = _kanbanFilter;
+  _syncKanbanMobileSearchBtn();
   renderKanbanBoard();
 }
 window.setKanbanFilter = setKanbanFilter;
 
 function setKanbanCardSearch(q) {
   _kanbanCardQuery = q || '';
+  _syncKanbanMobileSearchBtn();
   renderKanbanBoard();
 }
 window.setKanbanCardSearch = setKanbanCardSearch;
@@ -189,6 +251,7 @@ function switchKanbanView(mode) {
   if (stageTabsEl) stageTabsEl.classList.toggle('hidden', _kanbanViewMode !== 'board');
   if (peopleEl) peopleEl.classList.toggle('hidden', _kanbanViewMode !== 'people');
   if (filtersEl) filtersEl.classList.toggle('hidden', _kanbanViewMode !== 'board');
+  _syncKanbanMobileSearchBtn();
   if (_kanbanViewMode === 'people') renderKanbanPeopleView();
   else renderKanbanBoard();
 }
@@ -345,6 +408,12 @@ async function loadKanbanBoard() {
       addBtn.disabled = !_board.length;
     }
     renderKanbanBoardsHeader();
+    _syncKanbanMobileSearchBtn();
+    const moreBtn = $('kbMobMoreBtn');
+    if (moreBtn) {
+      const hasMore = !!(_boardMeta.can_create_card || _boardMeta.can_manage_permissions || _boardMeta.can_manage_columns || (_activeKanbanBoard && _activeKanbanBoard.can_manage && !_activeKanbanBoard.is_default));
+      moreBtn.classList.toggle('hidden', !hasMore);
+    }
     if (_kanbanViewMode === 'people') renderKanbanPeopleView();
     else renderKanbanBoard();
   } catch (e) {

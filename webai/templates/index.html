@@ -225,7 +225,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20270102e" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270102f" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=20270102c" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20270102b" />
@@ -1721,8 +1721,10 @@
             <header class="ui-head kb-head">
               <h1>กระดานงาน</h1>
               <div class="kb-head-acts">
+                <button type="button" class="ui-icon kb-mob-only" id="kbMobSearchBtn" onclick="toggleKanbanMobileSearch()" title="ค้นหาและกรองงาน" aria-label="ค้นหาและกรองงาน" aria-expanded="false"><i data-lucide="search"></i></button>
+                <button type="button" class="ui-icon kb-mob-only" id="kbMobMoreBtn" onclick="openKanbanMobileMenu(this)" title="ตัวเลือกเพิ่มเติม" aria-label="ตัวเลือกเพิ่มเติม"><i data-lucide="ellipsis"></i></button>
                 <button type="button" class="ui-btn hidden" id="kanbanPermsBtn" onclick="openKanbanPermissionsModal()" title="ตั้งค่าสิทธิ์กระดานงาน"><i data-lucide="shield"></i><span>ตั้งค่าสิทธิ์</span></button>
-                <button type="button" class="ui-btn main" id="addKanbanCardBtn" onclick="openKanbanCard()"><i data-lucide="plus"></i>เพิ่มงาน</button>
+                <button type="button" class="ui-btn main" id="addKanbanCardBtn" onclick="openKanbanCardFromHeader()"><i data-lucide="plus"></i>เพิ่มงาน</button>
               </div>
             </header>
             <div class="kb-toolbar">
@@ -3086,7 +3088,7 @@
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
   <script src="/static/js/chat.js?v=20270102f"></script>
-  <script src="/static/js/teamwork.js?v=20270101h"></script>
+  <script src="/static/js/teamwork.js?v=20270102a"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=20261229u3"></script>
