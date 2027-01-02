@@ -2432,15 +2432,8 @@ $('realTimeCallBtn').onclick = startRealTimeCall;
     try {
       const nData = await apiFetch('/api/notifications');
       if (nData && nData.unread_count !== undefined) {
-        const unread = nData.unread_count;
-        if (navNotifBadge) {
-          if (unread > 0) {
-            navNotifBadge.textContent = unread > 99 ? '99+' : unread;
-            navNotifBadge.classList.remove('hidden');
-          } else {
-            navNotifBadge.classList.add('hidden');
-          }
-        }
+        const unread = Number(nData.unread_count || 0);
+        _applyNotifCountToBadges(unread);
         state.notifUnread = unread;
       }
     } catch (e) { /* silent */ }
@@ -7446,34 +7439,89 @@ async function init() {
 
 // --- Notifications Logic (Badge + Sound Ping; list rendering is in loadNotifications below) ---
 
-function updateNotifBadge(notifs) {
-  const badge = document.getElementById("navNotifBadge");
-  const mobileBadge = document.getElementById("mobileNotifBadge");
-  const headerBell = document.getElementById("mobileHeaderNotifBadge");
-  if (!badge && !mobileBadge && !headerBell) return;
+function _notifAppViewId(n) {
+  const type = String(n?.type || '').toLowerCase();
+  const title = String(n?.title || '');
+  const link = String(n?.link || '').toLowerCase();
+  if (type.includes('leave') || link.includes('#leave') || link.includes('#org-leave') || /คำขอลา|ลาหยุด|อนุมัติลา|ลาป่วย|ลากิจ|ลาพักร้อน/.test(title)) return 'leave';
+  if (type.includes('attendance') || link.includes('#attendance') || /แก้ไขเวลา|ลงเวลา|เช็กอิน|เช็กเอาท์/.test(title)) return 'attendance';
+  if (type.includes('salary_cert') || link.includes('#salary-cert') || /รับรองเงินเดือน/.test(title)) return 'salary-cert';
+  if (type === 'kanban' || link.includes('#kanban') || /กระดานงาน|มอบหมายงาน|กำหนดส่งงาน|เสร็จสมบูรณ์|kanban/i.test(title)) return 'kanban';
+  if (type.includes('expense') || type === 'invoice' || type === 'quotation' || link.includes('#dashboard') || /เบิกเงิน|โอนเงินคืน|ใบแจ้งหนี้|ใบเสนอราคา|รับชำระเงิน/.test(title)) return 'dashboard';
+  if (type === 'crm' || link.includes('#crm') || /ติดตามลูกค้า|crm/i.test(title)) return 'crm';
+  if (type === 'post' || type === 'comment' || type === 'like' || type === 'mention' || type === 'social' || link.includes('#feed') || /โพสต์ใหม่|ฟีด|ความคิดเห็น|ถูกใจ|แท็กคุณ|พูดถึงคุณ/.test(title)) return 'feed';
+  if (type === 'wiki' || link.includes('#kb') || link.includes('#wiki') || title.includes('คลังความรู้')) return 'kb';
+  if (type === 'member' || type === 'role' || link.includes('#org') || /สมาชิกใหม่|เปลี่ยนแปลงสิทธิ์|ตำแหน่ง/.test(title)) return 'org';
+  return null;
+}
 
-  const unreadCount = (notifs || []).filter(n => !n.is_read).length;
+function _setTileBadge(tileId, count) {
+  const tile = document.getElementById(tileId);
+  if (!tile) return;
+  let b = tile.querySelector(':scope > .mm-badge');
+  if (count > 0) {
+    if (!b) {
+      b = document.createElement('span');
+      b.className = 'mm-badge';
+      b.setAttribute('aria-hidden', 'true');
+      tile.appendChild(b);
+    }
+    b.textContent = count > 99 ? '99+' : String(count);
+    b.classList.remove('hidden');
+  } else if (b) {
+    b.classList.add('hidden');
+  }
+}
+
+function _applyNotifCountToBadges(unreadCount, perAppCounts = null) {
+  const displayCount = unreadCount > 99 ? '99+' : String(unreadCount);
+  const ids = ['navNotifBadge', 'mobileNotifBadge', 'homeNotifBadge', 'mobileHeaderNotifBadge'];
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (unreadCount > 0) {
+      el.textContent = displayCount;
+      el.classList.remove('hidden');
+    } else {
+      el.classList.add('hidden');
+    }
+  });
+  _setTileBadge('nav-notifications-mobile', unreadCount);
+  if (perAppCounts) {
+    const appTileMap = {
+      leave: 'nav-leave-mobile',
+      attendance: 'nav-attendance-mobile',
+      'salary-cert': 'nav-salary-cert-mobile',
+      kanban: 'nav-kanban-mobile',
+      dashboard: 'nav-dashboard-mobile',
+      crm: 'nav-crm-mobile',
+      feed: 'nav-feed-mobile',
+      kb: 'nav-kb-mobile',
+      org: 'nav-org-mobile',
+    };
+    Object.entries(appTileMap).forEach(([view, tileId]) => {
+      _setTileBadge(tileId, perAppCounts[view] || 0);
+    });
+  }
+}
+
+function updateNotifBadge(notifs) {
+  const unreadItems = (notifs || []).filter(n => !n.is_read);
+  const unreadCount = unreadItems.length;
   if (typeof window._prevNotifUnreadCount === 'number' && unreadCount > window._prevNotifUnreadCount) {
     if (Date.now() - (window._lastSocketMsgPingAt || 0) > 2500) {
       window.soundEngine?.playMessagePing?.();
     }
   }
   window._prevNotifUnreadCount = unreadCount;
-  const displayCount = unreadCount > 99 ? '99+' : unreadCount;
+  state.notifUnread = unreadCount;
 
-  [badge, mobileBadge].forEach(el => {
-    if (el) {
-      if (unreadCount > 0) {
-        el.textContent = displayCount;
-        el.classList.remove("hidden");
-        el.classList.add("flex");
-      } else {
-        el.classList.add("hidden");
-        el.classList.remove("flex");
-      }
-    }
+  const perApp = {};
+  unreadItems.forEach(n => {
+    const v = _notifAppViewId(n);
+    if (v) perApp[v] = (perApp[v] || 0) + 1;
   });
-  if (headerBell) headerBell.classList.toggle("hidden", unreadCount === 0);
+  _applyNotifCountToBadges(unreadCount, perApp);
 }
 
 function formatTimeAgo(timestamp) {

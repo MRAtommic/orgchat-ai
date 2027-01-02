@@ -601,7 +601,9 @@ button.kp:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; 
 html:not(.dark) .sky.morning:not(.rain) .ui-btn { border-color: rgba(71, 32, 10, .5); }
 html:not(.dark) .sky.morning:not(.rain) .ui-btn.main { background: #47200a; color: #fff; }
 .sky :is(.wx, .ui-icon):focus-visible { outline-color: currentColor; }
-.sky .ui-icon { grid-area: re; margin: -8px -12px 0 -12px; color: inherit; }
+.sky .sky-acts { grid-area: re; display: flex; align-items: center; gap: 2px; margin: -8px -10px 0 0; }
+.sky .sky-acts .ui-icon { position: relative; margin: 0; color: inherit; }
+.sky .sky-notif-btn .sb-count { position: absolute; top: 3px; right: 2px; min-width: 17px; height: 17px; padding: 0 4.5px; font-size: 10.5px !important; box-shadow: 0 0 0 1.5px rgba(15, 23, 42, .25); }
 .view.ui .sky .ui-icon:hover { background: rgba(255, 255, 255, .2); color: inherit; }
 .sky::before { content: ""; position: absolute; z-index: -1; right: 190px; top: var(--sun, 10px); width: 130px; height: 130px; border-radius: 50%; background: #fff; opacity: .2; box-shadow: 0 0 0 34px rgba(255, 255, 255, .35), 0 0 0 76px rgba(255, 255, 255, .18); }
 .sky.night::before { top: 24px; right: 220px; width: 88px; height: 88px; background: none; box-shadow: inset -22px -8px 0 0 #fff; opacity: .3; }

@@ -225,12 +225,12 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20270102h" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270102i" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=20270102c" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20270102b" />
   <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
-  <link rel="stylesheet" href="/static/css/shell.css?v=20270102b" />
+  <link rel="stylesheet" href="/static/css/shell.css?v=20270102c" />
   <link rel="stylesheet" href="/static/css/login.css?v=multi2026b" />
   <link rel="stylesheet" href="/static/css/help.css?v=guide2026g" />
   <link rel="stylesheet" href="/static/css/consent.css?v=20270102e" />
@@ -595,10 +595,9 @@
             class="hidden px-1.5 py-px rounded text-[8px] font-extrabold uppercase tracking-wider bg-brand-100 text-brand-700 dark:bg-brand-900/50 dark:text-brand-300 mt-px">FREE</span>
         </div>
         <button id="mobileNotifBtn" onclick="showView('notifications')"
-          class="min-w-[44px] min-h-[44px] flex items-center justify-center transition-all relative">
+          class="min-w-[44px] min-h-[44px] flex items-center justify-center transition-all relative" title="การแจ้งเตือน" aria-label="การแจ้งเตือน">
           <i data-lucide="bell" class="w-5 h-5 text-surface-600 dark:text-surface-400"></i>
-          <span id="mobileHeaderNotifBadge"
-            class="absolute top-2 right-2 w-2 h-2 bg-red-500 rounded-full hidden"></span>
+          <span id="mobileHeaderNotifBadge" class="sb-count hidden">0</span>
         </button>
       </header>
 
@@ -726,7 +725,10 @@
                 <span class="more">รู้สึกเหมือน <i id="dashFeelsLike">--</i> · ฝน <i id="rainChance">--</i> · PM2.5 <i id="dashPM25">--</i> µg/m³</span>
                 <span hidden><i id="dashHumidity">--</i><i id="dashUV">--</i></span>
               </button>
-              <button type="button" class="ui-icon" onclick="loadDashboard()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+              <div class="sky-acts">
+                <button type="button" id="homeNotifBtn" class="ui-icon sky-notif-btn" onclick="showView('notifications')" title="การแจ้งเตือน" aria-label="การแจ้งเตือน"><i data-lucide="bell"></i><span id="homeNotifBadge" class="sb-count hidden">0</span></button>
+                <button type="button" class="ui-icon" onclick="loadDashboard()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+              </div>
             </header>
 
             <section class="ui-card kpis" aria-label="ภาพรวมองค์กร">
@@ -3106,7 +3108,7 @@
   <script src="/static/js/core.js?v=20270102a"></script>
   <script src="/static/js/sound-fx.js?v=sc2026d"></script>
   <script src="/static/js/appearance.js?v=f65fde46"></script>
-  <script src="/static/js/chat.js?v=20270102g"></script>
+  <script src="/static/js/chat.js?v=20270102h"></script>
   <script src="/static/js/teamwork.js?v=20270102a"></script>
   <script src="/static/js/audit_labels.js?v=20261226a"></script>
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>

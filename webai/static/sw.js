@@ -1,4 +1,4 @@
-const CACHE_NAME = 'orgchat-offline-v20270102l';
+const CACHE_NAME = 'orgchat-offline-v20270102m';
 const OFFLINE_URL = '/static/offline.html';
 
 const ASSETS_TO_CACHE = [
