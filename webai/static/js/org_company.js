@@ -467,9 +467,182 @@ async function saveOrgModules(e) {
   }
 }
 
+// ───────────────────────── โหมดรันองค์กรอัตโนมัติ (Autopilot) ─────────────────────────
+async function loadOrgAutopilot() {
+  const pane = orgPane('autopilot');
+  if (!pane) return;
+  pane.innerHTML = `<div class="ui-card"><div class="ui-empty">กำลังโหลดตั้งค่าระบบอัตโนมัติ...</div></div>`;
+  try {
+    const [cfgRes, prevRes] = await Promise.all([
+      apiFetch('/api/org/autopilot/settings'),
+      apiFetch('/api/org/autopilot/weekly-digest/preview'),
+    ]);
+    const cfgData = await cfgRes.json();
+    const prevData = await prevRes.json().catch(() => ({}));
+    if (!cfgData.ok) throw new Error(cfgData.error || 'โหลดไม่สำเร็จ');
+
+    const s = cfgData.settings || {};
+    const members = cfgData.members || [];
+    const d = prevData.digest || null;
+    const backups = new Set((s.backup_approvers || []).map(x => String(x).toLowerCase()));
+    const digRecips = new Set((s.weekly_digest_recipients || []).map(x => String(x).toLowerCase()));
+    const workDays = new Set(s.work_days || [1, 2, 3, 4, 5]);
+    const hh = String(s.weekly_digest_hour ?? 17).padStart(2, '0');
+    const mm = String(s.weekly_digest_minute ?? 30).padStart(2, '0');
+    const dayOpts = [
+      ['mon', 'วันจันทร์'], ['tue', 'วันอังคาร'], ['wed', 'วันพุธ'],
+      ['thu', 'วันพฤหัสบดี'], ['fri', 'วันศุกร์'], ['sat', 'วันเสาร์'], ['sun', 'วันอาทิตย์'],
+    ];
+    const wdLabels = [[1, 'จ'], [2, 'อ'], [3, 'พ'], [4, 'พฤ'], [5, 'ศ'], [6, 'ส'], [7, 'อา']];
+
+    const previewHtml = d ? `
+      <div class="ui-card ui-stack">
+        <header>
+          <div>
+            <h2>สรุปผู้บริหารรอบ 7 วันล่าสุด (ตัวอย่างสด)</h2>
+            <small>${escHtml(d.period_start)} ถึง ${escHtml(d.period_end)} · อัปเดต ${escHtml(d.generated_at)}</small>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="ui-btn" onclick="runOrgEscalationNow()">ตรวจคำขอค้างตอนนี้</button>
+            <button type="button" class="ui-btn main" onclick="sendOrgDigestNow()">ทดสอบส่งสรุปเข้า LINE ฉัน</button>
+          </div>
+        </header>
+        <div class="ui-stats" style="grid-template-columns:repeat(auto-fit,minmax(135px,1fr))">
+          <div><small>เข้างานเฉลี่ย/วัน</small><b>${d.hr.avg_present_per_day} / ${d.hr.active_members}</b><small>มาสาย ${d.hr.late_count} ครั้ง</small></div>
+          <div><small>คำขอค้างอนุมัติ</small><b>${d.total_pending_approvals}</b><small>ลา ${d.hr.pending_leaves} · เบิก ${d.finance.pending_expenses_count}</small></div>
+          <div><small>เบิกจ่าย (7 วัน)</small><b>฿${Number(d.finance.approved_expenses_amount || 0).toLocaleString()}</b><small>${d.finance.approved_expenses_count} รายการ</small></div>
+          <div><small>Kanban เลยกำหนด</small><b>${d.kanban.overdue_count}</b><small>ค้าง ${d.kanban.open_count} · เสร็จ ${d.kanban.done_count}</small></div>
+          <div><small>สุขภาพระบบ 24/7</small><b>${Number(d.system_health.disk_free_mb || 0).toLocaleString()} MB</b><small>Backup: ${escHtml(d.system_health.last_backup_at)}</small></div>
+        </div>
+      </div>` : '';
+
+    pane.innerHTML = `
+      ${previewHtml}
+      <form class="ui-card ui-form" id="orgAutopilotForm" onsubmit="saveOrgAutopilot(event)">
+        <header>
+          <div>
+            <h2>โหมดรันองค์กรอัตโนมัติ (Autopilot 24/7)</h2>
+            <small>ให้ระบบเตือนซ้ำคำขอค้างอนุมัติ แจ้งผู้ดูแลสำรอง และส่งสรุปผู้บริหารอัตโนมัติทาง LINE & แอป</small>
+          </div>
+        </header>
+
+        <fieldset class="om-sec">
+          <legend>1. เตือนซ้ำคำขอค้างอนุมัติ (Pending Escalation)</legend>
+          <label class="ui-row" style="cursor:pointer">
+            <input type="checkbox" name="escalation_enabled"${s.escalation_enabled ? ' checked' : ''}>
+            <span class="grow"><b>เปิดเตือนซ้ำคำขอค้างอัตโนมัติ</b><small>ตรวจใบลา ใบขอเบิกเงิน และคำขอแก้เวลา (ส่งเฉพาะช่วง 08:00–20:00 น. และไม่ส่งซ้ำ)</small></span>
+          </label>
+          <div class="ui-form two" style="margin-top:10px">
+            <label>เตือนผู้อนุมัติรอบแรกเมื่อค้าง (ชม.)<input type="number" name="escalation_remind_hours" class="ui-input" min="1" max="168" value="${Number(s.escalation_remind_hours || 24)}" required></label>
+            <label>ยกระดับแจ้งผู้ดูแลสำรองเมื่อค้าง (ชม.)<input type="number" name="escalation_escalate_hours" class="ui-input" min="2" max="336" value="${Number(s.escalation_escalate_hours || 48)}" required></label>
+          </div>
+          <label style="margin-top:10px">ผู้ดูแลสำรองที่รับแจ้งเตือนยกระดับ (Caretaker / Backup Approvers)
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+              ${members.map(m => `
+                <label class="ui-pill" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--border);border-radius:8px">
+                  <input type="checkbox" name="backup_approvers" value="${escHtml(m.username)}"${backups.has(String(m.username).toLowerCase()) ? ' checked' : ''}>
+                  <span>${escHtml(m.display_name)}</span>
+                </label>`).join('')}
+            </div>
+            <small>ระบบจะแจ้งเจ้าขององค์กรและผู้ดูแลระบบร่วมกับรายชื่อที่เลือกไว้ด้วยเสมอ</small>
+          </label>
+        </fieldset>
+
+        <fieldset class="om-sec">
+          <legend>2. สรุปผู้บริหารรายสัปดาห์ (Weekly Executive Digest)</legend>
+          <label class="ui-row" style="cursor:pointer">
+            <input type="checkbox" name="weekly_digest_enabled"${s.weekly_digest_enabled ? ' checked' : ''}>
+            <span class="grow"><b>ส่งการ์ดสรุปรายสัปดาห์เข้า LINE อัตโนมัติ</b><small>รวมสถิติเข้างาน-ลา ยอดเบิก Kanban และสถานะดิสก์/Backup (ส่งเฉพาะผู้บริหารที่กำหนด)</small></span>
+          </label>
+          <div class="ui-form two" style="margin-top:10px">
+            <label>วันที่ส่ง
+              <select name="weekly_digest_day" class="ui-input">
+                ${dayOpts.map(([v, lbl]) => `<option value="${v}"${s.weekly_digest_day === v ? ' selected' : ''}>${lbl}</option>`).join('')}
+              </select>
+            </label>
+            <label>เวลาที่ส่ง (เวลาไทย)<input type="time" name="weekly_digest_time" class="ui-input" value="${hh}:${mm}" required></label>
+          </div>
+          <label style="margin-top:10px">ผู้รับสรุปรายสัปดาห์ (ไม่เลือก = ส่งให้เจ้าของและ Admin ทุกคนอัตโนมัติ)
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+              ${members.map(m => `
+                <label class="ui-pill" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--border);border-radius:8px">
+                  <input type="checkbox" name="weekly_digest_recipients" value="${escHtml(m.username)}"${digRecips.has(String(m.username).toLowerCase()) ? ' checked' : ''}>
+                  <span>${escHtml(m.display_name)}</span>
+                </label>`).join('')}
+            </div>
+          </label>
+        </fieldset>
+
+        <fieldset class="om-sec">
+          <legend>3. วันทำงานและการแจ้งเตือนประจำวัน</legend>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+            ${wdLabels.map(([num, lbl]) => `
+              <label style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border:1px solid var(--border);border-radius:8px">
+                <input type="checkbox" name="work_days" value="${num}"${workDays.has(num) ? ' checked' : ''}>
+                <span>${lbl}</span>
+              </label>`).join('')}
+          </div>
+          <div class="ui-list">
+            <label class="ui-row" style="cursor:pointer"><input type="checkbox" name="remind_clock_in"${s.remind_clock_in ? ' checked' : ''}><span class="grow"><b>เตือนลืมลงเวลาเข้างาน</b><small>แจ้งพนักงานที่ยังไม่เช็กอินหลังเวลาเข้างาน 15 นาที (ข้ามคนที่ลาอนุมัติแล้ว)</small></span></label>
+            <label class="ui-row" style="cursor:pointer"><input type="checkbox" name="remind_clock_out"${s.remind_clock_out ? ' checked' : ''}><span class="grow"><b>เตือนลืมลงเวลาออกงาน</b><small>แจ้งพนักงานที่เช็กอินแล้วแต่ยังไม่เช็กเอาต์หลังเวลาเลิกงาน 15 นาที</small></span></label>
+            <label class="ui-row" style="cursor:pointer"><input type="checkbox" name="remind_kanban_deadline"${s.remind_kanban_deadline ? ' checked' : ''}><span class="grow"><b>เตือนเดดไลน์งาน Kanban</b><small>เตือนงานใกล้ครบกำหนดพรุ่งนี้ ครบกำหนดวันนี้ และเลยกำหนดทุกเช้า 08:45 น.</small></span></label>
+            <label class="ui-row" style="cursor:pointer"><input type="checkbox" name="remind_sales_followup"${s.remind_sales_followup ? ' checked' : ''}><span class="grow"><b>เตือนใบเสนอราคาใกล้หมดอายุ & นัดติดตาม CRM</b><small>แจ้งผู้ดูแลงานขายเมื่อใบเสนอราคาจะหมดอายุใน 3 วัน หรือถึงวันนัดติดตามดีล</small></span></label>
+          </div>
+        </fieldset>
+
+        <div class="ui-actions">
+          <button type="submit" class="ui-btn main">บันทึกการตั้งค่าระบบอัตโนมัติ</button>
+        </div>
+      </form>`;
+    initIcons();
+  } catch (err) {
+    pane.innerHTML = `<div class="ui-card"><div class="ui-empty">${escHtml(err.message || 'โหลดไม่สำเร็จ')}</div></div>`;
+  }
+}
+
+async function saveOrgAutopilot(e) {
+  e.preventDefault();
+  const f = e.target;
+  const payload = {
+    escalation_enabled: !!f.escalation_enabled.checked,
+    escalation_remind_hours: Number(f.escalation_remind_hours.value || 24),
+    escalation_escalate_hours: Number(f.escalation_escalate_hours.value || 48),
+    backup_approvers: [...f.querySelectorAll('input[name="backup_approvers"]:checked')].map(x => x.value),
+    weekly_digest_enabled: !!f.weekly_digest_enabled.checked,
+    weekly_digest_day: f.weekly_digest_day.value,
+    weekly_digest_time: f.weekly_digest_time.value,
+    weekly_digest_recipients: [...f.querySelectorAll('input[name="weekly_digest_recipients"]:checked')].map(x => x.value),
+    work_days: [...f.querySelectorAll('input[name="work_days"]:checked')].map(x => Number(x.value)),
+    remind_clock_in: !!f.remind_clock_in.checked,
+    remind_clock_out: !!f.remind_clock_out.checked,
+    remind_kanban_deadline: !!f.remind_kanban_deadline.checked,
+    remind_sales_followup: !!f.remind_sales_followup.checked,
+  };
+  if (await doAction('/api/org/autopilot/settings', 'POST', payload, 'บันทึกตั้งค่าระบบอัตโนมัติแล้ว')) {
+    loadOrgAutopilot();
+  }
+}
+
+async function sendOrgDigestNow() {
+  if (await doAction('/api/org/autopilot/weekly-digest/send-now', 'POST', { send_all: false }, 'ส่งสรุปรายสัปดาห์เข้าแจ้งเตือนและ LINE ของคุณแล้ว')) {
+    loadOrgAutopilot();
+  }
+}
+
+async function runOrgEscalationNow() {
+  try {
+    const r = await apiFetch('/api/org/autopilot/escalation/run-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'ตรวจสอบไม่สำเร็จ');
+    toast(`ตรวจคำขอค้างแล้ว: เตือนรอบแรก ${d.stage1 || 0} รายการ · ยกระดับ ${d.stage2 || 0} รายการ`, 'success');
+  } catch (err) {
+    toast(err.message || 'ตรวจสอบไม่สำเร็จ', 'error');
+  }
+}
+
 Object.entries({
   members: loadOrgMembers, departments: loadOrgDepartments, tree: openOrgTree, leave: refreshAdminLeaves,
-  attendance: loadAttendanceSettings,
+  attendance: loadAttendanceSettings, autopilot: loadOrgAutopilot,
   approvals: loadOrgApprovals, business: loadOrgBusinessProfile, modules: loadOrgModules, announcements: loadOrgAnnouncements,
   categories: loadCustomCategoriesAndRules, access: loadOrgAccess, connect: loadOrgConnections,
   overview: loadOrgOverview, security: loadOrgSecurity, logs: loadOrgAudit,

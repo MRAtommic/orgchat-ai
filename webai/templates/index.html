@@ -1416,7 +1416,7 @@
               <nav class="ui-tabs" aria-label="หมวดของหน้าจัดการองค์กร">
                 {% for group, items in [
                   ('คน', [('members', 'สมาชิก', 'users'), ('departments', 'แผนก', 'layers'), ('tree', 'ผังองค์กร', 'network'), ('leave', 'อนุมัติการลา', 'calendar-off')]),
-                  ('บริษัท', [('business', 'ข้อมูลบริษัท', 'building-2'), ('modules', 'โมดูลที่เปิดใช้', 'layout-grid'), ('attendance', 'จุดเช็กอิน & เวลางาน', 'map-pin'), ('announcements', 'ประกาศ', 'megaphone'), ('access', 'สิทธิ์เอกสาร', 'folder-lock'), ('connect', 'การเชื่อมต่อ', 'plug')]),
+                  ('บริษัท', [('business', 'ข้อมูลบริษัท', 'building-2'), ('modules', 'โมดูลที่เปิดใช้', 'layout-grid'), ('autopilot', 'ระบบอัตโนมัติ', 'bot'), ('attendance', 'จุดเช็กอิน & เวลางาน', 'map-pin'), ('announcements', 'ประกาศ', 'megaphone'), ('access', 'สิทธิ์เอกสาร', 'folder-lock'), ('connect', 'การเชื่อมต่อ', 'plug')]),
                   ('ความปลอดภัย', [('overview', 'ภาพรวมและ AI', 'shield-check'), ('security', 'นโยบาย', 'lock'), ('logs', 'บันทึกกิจกรรม', 'history')])] %}
                 <small>{{ group }}</small>
                 {% for id, label, icon in items %}<button type="button" id="orgNavTab-{{ id }}" data-pane="orgTabContent-{{ id }}"{{ ' class=active' if id == 'members' }}><i data-lucide="{{ icon }}"></i>{{ label }}</button>{% endfor %}
@@ -1495,6 +1495,7 @@
                 </div>
                 <div id="orgTabContent-approvals" class="ui-stack hidden"></div>
                 <div id="orgTabContent-modules" class="ui-stack hidden"></div>
+                <div id="orgTabContent-autopilot" class="ui-stack hidden"></div>
                 <div id="orgTabContent-business" class="ui-stack hidden">
                   <form class="ui-card om-biz" id="orgBusinessForm" onsubmit="saveOrgBusinessProfile(event)" oninput="drawBizPreview()" onchange="drawBizPreview()">
                     <div class="ui-form">

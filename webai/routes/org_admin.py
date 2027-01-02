@@ -804,3 +804,87 @@ def save_org_modules():
         "message": "บันทึกการเปิด-ปิดโมดูลขององค์กรเรียบร้อยแล้ว",
     })
 
+
+# ───────────────────────── โหมดรันองค์กรอัตโนมัติ (Autopilot: Escalation & Weekly Digest) ─────────────────────────
+@org_admin_bp.route("/api/org/autopilot/settings", methods=["GET"])
+@org_admin_required
+def autopilot_settings_get():
+    from db import autopilot as autopilot_db
+    org_id = get_current_org_id()
+    members = [
+        {
+            "username": m.get("username"),
+            "display_name": m.get("display_name") or m.get("username"),
+            "role": m.get("role") or "member",
+            "is_owner": bool(m.get("is_owner")),
+            "department": m.get("department") or "",
+        }
+        for m in (database.get_org_members(org_id) or [])
+        if m.get("username")
+    ]
+    return jsonify({
+        "ok": True,
+        "settings": autopilot_db.get_settings(org_id),
+        "members": members,
+    })
+
+
+@org_admin_bp.route("/api/org/autopilot/settings", methods=["POST"])
+@org_admin_required
+def autopilot_settings_save():
+    from db import autopilot as autopilot_db
+    org_id = get_current_org_id()
+    data = request.get_json(silent=True) or {}
+    valid_unames = {
+        (m.get("username") or "").strip()
+        for m in (database.get_org_members(org_id) or [])
+        if m.get("username")
+    }
+    clean, err = autopilot_db.validate_settings(data, valid_usernames=valid_unames)
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    saved = autopilot_db.save_settings(org_id, clean, session.get("user"))
+    _audit(
+        "AUTOPILOT_SETTINGS_UPDATED",
+        f"esc={saved['escalation_enabled']}({saved['escalation_remind_hours']}/{saved['escalation_escalate_hours']}h) "
+        f"digest={saved['weekly_digest_enabled']}({saved['weekly_digest_day']} {saved['weekly_digest_hour']:02d}:{saved['weekly_digest_minute']:02d})",
+    )
+    return jsonify({"ok": True, "settings": saved})
+
+
+@org_admin_bp.route("/api/org/autopilot/weekly-digest/preview", methods=["GET"])
+@org_admin_required
+def autopilot_weekly_digest_preview():
+    import autopilot_service
+    org_id = get_current_org_id()
+    data = autopilot_service.build_weekly_digest_data(org_id)
+    return jsonify({"ok": True, "digest": data})
+
+
+@org_admin_bp.route("/api/org/autopilot/weekly-digest/send-now", methods=["POST"])
+@org_admin_required
+def autopilot_weekly_digest_send_now():
+    import autopilot_service
+    org_id = get_current_org_id()
+    me = session.get("user")
+    body = request.get_json(silent=True) or {}
+    targets = None if body.get("send_all") else [me]
+    res = autopilot_service.run_weekly_executive_digest(
+        org_id=org_id,
+        force=True,
+        target_users=targets,
+    )
+    _audit("AUTOPILOT_DIGEST_TRIGGERED", f"send_all={bool(body.get('send_all'))}")
+    return jsonify({"ok": True, **res})
+
+
+@org_admin_bp.route("/api/org/autopilot/escalation/run-now", methods=["POST"])
+@org_admin_required
+def autopilot_escalation_run_now():
+    import autopilot_service
+    org_id = get_current_org_id()
+    res = autopilot_service.run_pending_approval_escalation(org_id=org_id, force=True)
+    _audit("AUTOPILOT_ESCALATION_TRIGGERED", f"s1={res.get('stage1', 0)} s2={res.get('stage2', 0)}")
+    return jsonify({"ok": True, **res})
+
+

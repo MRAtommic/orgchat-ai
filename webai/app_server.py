@@ -1168,8 +1168,30 @@ try:
             cleanup_old_exports(max_age_downloads_sec=30 * 86400, max_age_exports_sec=14 * 86400)
         except Exception as _dc_e:
             logger.warning(f"[DiskCleanup] scheduled error: {_dc_e}")
+        try:
+            from db import autopilot as _ap_db
+            _ap_db.prune_old_dispatch_logs(days=60)
+        except Exception as _ap_e:
+            logger.debug(f"[Autopilot] dispatch log prune skipped: {_ap_e}")
 
     _scheduler.add_job(_scheduled_disk_cleanup, 'cron', hour=4, minute=0, id='disk_cleanup')
+
+    def _scheduled_approval_escalation():
+        try:
+            import autopilot_service
+            autopilot_service.run_pending_approval_escalation()
+        except Exception as _ae:
+            logger.warning(f"[Autopilot] approval escalation error: {_ae}")
+
+    def _scheduled_weekly_digest():
+        try:
+            import autopilot_service
+            autopilot_service.run_weekly_executive_digest()
+        except Exception as _we:
+            logger.warning(f"[Autopilot] weekly digest error: {_we}")
+
+    _scheduler.add_job(_scheduled_approval_escalation, 'interval', minutes=60, id='autopilot_escalation')
+    _scheduler.add_job(_scheduled_weekly_digest, 'interval', minutes=30, id='autopilot_weekly_digest')
 
 except ImportError:
     if not _skip_bg:
