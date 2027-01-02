@@ -626,7 +626,7 @@ async function loadSalaryCertHistory() {
                 <td class="w">${_scEsc((c.employee_prefix ? c.employee_prefix + ' ' : '') + c.employee_name)}<small>${_scEsc(c.position)}${c.department ? ' · ' + _scEsc(c.department) : ''}</small></td>
                 <td>${c.lang === 'en' ? 'EN' : 'TH'}</td>
                 <td class="n">${_scFmt(c.total_income)}</td>
-                <td>${_scEsc(c.issued_by || '-')}</td>
+                <td>${_scEsc(c.issued_by_name || c.issued_by || '-')}</td>
                 <td style="text-align:right;white-space:nowrap">
                   <button type="button" class="ui-link" onclick="scLoadFromHistory(${c.id})">เปิดดู/แก้ไข</button>
                   ${c.drive_file_link ? `<a class="ui-link" href="${_scEsc(c.drive_file_link)}" target="_blank" rel="noopener" style="margin-left:8px">Drive</a>` : ''}
@@ -679,7 +679,10 @@ function scLoadFromHistory(certId) {
 }
 
 async function scDeleteHistory(certId) {
-  if (!confirm('ยืนยันลบประวัติหนังสือรับรองเงินเดือนฉบับนี้?')) return;
+  const ok = typeof askFirst === 'function'
+    ? await askFirst('ยืนยันลบประวัติหนังสือรับรองเงินเดือนฉบับนี้?')
+    : false;
+  if (!ok) return;
   try {
     const res = await apiFetch(`/api/hr/salary-certificates/${Number(certId)}`, { method: 'DELETE' });
     if (res && res.ok) {
@@ -769,21 +772,37 @@ function scFillFromRequest(reqId) {
 }
 
 async function scRejectRequest(reqId) {
-  const note = prompt('ระบุเหตุผลที่ไม่อนุมัติ (ไม่บังคับ):', '') ?? null;
-  if (note === null) return;
-  try {
-    const res = await apiFetch(`/api/hr/salary-certificates/requests/${Number(reqId)}/decide`, {
-      method: 'POST',
-      body: JSON.stringify({ decision: 'rejected', note }),
-    });
-    if (res && res.ok) {
-      if (typeof toast === 'function') toast('อัปเดตสถานะคำขอแล้ว', 'success');
-      loadSalaryCertRequests();
-    } else {
+  const submitReject = async (note) => {
+    try {
+      const res = await apiFetch(`/api/hr/salary-certificates/requests/${Number(reqId)}/decide`, {
+        method: 'POST',
+        body: JSON.stringify({ decision: 'rejected', note: note || '' }),
+      });
+      if (res && res.ok) {
+        if (typeof toast === 'function') toast('อัปเดตสถานะคำขอแล้ว', 'success');
+        loadSalaryCertRequests();
+        return true;
+      }
       if (typeof toast === 'function') toast((res && res.error) || 'ดำเนินการไม่สำเร็จ', 'error');
+      return false;
+    } catch (e) {
+      if (typeof toast === 'function') toast(e.message || 'เกิดข้อผิดพลาด', 'error');
+      return false;
     }
-  } catch (e) {
-    if (typeof toast === 'function') toast(e.message || 'เกิดข้อผิดพลาด', 'error');
+  };
+  if (typeof openFormModal === 'function') {
+    openFormModal(
+      'ไม่อนุมัติคำขอหนังสือรับรองเงินเดือน',
+      `<label>เหตุผลที่ไม่อนุมัติ (ไม่บังคับ)<textarea name="note" class="ui-input" rows="3" placeholder="เช่น ข้อมูลยังไม่ครบถ้วน หรือกรุณาติดต่อฝ่ายบุคคล"></textarea></label>`,
+      async (formEl) => {
+        const note = String(new FormData(formEl).get('note') || '').trim();
+        return await submitReject(note);
+      },
+      { submitLabel: 'ยืนยันไม่อนุมัติ', danger: true }
+    );
+  } else {
+    const ok = typeof askFirst === 'function' ? await askFirst('ยืนยันไม่อนุมัติคำขอหนังสือรับรองเงินเดือนนี้?') : false;
+    if (ok) await submitReject('');
   }
 }
 

@@ -1667,6 +1667,13 @@ def salary_cert_list_api():
         return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือ HR เท่านั้นที่เข้าถึงหนังสือรับรองเงินเดือนได้"}), 403
 
     rows = database.salary_cert_list(org_id)
+    mem_names = {
+        str(m.get("username") or "").lower(): (m.get("display_name") or m.get("username") or "")
+        for m in (database.get_org_members(org_id) or [])
+    }
+    for r in rows:
+        ib = str(r.get("issued_by") or "").strip()
+        r["issued_by_name"] = mem_names.get(ib.lower(), ib) if ib else "-"
     return jsonify({"ok": True, "certificates": rows})
 
 

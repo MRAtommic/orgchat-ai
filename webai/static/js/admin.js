@@ -264,7 +264,7 @@ async function openAdminChatPanel() {
 /* ── แถบเตือนของระบบ (เช่น คีย์ Google หมดอายุ) ───────────── */
 
 async function checkSystemAlerts() {
-  if (!state.user || (!state.isAdmin && !state.isOrgAdmin)) return;
+  if (!state.user || (!state.isSuperAdmin && !state.isOrgAdmin && !state.isAdmin)) return;
   const { alerts = [] } = await apiFetch('/api/admin/system-alerts').catch(() => ({}));
   const a = alerts.find(x => localStorage.getItem(`dismissed_alert_${x.id}`) !== 'true');
   $('systemAlertBanner')?.remove();

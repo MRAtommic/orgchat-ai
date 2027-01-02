@@ -206,6 +206,10 @@ function formatSize(bytes) {
 }
 
 async function loadFiles(isPoll = false) {
+  if (window.state && !(state.isSuperAdmin || state.isOrgOwner || state.canViewKB)) {
+    state.files = [];
+    return;
+  }
   try {
     const [files, cats] = await Promise.all([apiFetch('/api/files'), apiFetch('/api/kb/categories')]);
     state.files = files.files || [];

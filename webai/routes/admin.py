@@ -158,25 +158,41 @@ def admin_line_settings():
 @admin_bp.route("/api/admin/system-alerts", methods=["GET"])
 @login_required
 def get_system_alerts():
-    """Retrieve active system health alerts (e.g. Google Drive/Sheets auth issues)."""
+    """Retrieve active system health alerts with strict Dev vs Org Admin boundary."""
+    user = session.get("user")
     org_id = get_current_org_id()
-    alerts = []
+    is_sa = is_platform_superadmin(user)
+    is_oadm = bool(org_id and database.is_org_admin(org_id, user))
+    if not (is_sa or is_oadm):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือ Super Admin เท่านั้น"}), 403
 
-    # Check Google Workspace auth error only if GOOGLE_SERVICE_ACCOUNT_JSON is explicitly configured
+    alerts = []
+    # Platform-wide GOOGLE_SERVICE_ACCOUNT_JSON errors belong strictly to Platform Super Admin (Dev)
     if os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON"):
-        google_err = google_manager.get_auth_error(org_id)
-        if google_err:
-            alerts.append({
-                "id": "google_credential_error",
-                "level": "critical",
-                "title": "การเชื่อมต่อ Google Workspace ขัดข้อง",
-                "message": "ตรวจพบข้อผิดพลาดของ Google Service Account หรือ OAuth Key: " + str(google_err.get("message", "")),
-                "hint": "กรุณาตรวจสอบ Service Account Key ใน Google Cloud Console หรือเชื่อมต่อ Google OAuth ใหม่ในหน้าการตั้งค่า",
-                "timestamp": google_err.get("timestamp")
-            })
+        if is_sa:
+            google_err = google_manager.get_auth_error(org_id) or google_manager.get_auth_error("global")
+            if google_err:
+                alerts.append({
+                    "id": "google_credential_error",
+                    "level": "critical",
+                    "title": "[Platform] การเชื่อมต่อ Google Service Account ขัดข้อง",
+                    "message": "ตรวจพบข้อผิดพลาดของ Google Service Account: " + str(google_err.get("message", "")),
+                    "hint": "ตรวจสอบ Service Account Key ในตัวแปรสภาพแวดล้อมเซิร์ฟเวอร์",
+                    "timestamp": google_err.get("timestamp")
+                })
     else:
-        google_manager.clear_auth_error(org_id)
-        google_manager.clear_auth_error('global')
+        # Org-scoped OAuth error only (never touch global state for customer org admins)
+        if org_id:
+            google_err = google_manager.get_auth_error(org_id)
+            if google_err and str(google_err.get("scope") or "") != "global":
+                alerts.append({
+                    "id": "google_oauth_error",
+                    "level": "warning",
+                    "title": "การเชื่อมต่อ Google Drive ขององค์กรขัดข้อง",
+                    "message": str(google_err.get("message", "")),
+                    "hint": "กรุณาเชื่อมต่อ Google Drive ใหม่ในหน้าตั้งค่าองค์กร",
+                    "timestamp": google_err.get("timestamp")
+                })
 
     return jsonify({"ok": True, "alerts": alerts})
 
@@ -184,22 +200,31 @@ def get_system_alerts():
 @admin_bp.route("/api/admin/dismiss-alert", methods=["POST"])
 @login_required
 def dismiss_system_alert():
-    """Manually dismisses an active system health alert (e.g. Google auth error)."""
+    """Manually dismisses an active alert (org admin clears own org only; superadmin may clear global)."""
+    user = session.get("user")
     org_id = get_current_org_id()
-    data = request.get_json() or {}
+    is_sa = is_platform_superadmin(user)
+    is_oadm = bool(org_id and database.is_org_admin(org_id, user))
+    if not (is_sa or is_oadm):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรหรือ Super Admin เท่านั้น"}), 403
+
+    data = request.get_json(silent=True) or {}
     alert_id = data.get("alert_id")
-    if alert_id == "google_credential_error" or not alert_id:
-        google_manager.clear_auth_error(org_id)
-        google_manager.clear_auth_error('global')
+    if alert_id in ("google_credential_error", "google_oauth_error") or not alert_id:
+        if org_id:
+            google_manager.clear_auth_error(org_id)
+        if is_sa:
+            google_manager.clear_auth_error('global')
     return jsonify({"ok": True, "message": "ล้างการแจ้งเตือนเรียบร้อยแล้วค่ะ"})
 
 
-
 @admin_bp.route("/api/admin/attendance", methods=["GET"])
-@login_required
+@attendance_manager_required
 def get_admin_attendance():
-    """Returns attendance records for the current organization."""
+    """Returns attendance records for the current organization (attendance managers / org admins only)."""
     org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบองค์กร"}), 403
     date_from = request.args.get("date_from")
     date_to = request.args.get("date_to")
     username = request.args.get("username")
@@ -209,7 +234,7 @@ def get_admin_attendance():
         limit = 100
 
     records = database.get_org_attendance(
-        org_id=org_id or 1,
+        org_id=org_id,
         date_from=date_from,
         date_to=date_to,
         username=username,

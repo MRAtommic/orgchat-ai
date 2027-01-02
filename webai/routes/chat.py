@@ -252,17 +252,19 @@ def dashboard_data():
         cursor.execute("SELECT text, timestamp FROM messages WHERE username = ? AND role = 'user' AND organization_id = ? ORDER BY timestamp DESC LIMIT 5", (user, org_id))
         recent_chats = [{"text": r[0], "time": r[1]} for r in cursor.fetchall()]
         
-        # 7. Recent Files (Filtered by visibility and org)
-        all_files = rag_engine.list_files(org_id=org_id)
-        visible_categories = database.get_categories(user, org_id=org_id)
-        visible_cat_ids = {str(c["id"]) for c in visible_categories}
-        
+        # 7. Recent Files (Strictly gated by can_view_kb + category visibility + org)
+        from routes.shared import has_org_permission as _has_kb_perm_dash
+        _can_kb_dash = _has_kb_perm_dash(org_id, user, "can_view_kb")
         filtered_recent = []
-        for f in all_files:
-            cat_id = str(f.get("category_id") or "")
-            if not cat_id or cat_id in visible_cat_ids:
-                filtered_recent.append(f)
-                
+        if _can_kb_dash:
+            all_files = rag_engine.list_files(org_id=org_id)
+            visible_categories = database.get_categories(user, org_id=org_id)
+            visible_cat_ids = {str(c["id"]) for c in visible_categories}
+            for f in all_files:
+                cat_id = str(f.get("category_id") or "")
+                if not cat_id or cat_id in visible_cat_ids:
+                    filtered_recent.append(f)
+
         # ไฟล์ในคลังเก็บเวลาอัปโหลดไว้ที่ timestamp (ไม่มี uploaded_at)
         recent_files = sorted(filtered_recent, key=lambda x: x.get('timestamp') or x.get('uploaded_at') or '', reverse=True)[:5]
         

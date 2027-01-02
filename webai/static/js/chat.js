@@ -732,6 +732,8 @@ function toggleAdminFeatures(isAdmin, isSuperAdmin) {
   if ($('dashDriveKpi')) $('dashDriveKpi').classList.toggle('hidden', !showHomeFinance);
   if ($('homeFinanceKpi')) $('homeFinanceKpi').classList.toggle('hidden', !showHomeFinance);
   if ($('homeKbKpi')) $('homeKbKpi').classList.toggle('hidden', !canKbView);
+  const recentFilesCard = $('dashRecentFiles')?.closest('.ui-card');
+  if (recentFilesCard) recentFilesCard.classList.toggle('hidden', !canKbView);
   if ($('homeRecentFilesCard')) $('homeRecentFilesCard').classList.toggle('hidden', !canKbView);
 
   // LINE Groups & Broadcast nav permission (Desktop + Mobile + sub-tabs)
@@ -901,8 +903,12 @@ function switchView(viewId) {
   const _ADMIN_VIEWS = ['stats', 'line-manager', 'reconciliation'];
   const _SUPERADMIN_VIEWS = ['super-admin', 'admin'];
 
-  if (_SUPERADMIN_VIEWS.includes(viewId) && !state.isSuperAdmin && !state.isAdmin) {
+  if (viewId === 'super-admin' && !state.isSuperAdmin) {
     toast('เฉพาะ Super Admin เท่านั้น', 'error');
+    return;
+  }
+  if (viewId === 'admin' && !state.isSuperAdmin && !state.isAdmin) {
+    toast('เฉพาะผู้ดูแลระบบเท่านั้น', 'error');
     return;
   }
   if (_ADMIN_VIEWS.includes(viewId) && !state.isAdmin && !state.isOrgAdmin) {

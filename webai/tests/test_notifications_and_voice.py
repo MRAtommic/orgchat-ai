@@ -262,6 +262,35 @@ class TestNotificationsOverhaul(unittest.TestCase):
         self.assertTrue(disk_sa, "Platform Super Admin should receive server disk alert")
         self.assertEqual(disk_sa[0]["link"], "#super-admin")
 
+    def test_09_rbac_hardening_attendance_alerts_kb_and_sc_names(self):
+        c_emp = self._as("staff_u", "member")
+        c_boss = self._as("boss_u", "admin")
+
+        # 1) Regular employee blocked from /api/admin/attendance & /api/admin/system-alerts & dismiss-alert
+        self.assertEqual(c_emp.get("/api/admin/attendance").status_code, 403)
+        self.assertEqual(c_emp.get("/api/admin/system-alerts").status_code, 403)
+        self.assertEqual(c_emp.post("/api/admin/dismiss-alert", json={}, headers=c_emp._csrf_hdr).status_code, 403)
+
+        # Org admin allowed on /api/admin/attendance & /api/admin/system-alerts
+        self.assertEqual(c_boss.get("/api/admin/attendance").status_code, 200)
+        self.assertEqual(c_boss.get("/api/admin/system-alerts").status_code, 200)
+
+        # 2) Employee without can_view_kb gets empty recent_files on /api/dashboard/data
+        database.apply_org_member_permissions_preset(self.org_id, "staff_u", {"can_view_kb": False})
+        with patch("rag_engine.list_files", return_value=[{"id": 1, "name": "secret_hr.pdf", "category_id": ""}]):
+            r_dash = c_emp.get("/api/dashboard/data")
+            self.assertEqual(r_dash.status_code, 200)
+            dash = r_dash.get_json()
+            self.assertEqual(dash["recent_files"], [])
+            self.assertEqual(dash["stats"]["total_files"], 0)
+
+        # 3) Salary cert list enriches issued_by_name with display_name (not raw username)
+        r_list = c_boss.get("/api/hr/salary-certificates")
+        self.assertEqual(r_list.status_code, 200)
+        certs = r_list.get_json().get("certificates") or []
+        self.assertTrue(certs)
+        self.assertEqual(certs[0].get("issued_by_name"), "คุณบอส ผู้บริหาร")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
