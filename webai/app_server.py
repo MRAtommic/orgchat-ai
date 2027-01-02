@@ -1197,9 +1197,17 @@ try:
         except Exception as _ke:
             logger.warning(f"[Autopilot] kanban deadline error: {_ke}")
 
+    def _scheduled_attendance_reminders():
+        try:
+            import autopilot_service
+            autopilot_service.run_attendance_reminders()
+        except Exception as _are:
+            logger.warning(f"[Autopilot] attendance reminder error: {_are}")
+
     _scheduler.add_job(_scheduled_approval_escalation, 'interval', minutes=60, id='autopilot_escalation')
     _scheduler.add_job(_scheduled_weekly_digest, 'interval', minutes=30, id='autopilot_weekly_digest')
     _scheduler.add_job(_scheduled_kanban_deadlines, 'cron', hour=8, minute=45, id='autopilot_kanban_deadlines')
+    _scheduler.add_job(_scheduled_attendance_reminders, 'interval', minutes=10, id='autopilot_attendance_reminders')
 
 except ImportError:
     if not _skip_bg:

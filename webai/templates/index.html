@@ -1257,7 +1257,10 @@
           <div class="ui-wrap fit">
             <header class="ui-head">
               <h1>ลงเวลาเข้างาน</h1>
-              <button type="button" class="ui-icon" onclick="initAttendanceSystem()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+              <div style="display:flex;gap:8px;align-items:center">
+                <button type="button" class="ui-btn" onclick="openTimeCorrectionModal()"><i data-lucide="clock-arrow-up"></i>ขอแก้ไขเวลา</button>
+                <button type="button" class="ui-icon" onclick="initAttendanceSystem()" title="อัปเดตข้อมูล" aria-label="อัปเดตข้อมูล"><i data-lucide="refresh-cw"></i></button>
+              </div>
             </header>
             <div class="ui-tabs hidden" id="attViewTabs">
               <button type="button" class="active" data-pane="attMinePane">ลงเวลาของฉัน</button>
@@ -1300,6 +1303,11 @@
               <div id="attHistoryTableBody" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
             </section>
 
+            <section class="ui-card hidden" id="attMyCorrectionsCard">
+              <header><h2>คำขอแก้ไขเวลาของฉัน</h2><button type="button" class="ui-link" onclick="openTimeCorrectionModal()">+ ขอแก้เวลา</button></header>
+              <div id="attMyCorrectionsList" class="ui-list"></div>
+            </section>
+
             <section id="attOrgSummaryCard" class="ui-card hidden">
               <header><h2 id="attOrgSummaryTitle">ทีมวันนี้</h2>
                 <p class="at-sum">ลงเวลาแล้ว <b id="attOrgClockedIn">0</b> จาก <b id="attOrgTotalMembers">0</b> คน<span id="attOrgRest"> · ยังไม่ลงเวลา <b id="attOrgNotClockedIn">0</b></span><span id="attOrgLateBox"> · เข้าสาย <b id="attOrgLate">0</b></span></p>
@@ -1309,23 +1317,44 @@
             </div>
             </div>
 
-            <section id="attHrManageCard" class="ui-card hidden">
-              <header>
-                <h2>สรุปและจัดการเวลาเข้างานทีม</h2>
-                <input type="date" id="attHrDateInput" class="ui-input auto" data-no-th-hint="1" onchange="loadHrAttendancePane(this.value)">
-                <button type="button" class="ui-btn" onclick="exportHrAttendanceCsv()"><i data-lucide="download"></i>CSV</button>
-              </header>
-              <div id="attHrNums"></div>
-              <div class="ui-bar">
-                <input type="search" id="attHrSearchInput" class="ui-input" placeholder="ค้นหาชื่อหรือแผนก" oninput="renderHrAttendancePane()">
-                <select id="attHrStatusFilter" class="ui-input auto" onchange="renderHrAttendancePane()">
-                  <option value="">ทุกสถานะ</option>
-                  <option value="in">ลงเวลาแล้ว</option>
-                  <option value="late">มาสาย</option>
-                  <option value="absent">ยังไม่ลงเวลา</option>
-                </select>
+            <section id="attHrManageCard" class="ui-stack hidden">
+              <div class="ui-card hidden" id="attHrCorrCard">
+                <header><h2>คำขอแก้ไขเวลารออนุมัติ</h2><span class="ui-tag warn" id="attHrCorrCount">0</span></header>
+                <div id="attHrCorrList" class="ui-list"></div>
               </div>
-              <div id="attHrList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+              <div class="ui-card">
+                <header>
+                  <h2>สรุปเวลาเข้างานรายวัน</h2>
+                  <input type="date" id="attHrDateInput" class="ui-input auto" data-no-th-hint="1" onchange="loadHrAttendancePane(this.value)">
+                  <button type="button" class="ui-btn" onclick="exportHrAttendanceCsv()"><i data-lucide="download"></i>CSV รายวัน</button>
+                </header>
+                <div id="attHrNums"></div>
+                <div class="ui-bar">
+                  <input type="search" id="attHrSearchInput" class="ui-input" placeholder="ค้นหาชื่อหรือแผนก" oninput="renderHrAttendancePane()">
+                  <select id="attHrStatusFilter" class="ui-input auto" onchange="renderHrAttendancePane()">
+                    <option value="">ทุกสถานะ</option>
+                    <option value="in">ลงเวลาแล้ว</option>
+                    <option value="late">มาสาย</option>
+                    <option value="absent">ยังไม่ลงเวลา</option>
+                  </select>
+                </div>
+                <div id="attHrList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
+              </div>
+              <div class="ui-card" id="attHrPayrollCard">
+                <header style="flex-wrap:wrap;gap:8px">
+                  <div>
+                    <h2>สรุปขาด-ลา-มาสาย รายเดือน (คิดเงินเดือน)</h2>
+                    <small>รวมเวลาเข้างาน วันลาอนุมัติ จำนวนครั้ง/นาทีสาย และชั่วโมงทำงานในไฟล์เดียว</small>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                    <input type="month" id="attHrPayrollMonth" class="ui-input auto" onchange="loadHrPayrollReport(this.value)">
+                    <button type="button" class="ui-btn" onclick="exportHrPayroll('csv')"><i data-lucide="file-spreadsheet"></i>CSV</button>
+                    <button type="button" class="ui-btn main" onclick="exportHrPayroll('xlsx')"><i data-lucide="download"></i>Excel</button>
+                  </div>
+                </header>
+                <div id="attHrPayrollNums"></div>
+                <div id="attHrPayrollList" class="ui-list"><p class="ui-empty">กำลังโหลดสรุปรายเดือน...</p></div>
+              </div>
             </section>
           </div>
         </section>
@@ -1489,6 +1518,7 @@
                       <label>ลองจิจูด<input name="office_lng" type="number" step="any" class="ui-input"></label>
                       <label>รัศมีที่ลงเวลาได้ (เมตร)<input name="radius_m" type="number" min="20" max="20000" class="ui-input" required></label>
                       <label>เวลาเข้างาน<input name="work_start" type="time" class="ui-input" required></label>
+                      <label>เวลาเลิกงาน (ใช้แจ้งเตือนลืมลงเวลาออก)<input name="work_end" type="time" class="ui-input" value="18:00" required></label>
                     </div>
                     <div class="ui-actions"><button class="ui-btn main">บันทึก</button></div>
                   </form>

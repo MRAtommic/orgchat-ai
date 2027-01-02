@@ -807,6 +807,7 @@ async function loadAttendanceSettings() {
   v.office_lng.value = s.office_lng ?? '';
   v.radius_m.value = Math.round(s.radius_m);
   v.work_start.value = `${String(s.work_start_h).padStart(2, '0')}:${String(s.work_start_m).padStart(2, '0')}`;
+  if (v.work_end) v.work_end.value = `${String(s.work_end_h ?? 18).padStart(2, '0')}:${String(s.work_end_m ?? 0).padStart(2, '0')}`;
   $('attSettingsHint').textContent = s.configured ? 'ลงเวลานอกรัศมีนี้ ระบบจะบันทึกว่านอกพื้นที่' : 'ยังไม่ได้ปักหมุดที่ทำงาน ตอนนี้ลงเวลาจากที่ไหนก็ได้';
   if (!window.L) { $('attCfgMap').classList.add('hidden'); return; }
   if (!_attMap) {

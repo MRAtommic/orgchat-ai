@@ -765,3 +765,106 @@ def run_kanban_deadline_reminders(
 
     return {"ok": True, "sent_cards": sent_count, "events": events}
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 4. Attendance Clock-In & Clock-Out Auto Reminders (Skips Weekends & Approved Leaves)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def run_attendance_reminders(
+    org_id: int | None = None,
+    now: datetime | None = None,
+    force_kind: str | None = None,  # None | "in" | "out"
+    push_fn=None,
+) -> dict:
+    """Remind employees who forgot to clock in (+15m after work_start) or clock out (+15m after work_end).
+    Skips non-working days and employees on approved leave today. Deduped 1x/user/type/day."""
+    from db import attendance_settings
+
+    now_bkk = _now_bkk(now)
+    today_d = now_bkk.date()
+    today_str = today_d.strftime("%Y-%m-%d")
+    iso_wd = today_d.isoweekday()  # 1=Mon .. 7=Sun
+    now_mins = now_bkk.hour * 60 + now_bkk.minute
+
+    org_ids = [int(org_id)] if org_id else [int(o["id"]) for o in (database.get_all_orgs_with_stats() or [])]
+    reminded_in = 0
+    reminded_out = 0
+    events: list[dict] = []
+
+    for oid in org_ids:
+        try:
+            ap_cfg = autopilot_db.get_settings(oid)
+            work_days = set(ap_cfg.get("work_days") or [1, 2, 3, 4, 5])
+            if not force_kind and iso_wd not in work_days:
+                continue
+
+            att_cfg = attendance_settings.get_settings(oid)
+            start_mins = int(att_cfg.get("work_start_h", 9)) * 60 + int(att_cfg.get("work_start_m", 15))
+            end_mins = int(att_cfg.get("work_end_h", 18)) * 60 + int(att_cfg.get("work_end_m", 0))
+
+            do_in = (force_kind == "in") or (
+                not force_kind and ap_cfg.get("remind_clock_in", True) and (start_mins + 15 <= now_mins <= start_mins + 45)
+            )
+            do_out = (force_kind == "out") or (
+                not force_kind and ap_cfg.get("remind_clock_out", True) and (end_mins + 15 <= now_mins <= end_mins + 60)
+            )
+            if not do_in and not do_out:
+                continue
+
+            members = [
+                m["username"] for m in (database.get_org_members(oid) or [])
+                if m.get("username") and database.is_org_member_active(oid, m["username"])
+            ]
+            if not members:
+                continue
+
+            conn = database._get_conn()
+            try:
+                t_rows = conn.execute(
+                    "SELECT LOWER(username), check_type FROM time_attendance WHERE org_id = ? AND check_date = ?",
+                    (oid, today_str),
+                ).fetchall()
+                l_rows = conn.execute(
+                    """SELECT DISTINCT LOWER(username) FROM leave_requests
+                       WHERE org_id = ? AND status = 'approved'
+                         AND start_date <= ? AND end_date >= ?""",
+                    (oid, today_str, today_str),
+                ).fetchall()
+            finally:
+                conn.close()
+
+            checked_in = {u for u, ct in t_rows if u and ct == "check_in"}
+            checked_out = {u for u, ct in t_rows if u and ct == "check_out"}
+            on_leave = {r[0] for r in l_rows if r[0]}
+
+            if do_in:
+                for u in members:
+                    ul = u.lower()
+                    if ul in checked_in or ul in on_leave:
+                        continue
+                    if not force_kind and not autopilot_db.claim_dispatch_slot(oid, "attendance_remind_in", ul, today_str):
+                        continue
+                    title = "แจ้งเตือนลงเวลาเข้างาน"
+                    msg = f"ยังไม่พบการลงเวลาเข้างานวันนี้ (เวลาเข้างาน {att_cfg['work_start_h']:02d}:{att_cfg['work_start_m']:02d} น.) หากทำงานนอกสถานที่สามารถส่งคำขอแก้เวลาได้ค่ะ"
+                    if _dispatch_user_alert(oid, [u], "system", title, msg, link="#attendance", push_fn=push_fn):
+                        reminded_in += 1
+                        events.append({"org_id": oid, "kind": "in", "user": u})
+
+            if do_out:
+                for u in members:
+                    ul = u.lower()
+                    if ul not in checked_in or ul in checked_out:
+                        continue
+                    if not force_kind and not autopilot_db.claim_dispatch_slot(oid, "attendance_remind_out", ul, today_str):
+                        continue
+                    title = "แจ้งเตือนลงเวลาออกงาน"
+                    msg = f"คุณยังไม่ได้ลงเวลาออกงานวันนี้ (เวลาเลิกงาน {att_cfg['work_end_h']:02d}:{att_cfg['work_end_m']:02d} น.) อย่าลืมกดลงเวลาออกก่อนกลับนะคะ"
+                    if _dispatch_user_alert(oid, [u], "system", title, msg, link="#attendance", push_fn=push_fn):
+                        reminded_out += 1
+                        events.append({"org_id": oid, "kind": "out", "user": u})
+        except Exception as e:
+            logger.warning(f"[Autopilot] attendance reminder err org={oid}: {e}", exc_info=True)
+
+    return {"ok": True, "reminded_in": reminded_in, "reminded_out": reminded_out, "events": events}
+
+

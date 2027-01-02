@@ -4344,6 +4344,7 @@ async function loadHomePendingApprovals() {
       const parts = [];
       if (d.leave_count > 0) parts.push(`ลางาน ${d.leave_count}`);
       if (d.expense_count > 0) parts.push(`เบิกเงิน ${d.expense_count}`);
+      if (d.correction_count > 0) parts.push(`แก้เวลา ${d.correction_count}`);
       badge.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
     }
     const canOpenOrg = !!(state.isSuperAdmin || state.isOrgOwner || state.isOrgAdmin || state.isAdmin);
@@ -4378,6 +4379,18 @@ async function loadHomePendingApprovals() {
           <span class="ui-tag warn">รออนุมัติเบิก</span>
         </button>`);
     });
+    (d.corrections || []).slice(0, 4).forEach(co => {
+      const times = [co.requested_check_in && `เข้า ${co.requested_check_in}`, co.requested_check_out && `ออก ${co.requested_check_out}`].filter(Boolean).join(' · ');
+      rows.push(`
+        <button type="button" class="ui-row" onclick="showView('attendance'); if (typeof showPane === 'function') showPane('attHrManageCard'); if (typeof loadHrAttendancePane === 'function') loadHrAttendancePane();">
+          <span class="kp-ic g-work"><i data-lucide="clock-arrow-up"></i></span>
+          <span class="grow">
+            <b>${escHtml(co.display_name || co.username)} · แก้เวลา ${escHtml(co.target_date)}</b>
+            <small>${escHtml([times, co.reason].filter(Boolean).join(' · '))}</small>
+          </span>
+          <span class="ui-tag warn">รออนุมัติแก้เวลา</span>
+        </button>`);
+    });
     list.innerHTML = rows.join('');
     if (typeof initIcons === 'function') initIcons();
   } catch {
@@ -4404,11 +4417,26 @@ async function loadHomeMyRequests() {
     const STATUS_MAP = {
       pending: ['warn', 'รออนุมัติ'],
       approved: ['ok', 'อนุมัติแล้ว'],
+      paid: ['ok', 'โอนเงินแล้ว'],
       rejected: ['bad', 'ไม่อนุมัติ'],
       cancelled: ['', 'ยกเลิกแล้ว'],
     };
     list.innerHTML = items.map(it => {
       const [tagCls, tagLbl] = STATUS_MAP[it.status] || ['', it.status || ''];
+      if (it.kind === 'time_correction') {
+        const metaParts = [it.reason];
+        if (it.status !== 'pending' && it.approver_name) metaParts.push(`โดย ${it.approver_name}`);
+        if (it.note) metaParts.push(it.note);
+        return `
+          <button type="button" class="ui-row wrap" onclick="showView('attendance')">
+            <span class="kp-ic g-work"><i data-lucide="clock-arrow-up"></i></span>
+            <span class="grow">
+              <b>${escHtml(it.title || 'คำขอแก้ไขเวลา')}</b>
+              <small>${escHtml(metaParts.filter(Boolean).join(' · '))}</small>
+            </span>
+            <span class="ui-tag ${tagCls}">${escHtml(tagLbl)}</span>
+          </button>`;
+      }
       if (it.kind === 'leave') {
         const ltLabel = _leaveTypeTh(it.leave_type);
         const range = it.end_date && it.end_date !== it.start_date ? `${it.start_date} – ${it.end_date}` : (it.start_date || '');

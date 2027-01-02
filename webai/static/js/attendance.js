@@ -24,6 +24,7 @@ function initAttendanceSystem() {
   loadAttendanceToday();
   loadAttendanceHistory();
   loadAttendanceOrgSummary();
+  loadMyAttendanceCorrections();
   tryAcquireLocationSilently();
 }
 
@@ -485,11 +486,194 @@ async function loadHrAttendancePane(dateStr) {
       </div>`;
     }
     renderHrAttendancePane();
+    loadHrCorrectionRequests();
+    loadHrPayrollReport();
   } catch (err) {
     listEl.innerHTML = `<p class="ui-empty">เปิดข้อมูลเวลาเข้างานไม่ได้: ${escapeHtml(err.message)}</p>`;
   }
 }
 window.loadHrAttendancePane = loadHrAttendancePane;
+
+// ============================================================================
+// Time Correction Requests (Employee Submit + HR Approval) & Monthly Payroll
+// ============================================================================
+
+async function loadMyAttendanceCorrections() {
+  const card = document.getElementById('attMyCorrectionsCard');
+  const list = document.getElementById('attMyCorrectionsList');
+  if (!card || !list) return;
+  try {
+    const res = await fetch('/api/attendance/corrections');
+    const data = await res.json();
+    const items = (data && data.ok && Array.isArray(data.corrections)) ? data.corrections : [];
+    if (!items.length) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    const ST = { pending: ['warn', 'รออนุมัติ'], approved: ['ok', 'อนุมัติแล้ว'], rejected: ['bad', 'ไม่อนุมัติ'] };
+    list.innerHTML = items.slice(0, 8).map(c => {
+      const [cls, lbl] = ST[c.status] || ['', c.status];
+      const times = [c.requested_check_in && `เข้า ${c.requested_check_in}`, c.requested_check_out && `ออก ${c.requested_check_out}`].filter(Boolean).join(' · ');
+      const meta = [times, c.reason, c.approver_note && `หมายเหตุ: ${c.approver_note}`].filter(Boolean).join(' · ');
+      return `<div class="ui-row wrap">
+        <span class="grow"><b>วันที่ ${escapeHtml(c.target_date)}</b><small>${escapeHtml(meta)}</small></span>
+        <span class="ui-tag ${cls}">${escapeHtml(lbl)}</span>
+      </div>`;
+    }).join('');
+  } catch (_) {
+    card.classList.add('hidden');
+  }
+}
+window.loadMyAttendanceCorrections = loadMyAttendanceCorrections;
+
+function openTimeCorrectionModal() {
+  const today = typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0, 10);
+  if (typeof openFormModal !== 'function') return;
+  openFormModal('คำขอแก้ไขเวลาเข้า-ออกงาน', `
+    <label>วันที่ต้องการแก้ไข<input class="ui-input" type="date" name="target_date" max="${today}" value="${today}" required></label>
+    <div class="ui-form half">
+      <label>เวลาเข้างาน (ถ้าแก้ไข)<input class="ui-input" type="time" name="requested_check_in"></label>
+      <label>เวลาออกงาน (ถ้าแก้ไข)<input class="ui-input" type="time" name="requested_check_out"></label>
+    </div>
+    <label>เหตุผล<textarea class="ui-input" name="reason" rows="2" required maxlength="500" placeholder="เช่น ลืมลงเวลาออก / ออกไปพบลูกค้านอกสถานที่"></textarea></label>
+    <label>แนบหลักฐานเพิ่มเติม (สูงสุด 3 ไฟล์ — รูปถ่าย / แคปหน้าจอ / PDF)
+      <input class="ui-input" type="file" name="files" multiple accept="image/*,.pdf,.heic,.heif,.jfif">
+    </label>
+  `, async (v, formEl) => {
+    const fd = new FormData();
+    fd.append('target_date', v.target_date || '');
+    fd.append('requested_check_in', v.requested_check_in || '');
+    fd.append('requested_check_out', v.requested_check_out || '');
+    fd.append('reason', v.reason || '');
+    const fileInput = formEl ? formEl.querySelector('input[type="file"][name="files"]') : null;
+    if (fileInput && fileInput.files) {
+      [...fileInput.files].slice(0, 3).forEach(f => fd.append('files', f));
+    }
+    const headers = {};
+    if (typeof window._csrfToken === 'string' && window._csrfToken) headers['X-CSRF-Token'] = window._csrfToken;
+    else if (typeof getCsrfToken === 'function') {
+      const tk = await getCsrfToken();
+      if (tk) headers['X-CSRF-Token'] = tk;
+    }
+    const r = await fetch('/api/attendance/corrections', { method: 'POST', headers, body: fd });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'ส่งคำขอไม่สำเร็จ');
+    if (typeof toast === 'function') toast('ส่งคำขอแก้ไขเวลาแล้ว รอผู้ดูแลพิจารณา', 'success');
+    loadMyAttendanceCorrections();
+    if (typeof loadHomeMyRequests === 'function') loadHomeMyRequests();
+  }, { ok: 'ส่งคำขอแก้ไขเวลา' });
+}
+window.openTimeCorrectionModal = openTimeCorrectionModal;
+
+async function loadHrCorrectionRequests() {
+  const card = document.getElementById('attHrCorrCard');
+  const list = document.getElementById('attHrCorrList');
+  const cnt = document.getElementById('attHrCorrCount');
+  if (!card || !list) return;
+  try {
+    const res = await fetch('/api/attendance/corrections?scope=all&status=pending');
+    const data = await res.json();
+    const items = (data && data.ok && Array.isArray(data.corrections)) ? data.corrections : [];
+    if (!items.length) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    if (cnt) cnt.textContent = String(items.length);
+    list.innerHTML = items.map(c => {
+      const times = [c.requested_check_in && `เข้า ${c.requested_check_in}`, c.requested_check_out && `ออก ${c.requested_check_out}`].filter(Boolean).join(' · ');
+      const filesHtml = (c.attachments || []).map(a =>
+        `<a class="ui-link" href="${escapeHtml(a.url)}" target="_blank" rel="noopener" style="font-size:12px">📎 ${escapeHtml(a.name)}</a>`
+      ).join(' ');
+      return `<div class="ui-row wrap" style="align-items:flex-start;gap:10px">
+        <span class="grow">
+          <b>${escapeHtml(c.display_name || c.username)} · วันที่ ${escapeHtml(c.target_date)}</b>
+          <small>${escapeHtml([times, c.reason].filter(Boolean).join(' · '))}</small>
+          ${filesHtml ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:8px">${filesHtml}</div>` : ''}
+        </span>
+        <div style="display:flex;gap:6px;flex-shrink:0">
+          <button type="button" class="ui-btn" onclick="decideTimeCorrection(${c.id}, 'reject')">ไม่อนุมัติ</button>
+          <button type="button" class="ui-btn main" onclick="decideTimeCorrection(${c.id}, 'approve')">อนุมัติ</button>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (_) {
+    card.classList.add('hidden');
+  }
+}
+window.loadHrCorrectionRequests = loadHrCorrectionRequests;
+
+async function decideTimeCorrection(cid, decision) {
+  let note = '';
+  if (decision === 'reject') {
+    note = window.prompt('เหตุผลที่ไม่อนุมัติ (ไม่บังคับ):', '') || '';
+  }
+  try {
+    const res = await apiSend(`/api/attendance/corrections/${cid}/decide`, 'POST', { decision, note });
+    if (typeof toast === 'function') toast(decision === 'approve' ? 'อนุมัติและอัปเดตเวลาเข้างานแล้ว' : 'ปฏิเสธคำขอแก้ไขเวลาแล้ว', 'success');
+    loadHrAttendancePane(_hrAttDate);
+    if (typeof loadHomePendingApprovals === 'function') loadHomePendingApprovals();
+    return res;
+  } catch (err) {
+    if (typeof toast === 'function') toast(err.message || 'ดำเนินการไม่สำเร็จ', 'error');
+  }
+}
+window.decideTimeCorrection = decideTimeCorrection;
+
+let _hrPayrollMonth = '';
+async function loadHrPayrollReport(ym) {
+  const listEl = document.getElementById('attHrPayrollList');
+  const numsEl = document.getElementById('attHrPayrollNums');
+  const inp = document.getElementById('attHrPayrollMonth');
+  if (!listEl) return;
+  _hrPayrollMonth = ym || _hrPayrollMonth || (new Date().toISOString().slice(0, 7));
+  if (inp && !inp.value) inp.value = _hrPayrollMonth;
+  try {
+    const res = await fetch(`/api/org/attendance/payroll-report?month=${encodeURIComponent(_hrPayrollMonth)}`);
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error || 'โหลดสรุปไม่สำเร็จ');
+    const t = d.totals || {};
+    if (numsEl) {
+      numsEl.innerHTML = `<div class="ui-nums">
+        <div>วันทำงาน<b>${t.working_days_elapsed ?? 0} / ${t.working_days_in_month ?? 0}</b><small>วัน</small></div>
+        <div>มาสายรวม<b>${t.late_count ?? 0}</b><small>${t.late_minutes_total ?? 0} นาที</small></div>
+        <div>วันลารวม<b>${t.leave_total_days ?? 0}</b><small>วัน</small></div>
+        <div>ขาดงานรวม<b>${t.absent_days ?? 0}</b><small>วัน</small></div>
+      </div>`;
+    }
+    const emps = d.employees || [];
+    listEl.innerHTML = emps.map(e => {
+      const details = [
+        `มา ${e.present_days} วัน (${e.work_hours_total} ชม.)`,
+        e.late_count ? `สาย ${e.late_count} ครั้ง (${e.late_minutes_total} น.)` : 'ไม่สาย',
+        e.leave_total_days ? `ลา ${e.leave_total_days} วัน (ป่วย ${e.leave_sick_days}/กิจ ${e.leave_personal_days}/พักร้อน ${e.leave_vacation_days})` : 'ไม่ลา',
+        e.missing_checkout_days ? `ลืมออก ${e.missing_checkout_days} วัน` : '',
+      ].filter(Boolean).join(' · ');
+      const tag = e.absent_days > 0
+        ? `<span class="ui-tag bad">ขาด ${e.absent_days} วัน</span>`
+        : e.late_count > 0
+          ? `<span class="ui-tag warn">สาย ${e.late_count}</span>`
+          : `<span class="ui-tag ok">ปกติ</span>`;
+      return `<div class="ui-row wrap">
+        <span class="grow">
+          <b>${escapeHtml(e.display_name)}${e.department && e.department !== '-' ? ` <small style="font-weight:400">(${escapeHtml(e.department)})</small>` : ''}</b>
+          <small>${escapeHtml(details)}</small>
+        </span>
+        ${tag}
+      </div>`;
+    }).join('') || '<p class="ui-empty">ยังไม่มีข้อมูลพนักงานในเดือนนี้</p>';
+  } catch (err) {
+    listEl.innerHTML = `<p class="ui-empty">${escapeHtml(err.message || 'โหลดสรุปรายเดือนไม่ได้')}</p>`;
+  }
+}
+window.loadHrPayrollReport = loadHrPayrollReport;
+
+function exportHrPayroll(format) {
+  const ym = document.getElementById('attHrPayrollMonth')?.value || _hrPayrollMonth || new Date().toISOString().slice(0, 7);
+  location.href = `/api/org/attendance/payroll-export?month=${encodeURIComponent(ym)}&format=${encodeURIComponent(format || 'csv')}`;
+}
+window.exportHrPayroll = exportHrPayroll;
 
 function renderHrAttendancePane() {
   const listEl = document.getElementById('attHrList');

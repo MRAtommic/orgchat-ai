@@ -748,6 +748,389 @@ def attendance_month_summary():
     return jsonify({"ok": True, **attendance_settings.month_summary(org_id, ym)})
 
 
+def _save_org_validated_files(org_id: int, uploaded_files: list, max_files: int = 5):
+    """Validate and save uploaded proof images/PDFs/docs into org approval upload dir.
+    Returns (saved_attachments_list, error_message_or_none)."""
+    from routes.shared import detect_safe_image_format, validate_uploaded_file
+    if len(uploaded_files) > max_files:
+        return None, f"แนบหลักฐานได้สูงสุด {max_files} ไฟล์ต่อคำขอ"
+
+    validated_files = []
+    for f in uploaded_files:
+        orig_name = os.path.basename((f.filename or "").replace("\\", "/")).strip()[:160]
+        ext = os.path.splitext(orig_name)[1].lower()
+        f.stream.seek(0, os.SEEK_END)
+        size = f.stream.tell()
+        f.stream.seek(0)
+        if size <= 0:
+            return None, f"ไฟล์ {orig_name} ว่างเปล่า"
+        if size > _APPROVAL_MAX_FILE_BYTES:
+            return None, f"ไฟล์ {orig_name} มีขนาดเกิน 10 MB"
+        header = f.stream.read(2048)
+        f.stream.seek(0)
+        detected_img = detect_safe_image_format(header)
+        if not ext and detected_img:
+            ext = detected_img[0]
+            orig_name = f"{orig_name or 'attachment'}{ext}"
+        if ext not in _APPROVAL_ALLOWED_EXTS:
+            return None, f"ไฟล์ {orig_name} ไม่รองรับ (รองรับรูปภาพ JPG/PNG/WebP/HEIC, PDF, DOC/DOCX, XLS/XLSX, CSV, TXT)"
+        valid, err_msg = validate_uploaded_file(f.stream, orig_name)
+        if not valid:
+            return None, f"ไฟล์ {orig_name}: {err_msg}"
+        store_ext = ext
+        mime = mimetypes.guess_type(orig_name)[0] or f.mimetype or "application/octet-stream"
+        if ext in _APPROVAL_IMAGE_EXTS and detected_img:
+            store_ext, mime = detected_img
+        validated_files.append((f, orig_name, store_ext, size, mime))
+
+    saved_attachments = []
+    written_paths = []
+    if validated_files:
+        upload_dir = _approval_upload_dir(org_id)
+        try:
+            for f, orig_name, ext, size, mime in validated_files:
+                stored_name = f"{uuid.uuid4().hex}{ext}"
+                dest = upload_dir / stored_name
+                f.stream.seek(0)
+                f.save(str(dest))
+                written_paths.append(dest)
+                saved_attachments.append({
+                    "stored_name": stored_name,
+                    "name": orig_name,
+                    "size": int(size),
+                    "mime": mime,
+                })
+        except Exception as e:
+            for p in written_paths:
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            logger.error(f"_save_org_validated_files error: {e}")
+            return None, "บันทึกไฟล์แนบไม่สำเร็จ กรุณาลองใหม่"
+    return saved_attachments, None
+
+
+# ───────────────────────── คำขอแก้ไขเวลาเข้า-ออกงาน (Time Correction Requests) ─────────────────────────
+
+def _enrich_corrections(rows: list, org_id: int) -> list:
+    if not rows:
+        return []
+    name_map = {}
+    try:
+        for m in (database.get_org_members(org_id) or []):
+            u = (m.get("username") or "").strip()
+            if u:
+                name_map[u.lower()] = m.get("display_name") or u
+    except Exception:
+        pass
+    out = []
+    for r in rows:
+        item = dict(r)
+        u = item.get("username") or ""
+        ap = item.get("approver") or ""
+        item["display_name"] = name_map.get(u.lower(), u)
+        item["approver_name"] = name_map.get(ap.lower(), ap) if ap else ""
+        atts = []
+        for idx, a in enumerate(item.get("attachments") or []):
+            if not isinstance(a, dict):
+                continue
+            mime = a.get("mime") or ""
+            atts.append({
+                "index": idx,
+                "name": a.get("name") or f"ไฟล์ {idx + 1}",
+                "size": int(a.get("size") or 0),
+                "mime": mime,
+                "is_image": mime.startswith("image/"),
+                "url": f"/api/attendance/corrections/{item['id']}/files/{idx}",
+            })
+        item["attachments"] = atts
+        item["attachment_count"] = len(atts)
+        out.append(item)
+    return out
+
+
+@org_admin_bp.route("/api/attendance/corrections", methods=["GET"])
+@login_required
+def list_attendance_corrections():
+    from routes.shared import can_manage_attendance
+    from db import attendance_settings
+    org_id = get_current_org_id()
+    me = session.get("user")
+    if not org_id or not me:
+        return jsonify({"ok": True, "corrections": []})
+    is_mgr = bool(can_manage_attendance(org_id, me))
+    scope = (request.args.get("scope") or "").strip().lower()
+    status = (request.args.get("status") or "").strip().lower() or None
+    if scope == "all" and is_mgr:
+        rows = attendance_settings.list_correction_requests(org_id, status=status, limit=100)
+    else:
+        rows = attendance_settings.list_correction_requests(org_id, username=me, status=status, limit=50)
+    return jsonify({"ok": True, "can_manage": is_mgr, "corrections": _enrich_corrections(rows, org_id)})
+
+
+@org_admin_bp.route("/api/attendance/corrections", methods=["POST"])
+@login_required
+def create_attendance_correction():
+    from datetime import date as _date, datetime as _dt, timedelta as _td, timezone as _tz
+    from routes.shared import can_manage_attendance, send_push_notification
+    from db import attendance_settings
+    import notification_db
+
+    org_id = get_current_org_id()
+    me = session.get("user")
+    if not org_id or not me:
+        return jsonify({"ok": False, "error": "คุณยังไม่ได้อยู่ในองค์กร"}), 400
+
+    is_mp = bool(request.content_type and "multipart/form-data" in request.content_type.lower())
+    data = request.form if is_mp else (request.get_json(silent=True) or {})
+    target_date = str(data.get("target_date") or "").strip()[:10]
+    req_in = str(data.get("requested_check_in") or "").strip()[:5]
+    req_out = str(data.get("requested_check_out") or "").strip()[:5]
+    reason = str(data.get("reason") or "").strip()[:500]
+
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", target_date):
+        return jsonify({"ok": False, "error": "กรุณาระบุวันที่ (YYYY-MM-DD)"}), 400
+    today_bkk = _dt.now(_tz(_td(hours=7))).date()
+    try:
+        td_obj = _date.fromisoformat(target_date)
+    except ValueError:
+        return jsonify({"ok": False, "error": "วันที่ไม่ถูกต้อง"}), 400
+    if td_obj > today_bkk:
+        return jsonify({"ok": False, "error": "ไม่สามารถขอแก้ไขเวลาสำหรับวันที่ในอนาคตได้"}), 400
+    if not req_in and not req_out:
+        return jsonify({"ok": False, "error": "กรุณาระบุเวลาเข้างานหรือเวลาออกงานอย่างน้อย 1 ช่อง"}), 400
+    for tm, lbl in ((req_in, "เวลาเข้างาน"), (req_out, "เวลาออกงาน")):
+        if tm and not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", tm):
+            return jsonify({"ok": False, "error": f"{lbl}ต้องเป็นรูปแบบ HH:MM"}), 400
+    if not reason:
+        return jsonify({"ok": False, "error": "กรุณาระบุเหตุผลการขอแก้ไขเวลา"}), 400
+
+    uploaded_files = [f for f in request.files.getlist("files") if f and (f.filename or "").strip()] if is_mp else []
+    saved_atts, f_err = _save_org_validated_files(org_id, uploaded_files, max_files=3)
+    if f_err:
+        return jsonify({"ok": False, "error": f_err}), 400
+
+    cid = attendance_settings.create_correction_request(
+        org_id=org_id,
+        username=me,
+        target_date=target_date,
+        requested_check_in=req_in,
+        requested_check_out=req_out,
+        reason=reason,
+        attachments=saved_atts or [],
+    )
+    req_obj = attendance_settings.get_correction_request(cid, org_id=org_id)
+
+    # Notify attendance managers (In-App + Push + LINE)
+    try:
+        prof = database.get_user_profile(me, org_id=org_id) or {}
+        dname = prof.get("display_name") or me
+        tm_desc = " – ".join(filter(None, [req_in and f"เข้า {req_in}", req_out and f"ออก {req_out}"]))
+        msg = f"{dname} ขอแก้เวลาวันที่ {target_date} ({tm_desc}) · {reason[:80]}"
+        for m in (database.get_org_members(org_id) or []):
+            u = (m.get("username") or "").strip()
+            if u and u.lower() != me.lower() and can_manage_attendance(org_id, u):
+                notification_db.add_notification(u, "system", "คำขอแก้ไขเวลาเข้างานใหม่", msg, link="#attendance", org_id=org_id)
+                send_push_notification(u, "คำขอแก้ไขเวลาเข้างานใหม่", msg, url="/#attendance")
+    except Exception as _ne:
+        logger.debug(f"create_attendance_correction notify skipped: {_ne}")
+
+    _audit("ATTENDANCE_CORRECTION_CREATED", f"id={cid} date={target_date} in={req_in} out={req_out}")
+    return jsonify({"ok": True, "id": cid, "correction": _enrich_corrections([req_obj], org_id)[0]}), 201
+
+
+@org_admin_bp.route("/api/attendance/corrections/<int:cid>/files/<int:file_idx>", methods=["GET"])
+@login_required
+def serve_correction_file(cid, file_idx):
+    from routes.shared import can_manage_attendance
+    from db import attendance_settings
+    org_id = get_current_org_id()
+    me = session.get("user")
+    req = attendance_settings.get_correction_request(cid, org_id=org_id)
+    if not req:
+        return jsonify({"ok": False, "error": "ไม่พบคำขอแก้ไขเวลา"}), 404
+    is_owner_req = (req.get("username") or "").lower() == (me or "").lower()
+    if not (is_owner_req or can_manage_attendance(org_id, me)):
+        return jsonify({"ok": False, "error": "ไม่มีสิทธิ์ดูไฟล์แนบนี้"}), 403
+    atts = req.get("attachments") or []
+    if file_idx < 0 or file_idx >= len(atts):
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์แนบ"}), 404
+    att = atts[file_idx]
+    stored = os.path.basename(att.get("stored_name") or "")
+    if not stored:
+        return jsonify({"ok": False, "error": "ไฟล์ไม่ถูกต้อง"}), 404
+    fpath = _approval_upload_dir(org_id) / stored
+    if not fpath.is_file():
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์บนเซิร์ฟเวอร์"}), 404
+    dl = request.args.get("download") == "1"
+    return send_file(str(fpath), mimetype=att.get("mime") or "application/octet-stream", as_attachment=dl, download_name=att.get("name") or stored)
+
+
+@org_admin_bp.route("/api/attendance/corrections/<int:cid>/decide", methods=["POST"])
+@login_required
+def decide_attendance_correction(cid):
+    from routes.shared import can_manage_attendance, send_push_notification
+    from db import attendance_settings
+    import notification_db
+
+    org_id = get_current_org_id()
+    me = session.get("user")
+    if not org_id or not can_manage_attendance(org_id, me):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานเท่านั้น"}), 403
+    req = attendance_settings.get_correction_request(cid, org_id=org_id)
+    if not req:
+        return jsonify({"ok": False, "error": "ไม่พบคำขอแก้ไขเวลา"}), 404
+    if (req.get("username") or "").lower() == (me or "").lower():
+        return jsonify({"ok": False, "error": "ไม่สามารถอนุมัติคำขอแก้ไขเวลาของตัวเองได้"}), 403
+
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision") or "").strip().lower()
+    status = "approved" if decision == "approve" else "rejected" if decision == "reject" else None
+    if not status:
+        return jsonify({"ok": False, "error": "decision ต้องเป็น approve หรือ reject"}), 400
+    note = str(data.get("note") or "").strip()[:300]
+
+    if not attendance_settings.decide_correction_request(cid, org_id, status, me, note=note):
+        return jsonify({"ok": False, "error": "คำขอนี้ถูกพิจารณาไปแล้ว"}), 409
+
+    # Apply approved time directly into time_attendance
+    if status == "approved":
+        cin_val = req.get("requested_check_in") or None
+        cout_val = req.get("requested_check_out") or None
+        # Preserve existing check_in / check_out if employee only requested fixing one side
+        if not cin_val or not cout_val:
+            existing_rows = database.get_today_attendance(req["username"], org_id=org_id, date_str=req["target_date"]) or []
+            if isinstance(existing_rows, list):
+                for er in existing_rows:
+                    if not isinstance(er, dict):
+                        continue
+                    if not cin_val and er.get("check_type") == "check_in" and er.get("check_time"):
+                        cin_val = str(er["check_time"])[:5]
+                    if not cout_val and er.get("check_type") == "check_out" and er.get("check_time"):
+                        cout_val = str(er["check_time"])[:5]
+        if cin_val:
+            database.set_manual_attendance(
+                org_id=org_id,
+                username=req["username"],
+                check_date=req["target_date"],
+                check_in_time=cin_val,
+                check_out_time=cout_val,
+                status="on_time",
+                note=f"แก้ไขเวลาตามคำขอ #{cid}: {req.get('reason', '')[:80]}",
+                updated_by=me,
+            )
+
+    # Notify employee (In-App + Push + LINE)
+    try:
+        prof = database.get_user_profile(me, org_id=org_id) or {}
+        aname = prof.get("display_name") or me
+        n_title = "อนุมัติคำขอแก้ไขเวลาแล้ว" if status == "approved" else "ไม่อนุมัติคำขอแก้ไขเวลา"
+        n_msg = f"วันที่ {req['target_date']} · โดย {aname}" + (f" · หมายเหตุ: {note}" if note else "")
+        notification_db.add_notification(req["username"], "system", n_title, n_msg, link="#attendance", org_id=org_id)
+        send_push_notification(req["username"], n_title, n_msg, url="/#attendance")
+        from routes.line_webhook import send_line_push_notification
+        import threading as _th
+        _th.Thread(target=send_line_push_notification, args=(req["username"], n_title, n_msg), kwargs={"org_id": org_id}, daemon=True).start()
+    except Exception as _ne:
+        logger.debug(f"decide_attendance_correction notify skipped: {_ne}")
+
+    _audit("ATTENDANCE_CORRECTION_DECIDED", f"id={cid} status={status}")
+    return jsonify({"ok": True, "status": status})
+
+
+# ───────────────────────── สรุปขาด-ลา-มาสายรายเดือนสำหรับคิดเงินเดือน (Payroll Report & Export) ─────────────────────────
+
+@org_admin_bp.route("/api/org/attendance/payroll-report", methods=["GET"])
+@login_required
+def attendance_payroll_report():
+    from routes.shared import can_manage_attendance
+    from datetime import datetime as _dt
+    from db import attendance_settings
+    org_id = get_current_org_id()
+    if not org_id or not can_manage_attendance(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานเท่านั้น"}), 403
+    ym = request.args.get("month") or _dt.now().strftime("%Y-%m")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", ym):
+        return jsonify({"ok": False, "error": "รูปแบบเดือนต้องเป็น YYYY-MM"}), 400
+    return jsonify({"ok": True, **attendance_settings.build_monthly_payroll_attendance(org_id, ym)})
+
+
+@org_admin_bp.route("/api/org/attendance/payroll-export", methods=["GET"])
+@login_required
+def attendance_payroll_export():
+    import csv, io
+    from flask import Response
+    from routes.shared import can_manage_attendance
+    from datetime import datetime as _dt
+    from db import attendance_settings
+    org_id = get_current_org_id()
+    if not org_id or not can_manage_attendance(org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานเท่านั้น"}), 403
+    ym = request.args.get("month") or _dt.now().strftime("%Y-%m")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", ym):
+        return jsonify({"ok": False, "error": "รูปแบบเดือนต้องเป็น YYYY-MM"}), 400
+    fmt = (request.args.get("format") or "csv").strip().lower()
+    report = attendance_settings.build_monthly_payroll_attendance(org_id, ym)
+
+    headers = [
+        "เดือน", "ชื่อ-นามสกุล", "Username", "แผนก", "ตำแหน่ง",
+        "วันทำงานในเดือน", "วันมาทำงาน", "มาตรงเวลา", "มาสาย (ครั้ง)", "สายรวม (นาที)",
+        "ลืมลงเวลาออก (วัน)", "ลาป่วย (วัน)", "ลากิจ (วัน)", "ลาพักร้อน (วัน)", "ลาอื่นๆ (วัน)",
+        "รวมวันลา (วัน)", "ขาดงานไม่แจ้ง (วัน)", "ชั่วโมงทำงานรวม",
+    ]
+    rows_data = [
+        [
+            ym, e["display_name"], e["username"], e["department"], e["position"],
+            report["totals"]["working_days_in_month"], e["present_days"], e["on_time_days"],
+            e["late_count"], e["late_minutes_total"], e["missing_checkout_days"],
+            e["leave_sick_days"], e["leave_personal_days"], e["leave_vacation_days"],
+            e["leave_other_days"], e["leave_total_days"], e["absent_days"], e["work_hours_total"],
+        ]
+        for e in report["employees"]
+    ]
+
+    if fmt == "xlsx":
+        try:
+            import openpyxl
+            from openpyxl.styles import Font, PatternFill
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = f"Payroll_{ym}"
+            ws.append(headers)
+            hdr_font = Font(bold=True, color="FFFFFF")
+            hdr_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+            for cell in ws[1]:
+                cell.font = hdr_font
+                cell.fill = hdr_fill
+            for r in rows_data:
+                ws.append(r)
+            for col in ws.columns:
+                max_len = max(len(str(c.value or "")) for c in col)
+                ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 28)
+            buf = io.BytesIO()
+            wb.save(buf)
+            buf.seek(0)
+            return Response(
+                buf.getvalue(),
+                mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers={"Content-Disposition": f'attachment; filename="payroll_attendance_{ym}.xlsx"'},
+            )
+        except ImportError:
+            pass  # fallback gracefully to UTF-8 BOM CSV
+
+    out = io.StringIO()
+    out.write("\ufeff")
+    w = csv.writer(out)
+    w.writerow(headers)
+    w.writerows(rows_data)
+    return Response(
+        out.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="payroll_attendance_{ym}.csv"'},
+    )
+
+
 # ───────────────────────── Rich Menu ตามบทบาท ─────────────────────────
 @org_admin_bp.route("/api/org/line/richmenus", methods=["GET"])
 @org_admin_required

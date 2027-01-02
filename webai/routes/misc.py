@@ -494,25 +494,28 @@ def ping():
 def home_pending_approvals():
     """Return unified pending approvals (Leave + Expense) for the Home widget,
     strictly scoped to current org, user permissions, and enabled org modules."""
-    from routes.shared import has_org_permission, can_access_financial
-    from db import org_security, org_features
+    from routes.shared import has_org_permission, can_access_financial, can_manage_attendance
+    from db import org_security, org_features, attendance_settings
 
     username = session.get("user")
     org_id = get_current_org_id()
     if not username or not org_id:
         return jsonify({
-            "ok": True, "show": False, "can_leave": False, "can_expense": False,
-            "leave_count": 0, "expense_count": 0, "total_count": 0, "leaves": [], "expenses": [],
+            "ok": True, "show": False, "can_leave": False, "can_expense": False, "can_correction": False,
+            "leave_count": 0, "expense_count": 0, "correction_count": 0, "total_count": 0,
+            "leaves": [], "expenses": [], "corrections": [],
         })
 
     disabled = set(org_security.get_disabled_modules(org_id))
     can_leave = bool(has_org_permission(org_id, username, "can_manage_leave"))
     can_expense = bool(can_access_financial(org_id, username)) and ("dashboard" not in disabled)
+    can_correction = bool(can_manage_attendance(org_id, username))
 
-    if not can_leave and not can_expense:
+    if not can_leave and not can_expense and not can_correction:
         return jsonify({
-            "ok": True, "show": False, "can_leave": False, "can_expense": False,
-            "leave_count": 0, "expense_count": 0, "total_count": 0, "leaves": [], "expenses": [],
+            "ok": True, "show": False, "can_leave": False, "can_expense": False, "can_correction": False,
+            "leave_count": 0, "expense_count": 0, "correction_count": 0, "total_count": 0,
+            "leaves": [], "expenses": [], "corrections": [],
         })
 
     leaves = []
@@ -594,16 +597,55 @@ def home_pending_approvals():
         except Exception as e:
             logger.debug(f"home_pending_approvals expenses skipped: {e}")
 
+    corrections = []
+    correction_count = 0
+    if can_correction:
+        try:
+            all_corr = [
+                c for c in (attendance_settings.list_correction_requests(org_id, status="pending", limit=50) or [])
+                if (c.get("username") or "").strip().lower() != username.strip().lower()
+            ]
+            correction_count = len(all_corr)
+            corr_names = {}
+            if all_corr:
+                conn_c = database._get_conn()
+                try:
+                    for cu in {c.get("username") for c in all_corr[:6] if c.get("username")}:
+                        ru = conn_c.execute(
+                            "SELECT display_name FROM user_profiles WHERE LOWER(username) = LOWER(?) LIMIT 1",
+                            (cu,),
+                        ).fetchone()
+                        if ru and ru[0]:
+                            corr_names[cu.lower()] = ru[0]
+                finally:
+                    conn_c.close()
+            for c in all_corr[:6]:
+                cu = c.get("username") or ""
+                corrections.append({
+                    "id": c.get("id"),
+                    "username": cu,
+                    "display_name": corr_names.get(cu.lower(), cu),
+                    "target_date": c.get("target_date") or "",
+                    "requested_check_in": c.get("requested_check_in") or "",
+                    "requested_check_out": c.get("requested_check_out") or "",
+                    "reason": (c.get("reason") or "")[:80],
+                })
+        except Exception as e:
+            logger.debug(f"home_pending_approvals corrections skipped: {e}")
+
     return jsonify({
         "ok": True,
         "show": True,
         "can_leave": can_leave,
         "can_expense": can_expense,
+        "can_correction": can_correction,
         "leave_count": leave_count,
         "expense_count": expense_count,
-        "total_count": leave_count + expense_count,
+        "correction_count": correction_count,
+        "total_count": leave_count + expense_count + correction_count,
         "leaves": leaves,
         "expenses": expenses,
+        "corrections": corrections,
     })
 
 
@@ -728,8 +770,35 @@ def home_my_requests():
     finally:
         conn.close()
 
+    # 3. User's own pending or recently decided (<= 3 days) attendance time-correction requests
+    corrections = []
+    try:
+        from db import attendance_settings as _att_s
+        my_corrs = _att_s.list_correction_requests(org_id, username=username, limit=10) or []
+        for c in my_corrs:
+            st = (c.get("status") or "pending").lower()
+            if st != "pending":
+                ts_day = str(c.get("decided_at") or c.get("created_at") or "")[:10]
+                if not ts_day or ts_day < expense_recent_cutoff:
+                    continue
+            tm_parts = [p for p in [c.get("requested_check_in") and f"เข้า {c['requested_check_in']}", c.get("requested_check_out") and f"ออก {c['requested_check_out']}"] if p]
+            corrections.append({
+                "kind": "time_correction",
+                "id": c.get("id"),
+                "target_date": c.get("target_date") or "",
+                "title": f"แก้เวลา {c.get('target_date') or ''}" + (f" ({' · '.join(tm_parts)})" if tm_parts else ""),
+                "reason": (c.get("reason") or "")[:80],
+                "status": st,
+                "approver": c.get("approver") or "",
+                "approver_name": c.get("approver") or "",
+                "note": (c.get("approver_note") or "")[:100],
+                "timestamp": str(c.get("decided_at") or c.get("created_at") or ""),
+            })
+    except Exception as _ce:
+        logger.debug(f"home_my_requests corrections skipped: {_ce}")
+
     # Merge & sort: pending first, then newest decided (keep Home compact: max 5 items)
-    merged = leaves + expenses
+    merged = leaves + expenses + corrections
     pending_items = sorted([x for x in merged if x.get("status") == "pending"], key=lambda x: (x.get("timestamp") or "", x.get("id") or 0), reverse=True)
     decided_items = sorted([x for x in merged if x.get("status") != "pending"], key=lambda x: (x.get("timestamp") or "", x.get("id") or 0), reverse=True)
     items = (pending_items + decided_items)[:5]
@@ -741,6 +810,7 @@ def home_my_requests():
         "total_count": len(merged),
         "leaves": leaves,
         "expenses": expenses,
+        "corrections": corrections,
         "items": items,
     })
 
