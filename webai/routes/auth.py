@@ -2,7 +2,7 @@
 """
 Authentication Blueprint — Login, Logout, OAuth2, QR Login, LINE Magic Link, Password Reset, Org Signup
 """
-from flask import Blueprint, request, jsonify, render_template, send_from_directory, send_file, abort, redirect, session, Response
+from flask import Blueprint, request, jsonify, render_template, send_from_directory, send_file, abort, redirect, session, Response, current_app
 from werkzeug.utils import secure_filename
 import os
 from pathlib import Path
@@ -4220,35 +4220,87 @@ def process_signature_background():
     if not is_valid:
         return jsonify({"ok": False, "error": f"ไฟล์ลายเซ็นต์ไม่ปลอดภัย: {err_msg}"}), 400
 
-    remove_bg = request.form.get("remove_bg") == "true"
-    
-    upload_dir = os.path.join("static", "uploads", "signatures")
+    remove_bg = request.form.get("remove_bg", "true").lower() != "false"
+
+    static_root = current_app.static_folder or os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
+    upload_dir = os.path.join(static_root, "uploads", "signatures")
     os.makedirs(upload_dir, exist_ok=True)
-    
+
     unique_name = f"org{_sig_org_id}_{uuid.uuid4().hex}_{int(time.time())}.png"
     dest_path = os.path.join(upload_dir, unique_name)
-    
+
     try:
-        if remove_bg:
-            from PIL import Image
-            img = Image.open(file.stream).convert("RGBA")
-            datas = img.getdata()
-            new_data = []
-            for item in datas:
-                if item[0] > 220 and item[1] > 220 and item[2] > 220:
-                    new_data.append((255, 255, 255, 0))
-                else:
-                    new_data.append(item)
-            img.putdata(new_data)
-            img.save(dest_path, "PNG")
-        else:
-            file.save(dest_path)
+        from PIL import Image
+        try:
+            file.stream.seek(0)
+        except Exception:
+            pass
+        with Image.open(file.stream) as src_img:
+            if remove_bg:
+                from services.signature_service import remove_signature_background
+                cleaned = remove_signature_background(src_img)
+                cleaned.save(dest_path, "PNG", optimize=True)
+            else:
+                from PIL import ImageOps
+                ImageOps.exif_transpose(src_img).convert("RGBA").save(dest_path, "PNG", optimize=True)
     except Exception as e:
         logger.error(f"Error processing signature background: {e}")
         return jsonify({"ok": False, "error": f"เกิดข้อผิดพลาดในการประมวลผลลายเซ็น: {str(e)}"}), 500
-        
+
     url = f"/static/uploads/signatures/{unique_name}"
     return jsonify({"ok": True, "url": url})
+
+
+@auth_bp.route("/api/signature/reclean", methods=["POST"])
+@login_required
+def reclean_existing_signature():
+    """Re-run adaptive background removal & auto-crop on an existing org signature image."""
+    _sig_org_id = get_current_org_id()
+    if not _sig_org_id or not is_effective_org_admin(_sig_org_id, session.get("user")):
+        return jsonify({"ok": False, "error": "เฉพาะผู้ดูแลองค์กรเท่านั้นที่แก้ไขลายเซ็นองค์กรได้"}), 403
+
+    data = request.get_json(silent=True) or {}
+    source_url = (data.get("url") or "").strip()
+    if not source_url:
+        profile = database.get_org_profile(_sig_org_id) or {}
+        source_url = (profile.get("signature_url") or "").strip()
+
+    prefix = "/static/uploads/signatures/"
+    if not source_url.startswith(prefix):
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์ลายเซ็นเดิมในระบบ"}), 400
+
+    filename = os.path.basename(source_url[len(prefix):].split("?", 1)[0])
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        return jsonify({"ok": False, "error": "ชื่อไฟล์ลายเซ็นไม่ถูกต้อง"}), 400
+
+    # Strict multi-tenant ownership verification: must belong to this org's prefix or saved profile
+    profile = database.get_org_profile(_sig_org_id) or {}
+    saved_url = (profile.get("signature_url") or "").strip().split("?", 1)[0]
+    owns_file = filename.startswith(f"org{_sig_org_id}_") or (saved_url == f"{prefix}{filename}")
+    if not owns_file:
+        return jsonify({"ok": False, "error": "ไม่มีสิทธิ์เข้าถึงไฟล์ลายเซ็นนี้"}), 403
+
+    static_root = current_app.static_folder or os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
+    upload_dir = os.path.realpath(os.path.join(static_root, "uploads", "signatures"))
+    src_path = os.path.realpath(os.path.join(upload_dir, filename))
+    if not src_path.startswith(upload_dir + os.sep) or not os.path.isfile(src_path):
+        return jsonify({"ok": False, "error": "ไม่พบไฟล์ลายเซ็นต้นฉบับ"}), 404
+
+    unique_name = f"org{_sig_org_id}_{uuid.uuid4().hex}_{int(time.time())}.png"
+    dest_path = os.path.join(upload_dir, unique_name)
+
+    try:
+        from PIL import Image
+        from services.signature_service import remove_signature_background
+        with Image.open(src_path) as src_img:
+            cleaned = remove_signature_background(src_img)
+            cleaned.save(dest_path, "PNG", optimize=True)
+    except Exception as e:
+        logger.error(f"Error re-cleaning signature background: {e}")
+        return jsonify({"ok": False, "error": f"ไม่สามารถตัดพื้นหลังลายเซ็นได้: {str(e)}"}), 500
+
+    new_url = f"/static/uploads/signatures/{unique_name}"
+    return jsonify({"ok": True, "url": new_url})
 
 
 # ==============================================================================

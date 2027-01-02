@@ -225,10 +225,10 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20270102d" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270102e" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=20270102c" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
-  <link rel="stylesheet" href="/static/css/org.css?v=20261228w3" />
+  <link rel="stylesheet" href="/static/css/org.css?v=20270102b" />
   <link rel="stylesheet" href="/static/css/checkout.css?v=49f21bf1" />
   <link rel="stylesheet" href="/static/css/shell.css?v=20270102b" />
   <link rel="stylesheet" href="/static/css/login.css?v=multi2026b" />
@@ -1564,10 +1564,11 @@
                         <button type="button" class="ui-btn danger hidden" onclick="setBizImage('logo_url', '')">ลบ</button>
                         <label class="ui-btn">เลือกรูป<input type="file" class="hidden" accept="image/*" onchange="uploadBizImage(this, 'logo_url', '/api/org/upload-logo')"></label>
                       </div>
-                      <div class="ui-row">
-                        <span class="grow"><b>ลายเซ็น</b><small>ใช้ลงนามในเอกสาร ระบบตัดพื้นหลังให้</small></span>
-                        <img class="thumb hidden" alt="ลายเซ็น"><input type="hidden" name="signature_url">
+                      <div class="ui-row wrap">
+                        <span class="grow"><b>ลายเซ็น</b><small>ใช้ลงนามในเอกสาร ระบบตัดพื้นหลังและครอปให้เอง</small></span>
+                        <img class="thumb thumb-sig hidden" alt="ลายเซ็น"><input type="hidden" name="signature_url">
                         <button type="button" class="ui-btn danger hidden" onclick="setBizImage('signature_url', '')">ลบ</button>
+                        <button type="button" id="btnRecleanSig" class="ui-btn hidden" onclick="recleanBizSignature(this)" title="ตัดพื้นหลังและครอปลายเซ็นเดิมใหม่อัตโนมัติ">ตัดพื้นหลังใหม่</button>
                         <label class="ui-btn">เลือกรูป<input type="file" class="hidden" accept="image/*" onchange="uploadBizImage(this, 'signature_url', '/api/signature/process-background')"></label>
                       </div>
                       </fieldset>
@@ -3090,7 +3091,7 @@
   <script src="/static/js/ui_polish.js?v=2db1deb7"></script>
   <script src="/static/js/settings.js?v=20261229u3"></script>
   <script src="/static/js/org.js?v=20270102a"></script>
-  <script src="/static/js/org_company.js?v=20270102a"></script>
+  <script src="/static/js/org_company.js?v=20270102b"></script>
   <script src="/static/js/line-oa.js?v=20261229u3"></script>
   <script src="/static/js/billing.js?v=7b7291e3"></script>
   <script src="/static/js/kb.js?v=20270102f"></script>

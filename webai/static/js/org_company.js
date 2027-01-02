@@ -121,6 +121,10 @@ function setBizImage(name, url) {
   if (url) img.src = _safeUrl(url);
   img.classList.toggle('hidden', !url);
   input.nextElementSibling.classList.toggle('hidden', !url);
+  if (name === 'signature_url') {
+    const recleanBtn = $('btnRecleanSig');
+    if (recleanBtn) recleanBtn.classList.toggle('hidden', !url);
+  }
   drawBizPreview();
 }
 async function uploadBizImage(input, name, url) {
@@ -129,11 +133,39 @@ async function uploadBizImage(input, name, url) {
   body.append('file', input.files[0]);
   body.append('remove_bg', 'true');
   input.value = '';
+  const label = input.parentElement;
+  const textNode = label && label.firstChild && label.firstChild.nodeType === 3 ? label.firstChild : null;
+  const origLabel = textNode ? textNode.textContent : '';
+  if (textNode) textNode.textContent = name === 'signature_url' ? 'กำลังตัดพื้นหลัง...' : 'กำลังอัปโหลด...';
+  input.disabled = true;
   try {
     const data = await (await fetch(url, { method: 'POST', body })).json();
     if (!data.ok) throw new Error(data.error);
     setBizImage(name, data.url);
+    toast(name === 'signature_url' ? 'ตัดพื้นหลังลายเซ็นแล้ว กด "บันทึก" เพื่อยืนยัน' : 'อัปโหลดโลโก้แล้ว กด "บันทึก" เพื่อยืนยัน', 'success');
   } catch (e) { toast(e.message || 'อัปโหลดไม่สำเร็จ', 'error'); }
+  finally {
+    if (textNode) textNode.textContent = origLabel;
+    input.disabled = false;
+  }
+}
+async function recleanBizSignature(btn) {
+  const curUrl = ($('orgBusinessForm')?.elements?.signature_url?.value || '').trim();
+  if (!curUrl) return;
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'กำลังตัดพื้นหลัง...';
+  try {
+    const data = await apiSend('/api/signature/reclean', 'POST', { url: curUrl });
+    if (!data.ok || !data.url) throw new Error(data.error || 'ตัดพื้นหลังไม่สำเร็จ');
+    setBizImage('signature_url', data.url);
+    toast('ตัดพื้นหลังลายเซ็นใหม่เรียบร้อย กด "บันทึก" เพื่อยืนยัน', 'success');
+  } catch (e) {
+    toast(e.message || 'ตัดพื้นหลังไม่สำเร็จ', 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
 }
 async function saveOrgBusinessProfile(e) {
   e.preventDefault();

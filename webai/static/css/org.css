@@ -112,6 +112,7 @@
 .om-sec { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 16px 0 0; border: 0; border-top: 1px solid var(--line); }
 .ui .om-sec > legend { --fs: 0.875rem; float: left; width: 100%; margin-bottom: 4px; padding: 0; color: var(--muted); font-weight: 600; }
 .om-pics > .ui-row:first-of-type { border-top: 0; }
+.om-pics .thumb-sig { width: 72px; height: 40px; padding: 3px; background: #fff; border: 1px solid var(--line); object-fit: contain; }
 .om-paper { display: none; margin: 0; }
 @media (min-width: 1280px) {
   .ui-card.om-biz { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
