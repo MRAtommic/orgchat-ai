@@ -1179,21 +1179,57 @@ def decide_attendance_correction(cid):
     return jsonify({"ok": True, "status": status})
 
 
-# ───────────────────────── สรุปขาด-ลา-มาสายรายเดือนสำหรับคิดเงินเดือน (Payroll Report & Export) ─────────────────────────
+# ───────────────────────── สรุปขาด-ลา-มาสายตามช่วงวันที่/รายเดือนสำหรับคิดเงินเดือน (Payroll Report & Export) ─────────────────────────
+
+def _parse_payroll_period(args):
+    """Parse either (start_date, end_date) or legacy month=YYYY-MM -> (start_str, end_str, file_tag, err)."""
+    import calendar as _cal
+    from datetime import date as _date, datetime as _dt
+
+    sd_raw = (args.get("start_date") or "").strip()
+    ed_raw = (args.get("end_date") or "").strip()
+    if sd_raw or ed_raw:
+        if not sd_raw:
+            sd_raw = ed_raw
+        if not ed_raw:
+            ed_raw = sd_raw
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", sd_raw) or not re.match(r"^\d{4}-\d{2}-\d{2}$", ed_raw):
+            return None, None, None, "รูปแบบวันที่ต้องเป็น YYYY-MM-DD"
+        try:
+            sd_d = _date.fromisoformat(sd_raw)
+            ed_d = _date.fromisoformat(ed_raw)
+        except ValueError:
+            return None, None, None, "วันที่ไม่ถูกต้อง"
+        if sd_d > ed_d:
+            return None, None, None, "วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด"
+        if (ed_d - sd_d).days > 366:
+            return None, None, None, "ช่วงวันที่ต้องไม่เกิน 366 วัน"
+        tag = f"{sd_raw}_to_{ed_raw}" if sd_raw != ed_raw else sd_raw
+        return sd_raw, ed_raw, tag, None
+
+    ym = (args.get("month") or _dt.now().strftime("%Y-%m")).strip()
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", ym):
+        return None, None, None, "รูปแบบเดือนต้องเป็น YYYY-MM"
+    year, month = [int(x) for x in ym.split("-")[:2]]
+    last_dom = _cal.monthrange(year, month)[1]
+    return f"{year:04d}-{month:02d}-01", f"{year:04d}-{month:02d}-{last_dom:02d}", ym, None
+
 
 @org_admin_bp.route("/api/org/attendance/payroll-report", methods=["GET"])
 @login_required
 def attendance_payroll_report():
     from routes.shared import can_manage_attendance
-    from datetime import datetime as _dt
     from db import attendance_settings
     org_id = get_current_org_id()
     if not org_id or not can_manage_attendance(org_id, session.get("user")):
         return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานเท่านั้น"}), 403
-    ym = request.args.get("month") or _dt.now().strftime("%Y-%m")
-    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", ym):
-        return jsonify({"ok": False, "error": "รูปแบบเดือนต้องเป็น YYYY-MM"}), 400
-    return jsonify({"ok": True, **attendance_settings.build_monthly_payroll_attendance(org_id, ym)})
+    sd_str, ed_str, _tag, err = _parse_payroll_period(request.args)
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    report = attendance_settings.build_payroll_attendance_range(org_id, sd_str, ed_str)
+    # Keep report response light (daily_logs only needed for export)
+    report.pop("daily_logs", None)
+    return jsonify({"ok": True, **report})
 
 
 @org_admin_bp.route("/api/org/attendance/payroll-export", methods=["GET"])
@@ -1202,32 +1238,45 @@ def attendance_payroll_export():
     import csv, io
     from flask import Response
     from routes.shared import can_manage_attendance
-    from datetime import datetime as _dt
     from db import attendance_settings
     org_id = get_current_org_id()
     if not org_id or not can_manage_attendance(org_id, session.get("user")):
         return jsonify({"ok": False, "error": "เฉพาะผู้ที่มีสิทธิ์จัดการเวลาเข้างานเท่านั้น"}), 403
-    ym = request.args.get("month") or _dt.now().strftime("%Y-%m")
-    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", ym):
-        return jsonify({"ok": False, "error": "รูปแบบเดือนต้องเป็น YYYY-MM"}), 400
+    sd_str, ed_str, file_tag, err = _parse_payroll_period(request.args)
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
     fmt = (request.args.get("format") or "csv").strip().lower()
-    report = attendance_settings.build_monthly_payroll_attendance(org_id, ym)
+    scope = (request.args.get("scope") or "summary").strip().lower()
+    report = attendance_settings.build_payroll_attendance_range(org_id, sd_str, ed_str)
+    period_label = report.get("period_label") or f"{sd_str} ถึง {ed_str}"
 
     headers = [
-        "เดือน", "ชื่อ-นามสกุล", "Username", "แผนก", "ตำแหน่ง",
-        "วันทำงานในเดือน", "วันมาทำงาน", "มาตรงเวลา", "มาสาย (ครั้ง)", "สายรวม (นาที)",
+        "ช่วงวันที่", "ชื่อ-นามสกุล", "Username", "แผนก", "ตำแหน่ง",
+        "วันทำงานในช่วง", "วันมาทำงาน", "มาตรงเวลา", "มาสาย (ครั้ง)", "สายรวม (นาที)",
         "ลืมลงเวลาออก (วัน)", "ลาป่วย (วัน)", "ลากิจ (วัน)", "ลาพักร้อน (วัน)", "ลาอื่นๆ (วัน)",
         "รวมวันลา (วัน)", "ขาดงานไม่แจ้ง (วัน)", "ชั่วโมงทำงานรวม",
     ]
     rows_data = [
         [
-            ym, e["display_name"], e["username"], e["department"], e["position"],
-            report["totals"]["working_days_in_month"], e["present_days"], e["on_time_days"],
+            period_label, e["display_name"], e["username"], e["department"], e["position"],
+            report["totals"]["working_days_in_range"], e["present_days"], e["on_time_days"],
             e["late_count"], e["late_minutes_total"], e["missing_checkout_days"],
             e["leave_sick_days"], e["leave_personal_days"], e["leave_vacation_days"],
             e["leave_other_days"], e["leave_total_days"], e["absent_days"], e["work_hours_total"],
         ]
         for e in report["employees"]
+    ]
+    daily_headers = [
+        "วันที่", "ชื่อ-นามสกุล", "Username", "แผนก", "ตำแหน่ง",
+        "สถานะ", "เวลาเข้างาน", "เวลาออกงาน", "สาย (นาที)", "ชั่วโมงทำงาน", "หมายเหตุ",
+    ]
+    daily_rows = [
+        [
+            r["date"], r["display_name"], r["username"], r["department"], r["position"],
+            r["status_label"], r["check_in"], r["check_out"],
+            r["late_minutes"], r["work_hours"], r["note"],
+        ]
+        for r in (report.get("daily_logs") or [])
     ]
 
     if fmt == "xlsx":
@@ -1235,11 +1284,12 @@ def attendance_payroll_export():
             import openpyxl
             from openpyxl.styles import Font, PatternFill
             wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = f"Payroll_{ym}"
-            ws.append(headers)
             hdr_font = Font(bold=True, color="FFFFFF")
             hdr_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+
+            ws = wb.active
+            ws.title = "สรุปรายคน"
+            ws.append(headers)
             for cell in ws[1]:
                 cell.font = hdr_font
                 cell.fill = hdr_fill
@@ -1248,13 +1298,25 @@ def attendance_payroll_export():
             for col in ws.columns:
                 max_len = max(len(str(c.value or "")) for c in col)
                 ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 28)
+
+            ws_daily = wb.create_sheet(title="รายละเอียดรายวัน")
+            ws_daily.append(daily_headers)
+            for cell in ws_daily[1]:
+                cell.font = hdr_font
+                cell.fill = hdr_fill
+            for r in daily_rows:
+                ws_daily.append(r)
+            for col in ws_daily.columns:
+                max_len = max(len(str(c.value or "")) for c in col)
+                ws_daily.column_dimensions[col[0].column_letter].width = min(max_len + 4, 28)
+
             buf = io.BytesIO()
             wb.save(buf)
             buf.seek(0)
             return Response(
                 buf.getvalue(),
                 mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                headers={"Content-Disposition": f'attachment; filename="payroll_attendance_{ym}.xlsx"'},
+                headers={"Content-Disposition": f'attachment; filename="payroll_attendance_{file_tag}.xlsx"'},
             )
         except ImportError:
             pass  # fallback gracefully to UTF-8 BOM CSV
@@ -1262,12 +1324,18 @@ def attendance_payroll_export():
     out = io.StringIO()
     out.write("\ufeff")
     w = csv.writer(out)
-    w.writerow(headers)
-    w.writerows(rows_data)
+    if scope == "daily":
+        w.writerow(daily_headers)
+        w.writerows(daily_rows)
+        csv_name = f"attendance_daily_{file_tag}.csv"
+    else:
+        w.writerow(headers)
+        w.writerows(rows_data)
+        csv_name = f"payroll_attendance_{file_tag}.csv"
     return Response(
         out.getvalue(),
         mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="payroll_attendance_{ym}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{csv_name}"'},
     )
 
 

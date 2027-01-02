@@ -461,6 +461,14 @@ async function loadAttendanceOrgSummary() {
 let _hrAttDate = '';
 let _hrAttMembers = [];
 
+async function _attSafeJson(res) {
+  const ct = (res.headers && res.headers.get('content-type')) || '';
+  if (!ct.includes('application/json')) {
+    throw new Error(res.status >= 500 ? 'เซิร์ฟเวอร์กำลังรีสตาร์ตหรือขัดข้องชั่วคราว กรุณาลองใหม่' : 'กรุณารีเฟรชหน้าเว็บแล้วลองอีกครั้ง');
+  }
+  return await res.json();
+}
+
 async function loadHrAttendancePane(dateStr) {
   const listEl = document.getElementById('attHrList');
   if (!listEl) return;
@@ -471,9 +479,14 @@ async function loadHrAttendancePane(dateStr) {
   _hrAttDate = dateStr || _hrAttDate || (typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0, 10));
   const inp = document.getElementById('attHrDateInput');
   if (inp) inp.value = _hrAttDate;
+
+  // โหลดส่วนคำขอแก้ไขเวลาและรายงานช่วงวันที่คู่ขนาน ไม่ให้ค้างถ้าส่วนรายวันสะดุด
+  loadHrCorrectionRequests();
+  loadHrPayrollReport();
+
   try {
     const res = await fetch(`/api/admin/attendance/daily?date=${encodeURIComponent(_hrAttDate)}`);
-    const data = await res.json();
+    const data = await _attSafeJson(res);
     if (!data.ok) throw new Error(data.error || 'โหลดข้อมูลไม่สำเร็จ');
     _hrAttMembers = data.members || [];
     const c = data.counts || {}, s = data.summary || {};
@@ -486,8 +499,6 @@ async function loadHrAttendancePane(dateStr) {
       </div>`;
     }
     renderHrAttendancePane();
-    loadHrCorrectionRequests();
-    loadHrPayrollReport();
   } catch (err) {
     listEl.innerHTML = `<p class="ui-empty">เปิดข้อมูลเวลาเข้างานไม่ได้: ${escapeHtml(err.message)}</p>`;
   }
@@ -622,22 +633,88 @@ async function decideTimeCorrection(cid, decision) {
 }
 window.decideTimeCorrection = decideTimeCorrection;
 
-let _hrPayrollMonth = '';
-async function loadHrPayrollReport(ym) {
+let _hrPayrollStart = '';
+let _hrPayrollEnd = '';
+
+function _isoDateLocal(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function _initHrPayrollDates() {
+  const sEl = document.getElementById('attHrPayrollStart');
+  const eEl = document.getElementById('attHrPayrollEnd');
+  const now = new Date();
+  if (!_hrPayrollStart || !_hrPayrollEnd) {
+    const first = new Date(now.getFullYear(), now.getMonth(), 1);
+    const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    _hrPayrollStart = _isoDateLocal(first);
+    _hrPayrollEnd = _isoDateLocal(last);
+  }
+  if (sEl && !sEl.value) sEl.value = _hrPayrollStart;
+  if (eEl && !eEl.value) eEl.value = _hrPayrollEnd;
+}
+
+function setHrPayrollPreset(kind) {
+  const now = new Date();
+  let start, end;
+  if (kind === 'last_month') {
+    start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    end = new Date(now.getFullYear(), now.getMonth(), 0);
+  } else if (kind === 'cutoff_26_25') {
+    if (now.getDate() >= 26) {
+      start = new Date(now.getFullYear(), now.getMonth(), 26);
+      end = new Date(now.getFullYear(), now.getMonth() + 1, 25);
+    } else {
+      start = new Date(now.getFullYear(), now.getMonth() - 1, 26);
+      end = new Date(now.getFullYear(), now.getMonth(), 25);
+    }
+  } else if (kind === 'last_7') {
+    end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  } else {
+    start = new Date(now.getFullYear(), now.getMonth(), 1);
+    end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  }
+  _hrPayrollStart = _isoDateLocal(start);
+  _hrPayrollEnd = _isoDateLocal(end);
+  const sEl = document.getElementById('attHrPayrollStart');
+  const eEl = document.getElementById('attHrPayrollEnd');
+  if (sEl) sEl.value = _hrPayrollStart;
+  if (eEl) eEl.value = _hrPayrollEnd;
+  document.querySelectorAll('.att-range-presets button[data-preset]').forEach(b => {
+    b.classList.toggle('active', b.dataset.preset === kind);
+  });
+  loadHrPayrollReport(_hrPayrollStart, _hrPayrollEnd);
+}
+window.setHrPayrollPreset = setHrPayrollPreset;
+
+async function loadHrPayrollReport(startDate, endDate) {
   const listEl = document.getElementById('attHrPayrollList');
   const numsEl = document.getElementById('attHrPayrollNums');
-  const inp = document.getElementById('attHrPayrollMonth');
   if (!listEl) return;
-  _hrPayrollMonth = ym || _hrPayrollMonth || (new Date().toISOString().slice(0, 7));
-  if (inp && !inp.value) inp.value = _hrPayrollMonth;
+  _initHrPayrollDates();
+  const sEl = document.getElementById('attHrPayrollStart');
+  const eEl = document.getElementById('attHrPayrollEnd');
+  _hrPayrollStart = startDate || (sEl && sEl.value) || _hrPayrollStart;
+  _hrPayrollEnd = endDate || (eEl && eEl.value) || _hrPayrollEnd;
+  if (_hrPayrollStart && _hrPayrollEnd && _hrPayrollStart > _hrPayrollEnd) {
+    listEl.innerHTML = '<p class="ui-empty">วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด</p>';
+    return;
+  }
+  if (sEl && sEl.value !== _hrPayrollStart) sEl.value = _hrPayrollStart;
+  if (eEl && eEl.value !== _hrPayrollEnd) eEl.value = _hrPayrollEnd;
   try {
-    const res = await fetch(`/api/org/attendance/payroll-report?month=${encodeURIComponent(_hrPayrollMonth)}`);
-    const d = await res.json();
+    const qs = `start_date=${encodeURIComponent(_hrPayrollStart)}&end_date=${encodeURIComponent(_hrPayrollEnd)}`;
+    const res = await fetch(`/api/org/attendance/payroll-report?${qs}`);
+    const d = await _attSafeJson(res);
     if (!d.ok) throw new Error(d.error || 'โหลดสรุปไม่สำเร็จ');
     const t = d.totals || {};
     if (numsEl) {
       numsEl.innerHTML = `<div class="ui-nums">
-        <div>วันทำงาน<b>${t.working_days_elapsed ?? 0} / ${t.working_days_in_month ?? 0}</b><small>วัน</small></div>
+        <div>วันทำงาน<b>${t.working_days_elapsed ?? 0} / ${t.working_days_in_range ?? t.working_days_in_month ?? 0}</b><small>วัน</small></div>
         <div>มาสายรวม<b>${t.late_count ?? 0}</b><small>${t.late_minutes_total ?? 0} นาที</small></div>
         <div>วันลารวม<b>${t.leave_total_days ?? 0}</b><small>วัน</small></div>
         <div>ขาดงานรวม<b>${t.absent_days ?? 0}</b><small>วัน</small></div>
@@ -663,16 +740,28 @@ async function loadHrPayrollReport(ym) {
         </span>
         ${tag}
       </div>`;
-    }).join('') || '<p class="ui-empty">ยังไม่มีข้อมูลพนักงานในเดือนนี้</p>';
+    }).join('') || '<p class="ui-empty">ยังไม่มีข้อมูลพนักงานในช่วงวันที่นี้</p>';
   } catch (err) {
-    listEl.innerHTML = `<p class="ui-empty">${escapeHtml(err.message || 'โหลดสรุปรายเดือนไม่ได้')}</p>`;
+    listEl.innerHTML = `<p class="ui-empty">${escapeHtml(err.message || 'โหลดสรุปไม่ได้')}</p>`;
   }
 }
 window.loadHrPayrollReport = loadHrPayrollReport;
 
-function exportHrPayroll(format) {
-  const ym = document.getElementById('attHrPayrollMonth')?.value || _hrPayrollMonth || new Date().toISOString().slice(0, 7);
-  location.href = `/api/org/attendance/payroll-export?month=${encodeURIComponent(ym)}&format=${encodeURIComponent(format || 'csv')}`;
+function exportHrPayroll(format, scope = 'summary') {
+  _initHrPayrollDates();
+  const s = document.getElementById('attHrPayrollStart')?.value || _hrPayrollStart;
+  const e = document.getElementById('attHrPayrollEnd')?.value || _hrPayrollEnd;
+  if (s && e && s > e) {
+    if (typeof toast === 'function') toast('วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด', 'warning');
+    return;
+  }
+  const qs = new URLSearchParams({
+    start_date: s,
+    end_date: e,
+    format: format || 'csv',
+    scope: scope || 'summary',
+  });
+  location.href = `/api/org/attendance/payroll-export?${qs.toString()}`;
 }
 window.exportHrPayroll = exportHrPayroll;
 

@@ -403,17 +403,28 @@ def _classify_leave_bucket(raw_type: str) -> str:
     return "other"
 
 
-def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | None = None) -> dict:
-    """สรุปขาด-ลา-มาสาย รายเดือนครบวงจรสำหรับส่งฝ่ายบัญชีคิดเงินเดือน (รวมทุกสมาชิกที่ active)"""
+def build_payroll_attendance_range(
+    org_id: int,
+    start_date: str | date,
+    end_date: str | date,
+    as_of_date: date | None = None,
+) -> dict:
+    """สรุปขาด-ลา-มาสาย ตามช่วงวันที่กำหนด (start_date ถึง end_date) พร้อมบันทึกเวลาเข้า-ออกรายวัน"""
     import database
     from db import autopilot as autopilot_db
 
     oid = int(org_id)
-    year, month = [int(x) for x in ym.split("-")[:2]]
-    last_dom = calendar.monthrange(year, month)[1]
-    month_start = date(year, month, 1)
-    month_end = date(year, month, last_dom)
+    sd_d = start_date if isinstance(start_date, date) else date.fromisoformat(str(start_date)[:10])
+    ed_d = end_date if isinstance(end_date, date) else date.fromisoformat(str(end_date)[:10])
+    if sd_d > ed_d:
+        raise ValueError("วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด")
+    if (ed_d - sd_d).days > 366:
+        raise ValueError("ช่วงวันที่ต้องไม่เกิน 366 วัน")
+
+    sd_str = sd_d.strftime("%Y-%m-%d")
+    ed_str = ed_d.strftime("%Y-%m-%d")
     today_d = as_of_date or datetime.now(BKK_TZ).date()
+    today_str = today_d.strftime("%Y-%m-%d")
 
     ap_cfg = autopilot_db.get_settings(oid)
     work_days_set = set(ap_cfg.get("work_days") or [1, 2, 3, 4, 5])  # ISO weekday 1..7
@@ -422,8 +433,8 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
 
     all_work_dates: list[str] = []
     elapsed_work_dates: set[str] = set()
-    d = month_start
-    while d <= month_end:
+    d = sd_d
+    while d <= ed_d:
         if d.isoweekday() in work_days_set:
             ds = d.strftime("%Y-%m-%d")
             all_work_dates.append(ds)
@@ -437,51 +448,71 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
     conn = _get_conn()
     try:
         att_rows = conn.execute(
-            """SELECT username, check_date, check_time, check_type, status
+            """SELECT username, check_date, check_time, check_type, status, note
                FROM time_attendance
-               WHERE org_id = ? AND check_date LIKE ?
+               WHERE org_id = ? AND check_date >= ? AND check_date <= ?
                ORDER BY check_date, check_time""",
-            (oid, ym + "-%"),
+            (oid, sd_str, ed_str),
         ).fetchall()
         leave_rows = conn.execute(
             """SELECT username, COALESCE(leave_type, type, 'อื่นๆ'), start_date, end_date
                FROM leave_requests
                WHERE org_id = ? AND status = 'approved'
                  AND start_date <= ? AND end_date >= ?""",
-            (oid, month_end.strftime("%Y-%m-%d"), month_start.strftime("%Y-%m-%d")),
+            (oid, ed_str, sd_str),
         ).fetchall()
     finally:
         conn.close()
 
     att_by_user: dict[str, dict[str, dict]] = defaultdict(dict)
-    for u, dt_s, tm_s, ctype, st in att_rows:
+    for u, dt_s, tm_s, ctype, st, note_s in att_rows:
         ul = (u or "").strip().lower()
-        day = att_by_user[ul].setdefault(dt_s, {"in": None, "out": None, "status": None})
+        day = att_by_user[ul].setdefault(dt_s, {"in": None, "out": None, "status": None, "note": ""})
         if ctype == "check_in" and day["in"] is None:
             day["in"], day["status"] = tm_s, st
+            if note_s:
+                day["note"] = note_s
         elif ctype == "check_out":
             day["out"] = tm_s
+            if note_s and not day["note"]:
+                day["note"] = note_s
 
-    # Map approved leave dates per user (clamped to current month & work days)
-    leave_by_user: dict[str, dict[str, str]] = defaultdict(dict)  # ul -> {date_str: bucket}
-    for u, ltype, sd_s, ed_s in leave_rows:
+    # Map approved leave dates per user (clamped to selected range & work days)
+    leave_by_user: dict[str, dict[str, str]] = defaultdict(dict)
+    for u, ltype, lsd_s, led_s in leave_rows:
         ul = (u or "").strip().lower()
         bucket = _classify_leave_bucket(ltype)
         try:
-            sd = max(month_start, date.fromisoformat(str(sd_s)[:10]))
-            ed = min(month_end, date.fromisoformat(str(ed_s or sd_s)[:10]))
+            lsd = max(sd_d, date.fromisoformat(str(lsd_s)[:10]))
+            led = min(ed_d, date.fromisoformat(str(led_s or lsd_s)[:10]))
         except Exception:
             continue
-        cur_d = sd
-        while cur_d <= ed:
+        cur_d = lsd
+        while cur_d <= led:
             if cur_d.isoweekday() in work_days_set:
                 leave_by_user[ul][cur_d.strftime("%Y-%m-%d")] = bucket
             cur_d += timedelta(days=1)
 
+    status_labels = {
+        "on_time": "ตรงเวลา",
+        "present": "ตรงเวลา",
+        "late": "มาสาย",
+        "manual_admin": "แอดมินบันทึกแทน",
+        "outside_geofence": "นอกพื้นที่ GPS",
+    }
+    leave_bucket_labels = {
+        "sick": "ลาป่วย",
+        "personal": "ลากิจ",
+        "vacation": "ลาพักร้อน",
+        "other": "ลาอื่นๆ",
+    }
+
     employees = []
+    daily_logs = []
     totals = {
         "members": len(active_members),
         "working_days_in_month": len(all_work_dates),
+        "working_days_in_range": len(all_work_dates),
         "working_days_elapsed": len(elapsed_work_dates),
         "present_days": 0,
         "late_count": 0,
@@ -495,6 +526,9 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
     for m in active_members:
         u = m["username"]
         ul = u.lower()
+        disp = m.get("display_name") or u
+        dept = m.get("department") or "-"
+        pos = m.get("position") or "-"
         u_days = att_by_user.get(ul, {})
         u_leaves = leave_by_user.get(ul, {})
 
@@ -507,7 +541,7 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
         hours = 0.0
         present_workdays = set()
 
-        for dt_s, v in u_days.items():
+        for dt_s, v in sorted(u_days.items()):
             if not v["in"]:
                 continue
             present += 1
@@ -515,22 +549,56 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
                 present_workdays.add(dt_s)
             st = v["status"] or "on_time"
             in_sec = _parse_secs(v["in"])
+            day_late_min = 0
             if st == "late":
                 late_cnt += 1
                 if in_sec is not None and in_sec > start_secs:
-                    late_mins += int((in_sec - start_secs) // 60)
+                    day_late_min = int((in_sec - start_secs) // 60)
+                    late_mins += day_late_min
             elif st == "outside_geofence":
                 outside += 1
             else:
                 on_time += 1
 
             out_sec = _parse_secs(v["out"]) if v["out"] else None
+            day_hrs = 0.0
             if out_sec is None:
-                # Only count missing checkout for past days (not today while still working)
-                if dt_s < today_d.strftime("%Y-%m-%d"):
+                if dt_s < today_str:
                     missing_out += 1
             elif in_sec is not None and out_sec > in_sec:
-                hours += (out_sec - in_sec) / 3600.0
+                day_hrs = (out_sec - in_sec) / 3600.0
+                hours += day_hrs
+
+            daily_logs.append({
+                "date": dt_s,
+                "display_name": disp,
+                "username": u,
+                "department": dept,
+                "position": pos,
+                "status_label": status_labels.get(st, st),
+                "check_in": (v["in"] or "")[:8],
+                "check_out": (v["out"] or "")[:8] or "-",
+                "late_minutes": day_late_min,
+                "work_hours": round(day_hrs, 2) if day_hrs > 0 else 0.0,
+                "note": v.get("note") or "",
+            })
+
+        # Add approved leave days to daily_logs for dates without check-in
+        for dt_s, bucket in sorted(u_leaves.items()):
+            if dt_s not in u_days or not u_days[dt_s].get("in"):
+                daily_logs.append({
+                    "date": dt_s,
+                    "display_name": disp,
+                    "username": u,
+                    "department": dept,
+                    "position": pos,
+                    "status_label": leave_bucket_labels.get(bucket, "ลางาน"),
+                    "check_in": "-",
+                    "check_out": "-",
+                    "late_minutes": 0,
+                    "work_hours": 0.0,
+                    "note": "อนุมัติลางาน",
+                })
 
         sick_d = sum(1 for b in u_leaves.values() if b == "sick")
         pers_d = sum(1 for b in u_leaves.values() if b == "personal")
@@ -538,7 +606,6 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
         oth_d = sum(1 for b in u_leaves.values() if b == "other")
         leave_tot = sick_d + pers_d + vac_d + oth_d
 
-        # Unexcused absent days = elapsed workdays where neither checked in nor on approved leave
         absent_d = sum(
             1 for wd in elapsed_work_dates
             if wd not in present_workdays and wd not in u_leaves
@@ -546,9 +613,9 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
 
         rec = {
             "username": u,
-            "display_name": m.get("display_name") or u,
-            "department": m.get("department") or "-",
-            "position": m.get("position") or "-",
+            "display_name": disp,
+            "department": dept,
+            "position": pos,
             "present_days": present,
             "on_time_days": on_time,
             "late_count": late_cnt,
@@ -573,11 +640,38 @@ def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | No
         totals["work_hours_total"] += hours
 
     employees.sort(key=lambda x: (-x["absent_days"], -x["late_count"], x["display_name"].lower()))
+    daily_logs.sort(key=lambda x: (x["date"], x["display_name"].lower()))
     totals["work_hours_total"] = round(totals["work_hours_total"], 1)
+
+    is_full_month = (
+        sd_d.day == 1
+        and sd_d.year == ed_d.year
+        and sd_d.month == ed_d.month
+        and ed_d.day == calendar.monthrange(sd_d.year, sd_d.month)[1]
+    )
+    ym_label = sd_d.strftime("%Y-%m") if is_full_month else f"{sd_str}..{ed_str}"
+    period_label = f"{sd_str} ถึง {ed_str}"
+
     return {
-        "month": ym,
+        "month": ym_label,
+        "start_date": sd_str,
+        "end_date": ed_str,
+        "period_label": period_label,
         "work_start": f"{att_cfg['work_start_h']:02d}:{att_cfg['work_start_m']:02d}",
         "work_end": f"{att_cfg['work_end_h']:02d}:{att_cfg['work_end_m']:02d}",
         "totals": totals,
         "employees": employees,
+        "daily_logs": daily_logs,
     }
+
+
+def build_monthly_payroll_attendance(org_id: int, ym: str, as_of_date: date | None = None) -> dict:
+    """สรุปขาด-ลา-มาสาย รายเดือนครบวงจรสำหรับส่งฝ่ายบัญชีคิดเงินเดือน (รวมทุกสมาชิกที่ active)"""
+    year, month = [int(x) for x in ym.split("-")[:2]]
+    last_dom = calendar.monthrange(year, month)[1]
+    return build_payroll_attendance_range(
+        org_id,
+        date(year, month, 1),
+        date(year, month, last_dom),
+        as_of_date=as_of_date,
+    )

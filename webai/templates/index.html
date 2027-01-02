@@ -225,7 +225,7 @@
     }
   </style>
   <link rel="stylesheet" href="/static/css/tailwind.css?v=3ac7f58e" />
-  <link rel="stylesheet" href="/static/css/page.css?v=20270102f" />
+  <link rel="stylesheet" href="/static/css/page.css?v=20270102g" />
   <link rel="stylesheet" href="/static/css/overlays.css?v=20270102c" />
   <link rel="stylesheet" href="/static/css/line.css?v=9d66a4e6" />
   <link rel="stylesheet" href="/static/css/org.css?v=20270102b" />
@@ -1352,19 +1352,31 @@
                 <div id="attHrList" class="ui-list"><p class="ui-empty">กำลังโหลด</p></div>
               </div>
               <div class="ui-card" id="attHrPayrollCard">
-                <header style="flex-wrap:wrap;gap:8px">
+                <header style="flex-wrap:wrap;gap:10px">
                   <div>
-                    <h2>สรุปขาด-ลา-มาสาย รายเดือน (คิดเงินเดือน)</h2>
-                    <small>รวมเวลาเข้างาน วันลาอนุมัติ จำนวนครั้ง/นาทีสาย และชั่วโมงทำงานในไฟล์เดียว</small>
-                  </div>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                    <input type="month" id="attHrPayrollMonth" class="ui-input auto" onchange="loadHrPayrollReport(this.value)">
-                    <button type="button" class="ui-btn" onclick="exportHrPayroll('csv')"><i data-lucide="file-spreadsheet"></i>CSV</button>
-                    <button type="button" class="ui-btn main" onclick="exportHrPayroll('xlsx')"><i data-lucide="download"></i>Excel</button>
+                    <h2>สรุปขาด-ลา-มาสาย ตามช่วงวันที่ (คิดเงินเดือน)</h2>
+                    <small>เลือกช่วงวันที่ต้องการได้อิสระ — Excel มีครบทั้งชีตสรุปรายคนและรายละเอียดรายวัน</small>
                   </div>
                 </header>
+                <div class="att-range-bar">
+                  <div class="att-range-dates">
+                    <label><span>ตั้งแต่วันที่</span><input type="date" id="attHrPayrollStart" class="ui-input" data-no-th-hint="1" onchange="loadHrPayrollReport()"></label>
+                    <label><span>ถึงวันที่</span><input type="date" id="attHrPayrollEnd" class="ui-input" data-no-th-hint="1" onchange="loadHrPayrollReport()"></label>
+                  </div>
+                  <div class="att-range-presets" role="group" aria-label="เลือกช่วงเวลาด่วน">
+                    <button type="button" class="ui-btn" data-preset="this_month" onclick="setHrPayrollPreset('this_month')">เดือนนี้</button>
+                    <button type="button" class="ui-btn" data-preset="last_month" onclick="setHrPayrollPreset('last_month')">เดือนที่แล้ว</button>
+                    <button type="button" class="ui-btn" data-preset="cutoff_26_25" onclick="setHrPayrollPreset('cutoff_26_25')">รอบ 26–25</button>
+                    <button type="button" class="ui-btn" data-preset="last_7" onclick="setHrPayrollPreset('last_7')">7 วันล่าสุด</button>
+                  </div>
+                  <div class="att-range-acts">
+                    <button type="button" class="ui-btn" onclick="exportHrPayroll('csv')"><i data-lucide="file-spreadsheet"></i>CSV สรุป</button>
+                    <button type="button" class="ui-btn" onclick="exportHrPayroll('csv', 'daily')"><i data-lucide="list"></i>CSV รายวัน</button>
+                    <button type="button" class="ui-btn main" onclick="exportHrPayroll('xlsx')"><i data-lucide="download"></i>Excel (สรุป+รายวัน)</button>
+                  </div>
+                </div>
                 <div id="attHrPayrollNums"></div>
-                <div id="attHrPayrollList" class="ui-list"><p class="ui-empty">กำลังโหลดสรุปรายเดือน...</p></div>
+                <div id="attHrPayrollList" class="ui-list"><p class="ui-empty">กำลังโหลดสรุปช่วงวันที่...</p></div>
               </div>
             </section>
           </div>
@@ -3099,7 +3111,7 @@
   <script src="/static/js/kb.js?v=20270102f"></script>
   <script src="/static/js/cmd-palette.js?v=20261231a"></script>
   <script src="/static/js/admin.js?v=20270102f"></script>
-  <script src="/static/js/attendance.js?v=20270102a"></script>
+  <script src="/static/js/attendance.js?v=20270102b"></script>
   <script src="/static/js/plans-modal.js?v=20261228fix1"></script>
   <script src="/static/js/sheets-reconcile.js?v=20270102a"></script>
   <script src="/static/js/financial-dashboard.js?v=20270102a"></script>

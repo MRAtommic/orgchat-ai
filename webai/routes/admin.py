@@ -346,21 +346,43 @@ def delete_admin_attendance_record():
 @attendance_manager_required
 def export_admin_attendance_csv():
     """
-    Exports daily organization attendance records to CSV format.
+    Exports daily or date-range organization attendance records to CSV format.
+    Supports ?date=YYYY-MM-DD (single day) OR ?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD (range).
     """
     import csv
     import io
+    from datetime import date as _date, timedelta as _td
     from flask import Response
 
-    org_id = get_current_org_id() or 1
-    target_date = request.args.get("date") or datetime.now().strftime("%Y-%m-%d")
+    org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"ok": False, "error": "ไม่พบข้อมูลองค์กร"}), 403
     department = request.args.get("department")
+    sd_raw = (request.args.get("start_date") or "").strip()
+    ed_raw = (request.args.get("end_date") or "").strip()
 
-    data = database.get_daily_org_attendance(
-        org_id=org_id,
-        target_date=target_date,
-        department=department
-    )
+    if sd_raw or ed_raw:
+        if not sd_raw:
+            sd_raw = ed_raw
+        if not ed_raw:
+            ed_raw = sd_raw
+        try:
+            sd_d = _date.fromisoformat(sd_raw[:10])
+            ed_d = _date.fromisoformat(ed_raw[:10])
+        except ValueError:
+            return jsonify({"ok": False, "error": "รูปแบบวันที่ต้องเป็น YYYY-MM-DD"}), 400
+        if sd_d > ed_d or (ed_d - sd_d).days > 366:
+            return jsonify({"ok": False, "error": "ช่วงวันที่ไม่ถูกต้อง (ต้องไม่เกิน 366 วัน)"}), 400
+        target_dates = []
+        cur = sd_d
+        while cur <= ed_d:
+            target_dates.append(cur.strftime("%Y-%m-%d"))
+            cur += _td(days=1)
+        filename = f"attendance_{sd_raw}_to_{ed_raw}.csv" if sd_raw != ed_raw else f"attendance_{sd_raw}.csv"
+    else:
+        target_date = (request.args.get("date") or datetime.now().strftime("%Y-%m-%d")).strip()
+        target_dates = [target_date]
+        filename = f"attendance_{target_date}.csv"
 
     output = io.StringIO()
     output.write('\ufeff')
@@ -376,35 +398,40 @@ def export_admin_attendance_csv():
         "absent": "ยังไม่ลงเวลา / ไม่มา"
     }
 
-    for m in data.get("members", []):
-        cin = m.get("check_in") or {}
-        cout = m.get("check_out") or {}
-        st_text = status_labels.get(m.get("status"), m.get("status"))
+    for dt_str in target_dates:
+        data = database.get_daily_org_attendance(
+            org_id=org_id,
+            target_date=dt_str,
+            department=department
+        )
+        for m in data.get("members", []):
+            cin = m.get("check_in") or {}
+            cout = m.get("check_out") or {}
+            st_text = status_labels.get(m.get("status"), m.get("status"))
 
-        in_time = cin.get("check_time", "-")
-        out_time = cout.get("check_time", "-")
-        duration = f"{m.get('work_duration_hours', 0)} ชม." if m.get("work_duration_hours") else "-"
-        note = m.get("note") or cin.get("address") or ""
+            in_time = cin.get("check_time", "-")
+            out_time = cout.get("check_time", "-")
+            duration = f"{m.get('work_duration_hours', 0)} ชม." if m.get("work_duration_hours") else "-"
+            note = m.get("note") or cin.get("address") or ""
 
-        writer.writerow([
-            target_date,
-            m.get("display_name", ""),
-            m.get("username", ""),
-            m.get("department", ""),
-            m.get("position", ""),
-            st_text,
-            in_time,
-            out_time,
-            duration,
-            note
-        ])
+            writer.writerow([
+                dt_str,
+                m.get("display_name", ""),
+                m.get("username", ""),
+                m.get("department", ""),
+                m.get("position", ""),
+                st_text,
+                in_time,
+                out_time,
+                duration,
+                note
+            ])
 
     csv_data = output.getvalue()
-    filename = f"attendance_{target_date}.csv"
     return Response(
         csv_data,
         mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
 
 
